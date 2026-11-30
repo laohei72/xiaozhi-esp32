@@ -314,6 +314,16 @@ void RegisterReminderTools(ReminderManager& manager) {
         "same task is not created twice.",
         CreateProperties(),
         [&manager](const PropertyList& properties) -> ToolResult {
+            ESP_LOGI(TAG,
+                     "create args: type=%s trigger_unix=%d delay_seconds=%d hour=%d minute=%d "
+                     "weekday=%d text=%s",
+                     properties["type"].value<std::string>().c_str(),
+                     properties["trigger_unix"].value<int>(),
+                     properties["delay_seconds"].value<int>(),
+                     properties["hour"].value<int>(),
+                     properties["minute"].value<int>(),
+                     properties["weekday"].value<int>(),
+                     properties["text"].value<std::string>().c_str());
             Schedule schedule;
             std::string error = BuildScheduleFromProperties(properties, schedule);
             if (!error.empty()) {
@@ -357,13 +367,15 @@ void RegisterReminderTools(ReminderManager& manager) {
                 return std::unexpected("Failed to build the reminder list");
             }
             const int64_t now_unix = TrustedNowUnix();
+            char now_local[kLocalTimeBufferSize] = "unavailable";
+            if (now_unix > 0 && FormatLocalTime(now_unix, now_local, sizeof(now_local))) {
+                cJSON_AddStringToObject(root.get(), "now_local", now_local);
+            }
+            ESP_LOGI(TAG, "list clock: now_unix=%lld now_local=%s",
+                     static_cast<long long>(now_unix), now_local);
             cJSON_AddBoolToObject(root.get(), "clock_synced", now_unix > 0);
             if (now_unix > 0) {
                 cJSON_AddNumberToObject(root.get(), "now_unix", static_cast<double>(now_unix));
-                char buffer[kLocalTimeBufferSize];
-                if (FormatLocalTime(now_unix, buffer, sizeof(buffer))) {
-                    cJSON_AddStringToObject(root.get(), "now_local", buffer);
-                }
             }
             cJSON_AddNumberToObject(root.get(), "count", static_cast<double>(tasks.size()));
             const uint64_t now_ms = NowMonotonicMs();
