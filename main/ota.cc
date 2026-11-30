@@ -23,6 +23,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cstring>
+#include <cerrno>
+#include <time.h>
 #include <expected>
 #include <system_error>
 #include <vector>
@@ -228,19 +230,36 @@ NetworkResult<> Ota::CheckVersion() {
         cJSON *timezone_offset = cJSON_GetObjectItem(server_time, "timezone_offset");
         
         if (cJSON_IsNumber(timestamp)) {
-            // 设置系统时间
-            struct timeval tv;
-            double ts = timestamp->valuedouble;
-            
-            // 如果有时区偏移，计算本地时间
-            if (cJSON_IsNumber(timezone_offset)) {
-                ts += (timezone_offset->valueint * 60 * 1000); // 转换分钟为毫秒
+            // The OTA timestamp is a UTC Unix timestamp. Keep the system clock in UTC;
+            // localtime_r()/mktime() apply the configured TZ separately.
+            const int64_t timestamp_ms = static_cast<int64_t>(timestamp->valuedouble);
+            const int timezone_offset_minutes =
+                cJSON_IsNumber(timezone_offset) ? timezone_offset->valueint : 0;
+
+            struct timeval tv {};
+            tv.tv_sec = static_cast<time_t>(timestamp_ms / 1000);
+            tv.tv_usec = static_cast<suseconds_t>((timestamp_ms % 1000) * 1000);
+
+            if (settimeofday(&tv, nullptr) == 0) {
+                const time_t now = time(nullptr);
+                struct tm utc_tm {};
+                struct tm local_tm {};
+                char utc_time[32] = {};
+                char local_time[32] = {};
+                if (gmtime_r(&now, &utc_tm) != nullptr) {
+                    strftime(utc_time, sizeof(utc_time), "%Y-%m-%d %H:%M:%S", &utc_tm);
+                }
+                if (localtime_r(&now, &local_tm) != nullptr) {
+                    strftime(local_time, sizeof(local_time), "%Y-%m-%d %H:%M:%S", &local_tm);
+                }
+                ESP_LOGI(TAG,
+                         "Server time synchronized: UTC=%s local=%s timezone_offset=%d min "
+                         "(offset not added to Unix timestamp)",
+                         utc_time, local_time, timezone_offset_minutes);
+                has_server_time_ = true;
+            } else {
+                ESP_LOGE(TAG, "Failed to set server UTC time: errno=%d", errno);
             }
-            
-            tv.tv_sec = (time_t)(ts / 1000);  // 转换毫秒为秒
-            tv.tv_usec = (suseconds_t)((long long)ts % 1000) * 1000;  // 剩余的毫秒转换为微秒
-            settimeofday(&tv, NULL);
-            has_server_time_ = true;
         }
     } else {
         ESP_LOGW(TAG, "No server_time section found!");
