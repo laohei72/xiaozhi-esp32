@@ -121,6 +121,8 @@ public:
     bool RetryAwaitingResponse(uint32_t id, uint64_t delay_ms);
     // Defers an awaiting task after an infrastructure/listening failure without consuming a retry.
     bool DeferAwaitingResponse(uint32_t id, uint64_t delay_ms);
+    // Pauses an awaiting-response reminder when the server closes the response session.
+    bool PauseReminder(uint32_t id);
 
     // "pending"/"due"/"playing"/"awaiting_response"/"completed"/"cancelled"/"paused".
     static const char* StateName(ReminderState state);
