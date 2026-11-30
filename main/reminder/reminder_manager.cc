@@ -813,7 +813,7 @@ bool ReminderManager::CancelReminder(uint32_t id, std::string& out_error) {
         out_error = "not-found";
         return false;
     }
-    const std::vector<ReminderTask> original_tasks = tasks_;
+    std::vector<ReminderTask> original_tasks = tasks_;
     tasks_.erase(std::remove_if(tasks_.begin(), tasks_.end(),
                                 [id](const ReminderTask& item) { return item.id == id; }),
                  tasks_.end());
