@@ -347,18 +347,22 @@ void RegisterReminderTools(ReminderManager& manager) {
         [&manager](const PropertyList& properties) -> ToolResult {
             ESP_LOGI(TAG,
                      "create args: type=%s trigger_unix=%d delay_seconds=%d hour=%d minute=%d "
-                     "weekday=%d text=%s",
+                     "day_offset=%d date=%04d-%02d-%02d weekday=%d text=%s",
                      properties["type"].value<std::string>().c_str(),
                      properties["trigger_unix"].value<int>(),
                      properties["delay_seconds"].value<int>(),
                      properties["hour"].value<int>(),
                      properties["minute"].value<int>(),
+                     properties["day_offset"].value<int>(),
+                     properties["year"].value<int>(),
+                     properties["month"].value<int>(),
+                     properties["day"].value<int>(),
                      properties["weekday"].value<int>(),
                      properties["text"].value<std::string>().c_str());
             Schedule schedule;
             std::string error = BuildScheduleFromProperties(properties, schedule);
             if (!error.empty()) {
-                return std::unexpected(error);
+                return std::unexpected(ErrorText(error));
             }
             const std::string text = properties["text"].value<std::string>();
             const uint32_t id =
@@ -485,7 +489,7 @@ void RegisterReminderTools(ReminderManager& manager) {
             Schedule schedule;
             std::string error = BuildScheduleFromProperties(properties, schedule);
             if (!error.empty()) {
-                return std::unexpected(error);
+                return std::unexpected(ErrorText(error));
             }
             const uint32_t id = static_cast<uint32_t>(properties["id"].value<int>());
             const std::string text = properties["text"].value<std::string>();
