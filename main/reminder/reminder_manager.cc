@@ -824,6 +824,16 @@ bool ReminderManager::RetryAwaitingResponse(uint32_t id, uint64_t delay_ms) {
     return true;
 }
 
+bool ReminderManager::PauseReminder(uint32_t id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ReminderTask* task = FindLocked(id);
+    if (task == nullptr || task->state != ReminderState::kAwaitingResponse) return false;
+    task->state = ReminderState::kPaused;
+    SaveLocked();
+    ESP_LOGI(TAG, "Reminder %u paused after server goodbye", id);
+    return true;
+}
+
 bool ReminderManager::DeferAwaitingResponse(uint32_t id, uint64_t delay_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
     ReminderTask* task = FindLocked(id);
