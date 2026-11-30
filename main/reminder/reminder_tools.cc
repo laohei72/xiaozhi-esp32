@@ -358,7 +358,9 @@ void RegisterReminderTools(ReminderManager& manager) {
         "the device converts local date/time. trigger_unix is compatibility-only. hour/minute "
         "must be provided together; year/month/day must be provided together; never combine a "
         "calendar date with day_offset. If time-in-past or invalid-date is returned, explain it "
-        "and ask the user to confirm a new time/date; do not silently retry. Call "
+        "and ask the user to confirm a new time/date; do not silently retry. If the device returns "
+        "`storage-full`, tell the user storage is insufficient and the reminder was not created. "
+        "Never claim success. Call "
         "`self.reminders.list` first when needed and check for duplicates.",
         CreateProperties(),
         [&manager](const PropertyList& properties) -> ToolResult {
@@ -507,7 +509,9 @@ void RegisterReminderTools(ReminderManager& manager) {
         "return time-in-past; ask the user for a new time and do not silently roll forward. "
         "For relative reminders, use delay_seconds. Time changes to daily/weekly reminders are "
         "not supported; text-only updates are allowed. Never calculate trigger_unix; it is "
-        "compatibility-only. Successful updates return the reminder to pending.",
+        "compatibility-only. Successful updates return the reminder to pending. If the device "
+        "returns `storage-full`, tell the user storage is insufficient and the reminder was not "
+        "modified; do not claim success.",
         UpdateProperties(), [&manager](const PropertyList& properties) -> ToolResult {
             const uint32_t id = static_cast<uint32_t>(properties["id"].value<int>());
             const std::string text = properties["text"].value<std::string>();
@@ -531,7 +535,9 @@ void RegisterReminderTools(ReminderManager& manager) {
     mcp_server.AddTool("self.reminders.cancel",
                        "Cancel one reminder by `id` only when the user explicitly asks to cancel it. Read the id "
                        "with `self.reminders.list` first; never guess it. Do not use cancel to mark a "
-                       "reminder as handled; use `self.reminders.respond` with action `complete`.",
+                       "reminder as handled; use `self.reminders.respond` with action `complete`. "
+                       "If the device returns `storage-full`, tell the user storage is insufficient "
+                       "and the reminder was not cancelled; do not claim success.",
                        PropertyList({Property("id", kPropertyTypeInteger, 1,
                                               std::numeric_limits<int>::max())}),
                        [&manager](const PropertyList& properties) -> ToolResult {
@@ -546,7 +552,8 @@ void RegisterReminderTools(ReminderManager& manager) {
 
     mcp_server.AddTool("self.reminders.cancel_all",
                        "Cancel every reminder stored on the device. Only use it when the user asks "
-                       "to clear all of them.",
+                       "to clear all of them. If the device returns `storage-full`, tell the user storage is "
+                       "insufficient and the reminders were not cancelled; do not claim success.",
                        PropertyList(), [&manager](const PropertyList&) -> ToolResult {
                            std::string error;
                            if (!manager.CancelAll(error)) {
