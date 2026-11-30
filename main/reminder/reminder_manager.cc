@@ -1097,12 +1097,13 @@ bool ReminderManager::RetryAwaitingResponse(uint32_t id, uint64_t delay_ms) {
     ++task->retry_count;
     task->state = ReminderState::kDue;
     task->retry_not_before_ms = now + delay_ms;
+    const uint8_t retry_count = task->retry_count;
     if (!SaveLocked()) {
         if (ReminderTask* current = FindLocked(id)) *current = original;
         return false;
     }
     ESP_LOGI(TAG, "Reminder %u response timed out; retry %u scheduled", id,
-             static_cast<unsigned>(task->retry_count));
+             static_cast<unsigned>(retry_count));
     return true;
 }
 
