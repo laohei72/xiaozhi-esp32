@@ -446,11 +446,7 @@ static bool PruneAndSave(std::vector<ReminderTask>& tasks) {
 }
 
 bool ReminderManager::SaveLocked() {
-    // PruneAndSave may remove finished entries while retrying a full NVS write. Keep an
-    // in-memory snapshot so a failed save never leaves RAM ahead of the persisted state.
-    const std::vector<ReminderTask> before_save = tasks_;
     if (!PruneAndSave(tasks_)) {
-        tasks_ = before_save;
         ESP_LOGE(TAG, "Reminder changes could not be persisted");
         return false;
     }
@@ -461,7 +457,6 @@ void ReminderManager::Init() {
     std::lock_guard<std::mutex> lock(mutex_);
     LoadLocked();
 
-    const std::vector<ReminderTask> original_tasks = tasks_;
     const uint64_t now_ms = NowMonotonicMs();
     const bool time_synced = IsSystemTimeSynced();
     const int64_t now_unix = time_synced ? NowUnixSeconds() : 0;
@@ -524,7 +519,9 @@ void ReminderManager::Init() {
                      task.id);
         }
     }
-    if (changed && !SaveLocked()) tasks_ = original_tasks;
+    if (changed && !SaveLocked()) {
+        ESP_LOGE(TAG, "Failed to persist reminder state changes during initialization");
+    }
     ESP_LOGI(TAG, "Loaded %u reminder task(s)", static_cast<unsigned>(tasks_.size()));
 }
 
@@ -597,16 +594,16 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
                               weekly_minute, task.created_ms, task);
     if (!out_error.empty()) return 0;
 
-    const std::vector<ReminderTask> original_tasks = tasks_;
     PruneFinishedLocked();
     task.id = next_id_++;
     if (next_id_ == 0) next_id_ = 1;
     const uint32_t id = task.id;
     tasks_.push_back(task);
     if (!SaveLocked()) {
-        tasks_ = original_tasks;
+        tasks_.pop_back();
+        next_id_ = id;
         out_error = "storage-full";
-        ESP_LOGE(TAG, "Create reminder %u rolled back because persistence failed", id);
+        ESP_LOGE(TAG, "Failed to persist reminder %u: storage full", id);
         return 0;
     }
     ESP_LOGI(TAG, "Created reminder %u (%s): %s", id, TypeName(type), text.c_str());
@@ -793,12 +790,10 @@ bool ReminderManager::UpdateReminder(uint32_t id, const std::string& text, int h
     const ReminderTask original = *task;
     *task = updated;
     if (!SaveLocked()) {
-        // SaveLocked restores the post-edit vector after a failed write; reacquire the pointer
-        // because its rollback may have reallocated the vector.
-        ReminderTask* current = FindLocked(id);
-        if (current != nullptr) *current = original;
+        // PruneAndSave may erase finished entries and invalidate pointers.
+        if (ReminderTask* current = FindLocked(id)) *current = original;
         out_error = "storage-full";
-        ESP_LOGE(TAG, "Update reminder %u rolled back because persistence failed", id);
+        ESP_LOGE(TAG, "Failed to persist update of reminder %u: storage full", id);
         return false;
     }
     ESP_LOGI(TAG, "Updated reminder %u (%s): %s", id, TypeName(updated.type),
@@ -820,6 +815,7 @@ bool ReminderManager::CancelReminder(uint32_t id, std::string& out_error) {
     if (!SaveLocked()) {
         if (ReminderTask* current = FindLocked(id)) *current = original;
         out_error = "storage-full";
+        ESP_LOGE(TAG, "Failed to persist cancellation of reminder %u: storage full", id);
         return false;
     }
     ESP_LOGI(TAG, "Cancelled reminder %u", id);
@@ -840,6 +836,7 @@ bool ReminderManager::CancelAll(std::string& out_error) {
     if (changed && !SaveLocked()) {
         tasks_ = original_tasks;
         out_error = "storage-full";
+        ESP_LOGE(TAG, "Failed to persist cancellation of all reminders: storage full");
         return false;
     }
     ESP_LOGI(TAG, "Cancelled all reminders (%u task(s))", static_cast<unsigned>(tasks_.size()));
@@ -863,7 +860,6 @@ std::vector<ReminderTask> ReminderManager::ListReminders(bool include_completed)
 size_t ReminderManager::MarkDueTasks() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (tasks_.empty()) return 0;
-    const std::vector<ReminderTask> original_tasks = tasks_;
     const uint64_t now_ms = NowMonotonicMs();
     int64_t now_unix = NowUnixSeconds();
     if (now_unix <= kMinTrustedUnix) now_unix = 0;
@@ -883,8 +879,8 @@ size_t ReminderManager::MarkDueTasks() {
         ESP_LOGI(TAG, "Reminder %u is due", task.id);
     }
     if (marked > 0 && !SaveLocked()) {
-        tasks_ = original_tasks;
-        return 0;
+        ESP_LOGE(TAG, "Failed to persist %u reminder due-state change(s)",
+                 static_cast<unsigned>(marked));
     }
     return marked;
 }
@@ -917,14 +913,12 @@ void ReminderManager::MarkPlaying(uint32_t id) {
         ESP_LOGW(TAG, "Reminder %u is %s, not starting it", id, StateName(task->state));
         return;
     }
-    const ReminderTask original = *task;
     task->state = ReminderState::kPlaying;
     task->retry_not_before_ms = 0;
     const int64_t now_unix = NowUnixSeconds();
     if (now_unix > kMinTrustedUnix) task->last_fired_unix = now_unix;
     if (!SaveLocked()) {
-        if (ReminderTask* current = FindLocked(id)) *current = original;
-        return;
+        ESP_LOGE(TAG, "Failed to persist playing state for reminder %u", id);
     }
     ESP_LOGI(TAG, "Reminder %u is playing", id);
 }
@@ -940,11 +934,9 @@ void ReminderManager::MarkPlaybackFailed(uint32_t id) {
         ESP_LOGW(TAG, "Reminder %u is %s, nothing to roll back", id, StateName(task->state));
         return;
     }
-    const ReminderTask original = *task;
     task->state = ReminderState::kDue;
     if (!SaveLocked()) {
-        if (ReminderTask* current = FindLocked(id)) *current = original;
-        return;
+        ESP_LOGE(TAG, "Failed to persist due state after playback failure for reminder %u", id);
     }
     ESP_LOGW(TAG, "Reminder %u could not be played, it stays due", id);
 }
@@ -961,7 +953,6 @@ void ReminderManager::OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error)
                  StateName(task->state));
         return;
     }
-    const ReminderTask original = *task;
     if (error == PcmTtsPlayer::Error::kSuccess) {
         task->state = ReminderState::kAwaitingResponse;
         ESP_LOGI(TAG, "Reminder %u playback finished; awaiting user response", id);
@@ -979,7 +970,7 @@ void ReminderManager::OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error)
                  PcmTtsPlayer::GetErrorName(error));
     }
     if (!SaveLocked()) {
-        if (ReminderTask* current = FindLocked(id)) *current = original;
+        ESP_LOGE(TAG, "Failed to persist playback result for reminder %u", id);
     }
 }
 
