@@ -201,7 +201,7 @@ Content-Type: application/json
 |---|---|
 | `mqtt` | 读取 `endpoint`、`client_id`、`username`、`password`、`publish_topic`，以及可选数值 `keepalive`（默认 240 秒）；不读取独立 `host`/`port`、`subscribe_topic`。 |
 | `websocket` | 读取 `url`、`token`、可选数值音频封装 `version`（不是 MCP 版本）；非空且不含空格的 token 添加 `Bearer ` 前缀。 |
-| `server_time` | UTC Unix 毫秒及向东为正的分钟偏移 `timezone_offset`，`480` 为 UTC+8；固件只叠加一次偏移。 |
+| `server_time` | UTC Unix 毫秒时间戳及向东为正的分钟偏移 `timezone_offset`，`480` 为 UTC+8；固件将 UTC 时间戳原样设置为系统时间，不把偏移加到时间戳。本地时间由设备配置的 POSIX `TZ` 单独转换。 |
 | `firmware` | 当前版本、空 URL 表示未选择更新。 |
 | `activation` | 可选绑定状态，见下文；已绑定时省略。 |
 
