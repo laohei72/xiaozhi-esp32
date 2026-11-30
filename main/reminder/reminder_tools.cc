@@ -181,6 +181,33 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
     }
     cJSON_AddStringToObject(item, "state_description", state_description);
 
+    // Short Chinese labels make the state immediately understandable to the voice model.
+    const char* state_text = "";
+    switch (task.state) {
+        case ReminderState::kPending:
+            state_text = "未到期，等待提醒时间";
+            break;
+        case ReminderState::kDue:
+            state_text = "已到期，但尚未播报，等待设备空闲后播放";
+            break;
+        case ReminderState::kPlaying:
+            state_text = "正在播报";
+            break;
+        case ReminderState::kAwaitingResponse:
+            state_text = "已经播报，正在等待用户回应确认";
+            break;
+        case ReminderState::kPaused:
+            state_text = "已经播报，但回应会话已结束，暂停等待用户处理";
+            break;
+        case ReminderState::kCompleted:
+            state_text = "已完成";
+            break;
+        case ReminderState::kCancelled:
+            state_text = "已取消";
+            break;
+    }
+    cJSON_AddStringToObject(item, "state_text", state_text);
+
     int64_t next_unix = 0;
     if (task.type == ReminderType::kRelative) {
         // trigger_ms counts from boot, so only the remaining delay is meaningful here.
@@ -310,14 +337,16 @@ void RegisterReminderTools(ReminderManager& manager) {
         "return only reminders that still need attention; completed reminders are excluded and "
         "cancelled reminders are always excluded. Set `include_completed=true` only when the user "
         "explicitly asks for completed reminders or reminder history. The returned `count` is the "
-        "number of tasks in the returned `tasks` array. States: `pending` means scheduled and "
-        "not yet due; `due` means the trigger time has passed but the reminder has NOT been spoken "
-        "yet because playback is waiting for the device to become idle; `playing` means it is being "
-        "spoken; `awaiting_response` means it has been spoken and awaits the user; `paused` means "
-        "the response session ended before resolution and the user must handle it. Use this tool "
-        "before creating an absolute/daily/weekly reminder, and before cancelling or changing one. "
-        "After a reminder is spoken, check for `awaiting_response` before interpreting the user's "
-        "next utterance, even when it is short (such as `好的` or `知道了`).",
+        "number of tasks in the returned `tasks` array. Every task includes `state_text`, a "
+        "Chinese explanation of its exact status; use it when explaining reminders to the user. "
+        "Important distinctions: `pending` is not due yet; `due` has reached its trigger time "
+        "but has NOT been spoken; `awaiting_response` has already been spoken and is waiting for "
+        "the user; `paused` has already been spoken but its response session ended, so it waits "
+        "for the user to handle it. These four states all still need attention, but only the latter "
+        "two have already been spoken. Use this tool before creating an absolute/daily/weekly "
+        "reminder, and before cancelling or changing one. After a reminder is spoken, check for "
+        "`awaiting_response` before interpreting the user's next utterance, even when it is short "
+        "(such as `好的` or `知道了`).",
         PropertyList({Property("include_completed", kPropertyTypeBoolean, false)}),
         [&manager](const PropertyList& properties) -> ToolResult {
             const bool include_completed = properties["include_completed"].value<bool>();
@@ -363,10 +392,15 @@ void RegisterReminderTools(ReminderManager& manager) {
         "'已经处理了'); '好的' or '知道了' alone are NOT confirmation. Use action `snooze` when "
         "the user explicitly says they will handle it later (for example, '我等会再喝', "
         "'稍后看', '半小时后再提醒我'); provide `delay_seconds` in seconds. If no delay is "
-        "specified, use 300 seconds. This tool can resolve a task in `awaiting_response` or "
-        "`paused` state. If the user asks a question, discusses the reminder, or says unrelated "
-        "things without asking to postpone it, DO NOT call this tool; continue the conversation "
-        "and leave the reminder unresolved. Never infer completion or snooze from arbitrary speech.",
+        "specified, use 300 seconds. Action `complete` is valid for `pending`, `due`, "
+        "`awaiting_response` and `paused`: use it when the user clearly says the task is already "
+        "done and no reminder is needed, even if it has not been spoken yet. For recurring reminders, "
+        "this completes the current occurrence and keeps the next scheduled occurrence. Action "
+        "`snooze` is valid only for `awaiting_response` or `paused`. Use `cancel` when the "
+        "user wants to delete or cancel the reminder rather than mark the task done. If the user "
+        "asks a question, discusses the reminder, or says unrelated things without asking to "
+        "postpone or confirm completion, DO NOT call this tool; leave the reminder unresolved. "
+        "Never infer completion or snooze from arbitrary speech.",
         PropertyList({
             Property("id", kPropertyTypeInteger, 1, 65535),
             Property("action", kPropertyTypeString),
