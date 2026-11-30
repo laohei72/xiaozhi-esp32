@@ -461,9 +461,11 @@ void ReminderManager::Init() {
     std::lock_guard<std::mutex> lock(mutex_);
     LoadLocked();
 
+    const std::vector<ReminderTask> original_tasks = tasks_;
     const uint64_t now_ms = NowMonotonicMs();
     const bool time_synced = IsSystemTimeSynced();
     const int64_t now_unix = time_synced ? NowUnixSeconds() : 0;
+    const std::vector<ReminderTask> original_tasks = tasks_;
     bool changed = false;
     for (auto& task : tasks_) {
         if (task.state == ReminderState::kPlaying ||
@@ -523,7 +525,7 @@ void ReminderManager::Init() {
                      task.id);
         }
     }
-    if (changed) SaveLocked();
+    if (changed && !SaveLocked()) tasks_ = original_tasks;
     ESP_LOGI(TAG, "Loaded %u reminder task(s)", static_cast<unsigned>(tasks_.size()));
 }
 
@@ -814,9 +816,14 @@ bool ReminderManager::CancelReminder(uint32_t id, std::string& out_error) {
         out_error = "not-found";
         return false;
     }
+    const ReminderTask original = *task;
     task->state = ReminderState::kCancelled;
     task->recurring_active = false;
-    SaveLocked();
+    if (!SaveLocked()) {
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        out_error = "storage-full";
+        return false;
+    }
     ESP_LOGI(TAG, "Cancelled reminder %u", id);
     return true;
 }
@@ -831,7 +838,11 @@ bool ReminderManager::CancelAll(std::string& out_error) {
         task.recurring_active = false;
         changed = true;
     }
-    if (changed) SaveLocked();
+    if (changed && !SaveLocked()) {
+        tasks_ = original_tasks;
+        out_error = "storage-full";
+        return false;
+    }
     ESP_LOGI(TAG, "Cancelled all reminders (%u task(s))", static_cast<unsigned>(tasks_.size()));
     return true;
 }
@@ -871,7 +882,7 @@ size_t ReminderManager::MarkDueTasks() {
         ++marked;
         ESP_LOGI(TAG, "Reminder %u is due", task.id);
     }
-    if (marked > 0) SaveLocked();
+    if (marked > 0 && !SaveLocked()) return 0;
     return marked;
 }
 
@@ -903,11 +914,15 @@ void ReminderManager::MarkPlaying(uint32_t id) {
         ESP_LOGW(TAG, "Reminder %u is %s, not starting it", id, StateName(task->state));
         return;
     }
+    const ReminderTask original = *task;
     task->state = ReminderState::kPlaying;
     task->retry_not_before_ms = 0;
     const int64_t now_unix = NowUnixSeconds();
     if (now_unix > kMinTrustedUnix) task->last_fired_unix = now_unix;
-    SaveLocked();
+    if (!SaveLocked()) {
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        return;
+    }
     ESP_LOGI(TAG, "Reminder %u is playing", id);
 }
 
@@ -922,8 +937,12 @@ void ReminderManager::MarkPlaybackFailed(uint32_t id) {
         ESP_LOGW(TAG, "Reminder %u is %s, nothing to roll back", id, StateName(task->state));
         return;
     }
+    const ReminderTask original = *task;
     task->state = ReminderState::kDue;
-    SaveLocked();
+    if (!SaveLocked()) {
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        return;
+    }
     ESP_LOGW(TAG, "Reminder %u could not be played, it stays due", id);
 }
 
@@ -939,6 +958,7 @@ void ReminderManager::OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error)
                  StateName(task->state));
         return;
     }
+    const ReminderTask original = *task;
     if (error == PcmTtsPlayer::Error::kSuccess) {
         task->state = ReminderState::kAwaitingResponse;
         ESP_LOGI(TAG, "Reminder %u playback finished; awaiting user response", id);
@@ -955,7 +975,9 @@ void ReminderManager::OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error)
         ESP_LOGW(TAG, "Reminder %u playback failed (%s), it stays due", id,
                  PcmTtsPlayer::GetErrorName(error));
     }
-    SaveLocked();
+    if (!SaveLocked()) {
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+    }
 }
 
 bool ReminderManager::GetAwaitingResponseTask(ReminderTask& out) const {
@@ -1002,6 +1024,7 @@ bool ReminderManager::ResolveReminderResponse(uint32_t id, bool completed, uint6
         }
     }
 
+    const ReminderTask original = *task;
     if (!completed) {
         const uint64_t now = NowMonotonicMs();
         if (delay_ms == 0 || delay_ms > UINT64_MAX - now) {
@@ -1032,7 +1055,11 @@ bool ReminderManager::ResolveReminderResponse(uint32_t id, bool completed, uint6
         task->retry_not_before_ms = 0;
         ESP_LOGI(TAG, "Reminder %u explicitly completed", task->id);
     }
-    SaveLocked();
+    if (!SaveLocked()) {
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        out_error = "storage-full";
+        return false;
+    }
     out_error.clear();
     return true;
 }
@@ -1042,18 +1069,26 @@ bool ReminderManager::RetryAwaitingResponse(uint32_t id, uint64_t delay_ms) {
     ReminderTask* task = FindLocked(id);
     if (task == nullptr || task->state != ReminderState::kAwaitingResponse) return false;
     if (task->retry_count >= 2) {
+        const ReminderTask original = *task;
         task->state = ReminderState::kPaused;
         task->retry_not_before_ms = 0;
-        SaveLocked();
+        if (!SaveLocked()) {
+            if (ReminderTask* current = FindLocked(id)) *current = original;
+            return false;
+        }
         ESP_LOGW(TAG, "Reminder %u paused after two automatic retries", id);
         return false;
     }
     const uint64_t now = NowMonotonicMs();
     if (delay_ms > UINT64_MAX - now) return false;
+    const ReminderTask original = *task;
     ++task->retry_count;
     task->state = ReminderState::kDue;
     task->retry_not_before_ms = now + delay_ms;
-    SaveLocked();
+    if (!SaveLocked()) {
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        return false;
+    }
     ESP_LOGI(TAG, "Reminder %u response timed out; retry %u scheduled", id,
              static_cast<unsigned>(task->retry_count));
     return true;
@@ -1063,8 +1098,12 @@ bool ReminderManager::PauseReminder(uint32_t id) {
     std::lock_guard<std::mutex> lock(mutex_);
     ReminderTask* task = FindLocked(id);
     if (task == nullptr || task->state != ReminderState::kAwaitingResponse) return false;
+    const ReminderTask original = *task;
     task->state = ReminderState::kPaused;
-    SaveLocked();
+    if (!SaveLocked()) {
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        return false;
+    }
     return true;
 }
 
@@ -1074,9 +1113,13 @@ bool ReminderManager::DeferAwaitingResponse(uint32_t id, uint64_t delay_ms) {
     if (task == nullptr || task->state != ReminderState::kAwaitingResponse) return false;
     const uint64_t now = NowMonotonicMs();
     if (delay_ms > UINT64_MAX - now) return false;
+    const ReminderTask original = *task;
     task->state = ReminderState::kDue;
     task->retry_not_before_ms = now + delay_ms;
-    SaveLocked();
+    if (!SaveLocked()) {
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        return false;
+    }
     ESP_LOGW(TAG, "Reminder %u deferred after response-listening failure", id);
     return true;
 }
