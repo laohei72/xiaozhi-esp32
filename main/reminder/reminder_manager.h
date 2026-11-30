@@ -93,8 +93,9 @@ public:
     bool CancelReminder(uint32_t id, std::string& out_error);
     bool CancelAll(std::string& out_error);
 
-    // Snapshot of every task that is not cancelled, oldest id first.
-    std::vector<ReminderTask> ListReminders() const;
+    // Snapshot of non-cancelled reminders, oldest id first. Completed tasks are excluded by
+    // default; pass true only when the caller explicitly requests reminder history.
+    std::vector<ReminderTask> ListReminders(bool include_completed = false) const;
 
     // Marks the pending tasks whose trigger time has passed as due, persists the changes and
     // returns how many tasks changed state.

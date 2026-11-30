@@ -152,6 +152,34 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
     cJSON_AddStringToObject(item, "text", task.text.c_str());
     cJSON_AddStringToObject(item, "type", ReminderManager::TypeName(task.type));
     cJSON_AddStringToObject(item, "state", ReminderManager::StateName(task.state));
+    // Explain the operational meaning of each state to the model. In particular, "due" means
+    // the trigger time has passed but the reminder has not been spoken yet; playback waits for
+    // the device to become idle.
+    const char* state_description = "";
+    switch (task.state) {
+        case ReminderState::kPending:
+            state_description = "Scheduled; waiting for its trigger time.";
+            break;
+        case ReminderState::kDue:
+            state_description = "The trigger time has passed, but the reminder has NOT been spoken yet; it is waiting for the device to become idle so playback can start.";
+            break;
+        case ReminderState::kPlaying:
+            state_description = "The reminder is currently being spoken.";
+            break;
+        case ReminderState::kAwaitingResponse:
+            state_description = "The reminder has been spoken and is waiting for the user's response.";
+            break;
+        case ReminderState::kPaused:
+            state_description = "The response session ended before the reminder was resolved; it is paused and waiting for the user to handle it.";
+            break;
+        case ReminderState::kCompleted:
+            state_description = "The reminder has been completed.";
+            break;
+        case ReminderState::kCancelled:
+            state_description = "The reminder has been cancelled.";
+            break;
+    }
+    cJSON_AddStringToObject(item, "state_description", state_description);
 
     int64_t next_unix = 0;
     if (task.type == ReminderType::kRelative) {
@@ -278,15 +306,22 @@ void RegisterReminderTools(ReminderManager& manager) {
 
     mcp_server.AddTool(
         "self.reminders.list",
-        "List the reminders stored on the device and report the device clock (`now_unix`, "
-        "`now_local`). `remaining_seconds` counts down a relative reminder and "
-        "`next_trigger_local` shows when its next run is due in the device's local time. Use it "
+        "List reminders and report the device clock (`now_unix`, `now_local`). By default, "
+        "return only reminders that still need attention; completed reminders are excluded and "
+        "cancelled reminders are always excluded. Set `include_completed=true` only when the user "
+        "explicitly asks for completed reminders or reminder history. The returned `count` is the "
+        "number of tasks in the returned `tasks` array. States: `pending` means scheduled and "
+        "not yet due; `due` means the trigger time has passed but the reminder has NOT been spoken "
+        "yet because playback is waiting for the device to become idle; `playing` means it is being "
+        "spoken; `awaiting_response` means it has been spoken and awaits the user; `paused` means "
+        "the response session ended before resolution and the user must handle it. Use this tool "
         "before creating an absolute/daily/weekly reminder, and before cancelling or changing one. "
-        "After the device speaks a reminder, check for a task in `awaiting_response` state before "
-        "interpreting the user's next utterance, even when it is short (such as `好的` or `知道了`); it may be a confirmation, a snooze "
-        "request, or a question about the reminder.",
-        PropertyList(), [&manager](const PropertyList&) -> ToolResult {
-            const auto tasks = manager.ListReminders();
+        "After a reminder is spoken, check for `awaiting_response` before interpreting the user's "
+        "next utterance, even when it is short (such as `好的` or `知道了`).",
+        PropertyList({Property("include_completed", kPropertyTypeBoolean, false)}),
+        [&manager](const PropertyList& properties) -> ToolResult {
+            const bool include_completed = properties["include_completed"].value<bool>();
+            const auto tasks = manager.ListReminders(include_completed);
             CJsonUniquePtr root(cJSON_CreateObject());
             CJsonUniquePtr array(cJSON_CreateArray());
             if (root == nullptr || array == nullptr) {

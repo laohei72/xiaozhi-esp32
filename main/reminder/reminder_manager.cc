@@ -614,12 +614,14 @@ bool ReminderManager::CancelAll(std::string& out_error) {
     return true;
 }
 
-std::vector<ReminderTask> ReminderManager::ListReminders() const {
+std::vector<ReminderTask> ReminderManager::ListReminders(bool include_completed) const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<ReminderTask> result;
     result.reserve(tasks_.size());
     for (const auto& task : tasks_) {
-        if (task.state != ReminderState::kCancelled) result.push_back(task);
+        if (task.state == ReminderState::kCancelled) continue;
+        if (!include_completed && task.state == ReminderState::kCompleted) continue;
+        result.push_back(task);
     }
     std::sort(result.begin(), result.end(),
               [](const ReminderTask& lhs, const ReminderTask& rhs) { return lhs.id < rhs.id; });
