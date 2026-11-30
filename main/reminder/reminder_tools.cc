@@ -402,7 +402,7 @@ void RegisterReminderTools(ReminderManager& manager) {
         "List active reminders and report the device clock (`now_unix`, `now_local`). "
         "Only reminders that still need attention are returned. Completed one-time reminders and "
         "cancelled reminders are removed and are not retained as history; reminder history cannot "
-        "be queried. The returned `count` is the 
+        "be queried. The returned `count` is the "
         "number of tasks in the returned `tasks` array. Every task includes `state_text`, a "
         "Chinese explanation of its exact status; use it when explaining reminders to the user. "
         "Important distinctions: `pending` is not due yet; `due` has reached its trigger time "
