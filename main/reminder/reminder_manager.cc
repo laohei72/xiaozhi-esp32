@@ -597,15 +597,14 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
                               weekly_minute, task.created_ms, task);
     if (!out_error.empty()) return 0;
 
+    const std::vector<ReminderTask> original_tasks = tasks_;
     PruneFinishedLocked();
     task.id = next_id_++;
     if (next_id_ == 0) next_id_ = 1;
     const uint32_t id = task.id;
     tasks_.push_back(task);
     if (!SaveLocked()) {
-        tasks_.erase(std::remove_if(tasks_.begin(), tasks_.end(),
-                                    [id](const ReminderTask& item) { return item.id == id; }),
-                     tasks_.end());
+        tasks_ = original_tasks;
         out_error = "storage-full";
         ESP_LOGE(TAG, "Create reminder %u rolled back because persistence failed", id);
         return 0;
@@ -864,6 +863,7 @@ std::vector<ReminderTask> ReminderManager::ListReminders(bool include_completed)
 size_t ReminderManager::MarkDueTasks() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (tasks_.empty()) return 0;
+    const std::vector<ReminderTask> original_tasks = tasks_;
     const uint64_t now_ms = NowMonotonicMs();
     int64_t now_unix = NowUnixSeconds();
     if (now_unix <= kMinTrustedUnix) now_unix = 0;
@@ -882,7 +882,10 @@ size_t ReminderManager::MarkDueTasks() {
         ++marked;
         ESP_LOGI(TAG, "Reminder %u is due", task.id);
     }
-    if (marked > 0 && !SaveLocked()) return 0;
+    if (marked > 0 && !SaveLocked()) {
+        tasks_ = original_tasks;
+        return 0;
+    }
     return marked;
 }
 
