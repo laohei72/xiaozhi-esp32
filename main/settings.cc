@@ -59,24 +59,29 @@ bool Settings::SetString(const std::string& key, const std::string& value) {
     }
     esp_err_t err = nvs_set_str(nvs_handle_, key.c_str(), value.c_str());
     if (err != ESP_OK) {
-        nvs_stats_t stats = {};
-        esp_err_t stats_err = nvs_get_stats(nullptr, &stats);
-        if (stats_err == ESP_OK) {
-            ESP_LOGE(TAG,
-                     "SetString failed: json=%u required_entries=%u "
-                     "used=%u free=%u available=%u total=%u err=%s",
-                     static_cast<unsigned>(value.size()),
-                     1 + static_cast<unsigned>((value.size() + 1 + 31) / 32),
-                     static_cast<unsigned>(stats.used_entries),
-                     static_cast<unsigned>(stats.free_entries),
-                     static_cast<unsigned>(stats.available_entries),
-                     static_cast<unsigned>(stats.total_entries),
-                     esp_err_to_name(err));
+        if (ns_ == "reminder_tasks" && key == "tasks_v1") {
+            nvs_stats_t stats = {};
+            esp_err_t stats_err = nvs_get_stats(nullptr, &stats);
+            if (stats_err == ESP_OK) {
+                ESP_LOGE(TAG,
+                         "SetString failed: json=%u required_entries=%u "
+                         "used=%u free=%u available=%u total=%u err=%s",
+                         static_cast<unsigned>(value.size()),
+                         1 + static_cast<unsigned>((value.size() + 1 + 31) / 32),
+                         static_cast<unsigned>(stats.used_entries),
+                         static_cast<unsigned>(stats.free_entries),
+                         static_cast<unsigned>(stats.available_entries),
+                         static_cast<unsigned>(stats.total_entries),
+                         esp_err_to_name(err));
+            } else {
+                ESP_LOGE(TAG, "SetString failed: json=%u required_entries=%u stats_err=%s err=%s",
+                         static_cast<unsigned>(value.size()),
+                         1 + static_cast<unsigned>((value.size() + 1 + 31) / 32),
+                         esp_err_to_name(stats_err), esp_err_to_name(err));
+            }
         } else {
-            ESP_LOGE(TAG, "SetString failed: json=%u required_entries=%u stats_err=%s err=%s",
-                     static_cast<unsigned>(value.size()),
-                     1 + static_cast<unsigned>((value.size() + 1 + 31) / 32),
-                     esp_err_to_name(stats_err), esp_err_to_name(err));
+            ESP_LOGE(TAG, "Failed to write %s/%s: %s", ns_.c_str(), key.c_str(),
+                     esp_err_to_name(err));
         }
         return false;
     }
