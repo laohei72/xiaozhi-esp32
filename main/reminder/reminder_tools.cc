@@ -399,10 +399,10 @@ void RegisterReminderTools(ReminderManager& manager) {
 
     mcp_server.AddTool(
         "self.reminders.list",
-        "List reminders and report the device clock (`now_unix`, `now_local`). By default, "
-        "return only reminders that still need attention; completed reminders are excluded and "
-        "cancelled reminders are always excluded. Set `include_completed=true` only when the user "
-        "explicitly asks for completed reminders or reminder history. The returned `count` is the "
+        "List active reminders and report the device clock (`now_unix`, `now_local`). "
+        "Only reminders that still need attention are returned. Completed one-time reminders and "
+        "cancelled reminders are removed and are not retained as history; reminder history cannot "
+        "be queried. The returned `count` is the 
         "number of tasks in the returned `tasks` array. Every task includes `state_text`, a "
         "Chinese explanation of its exact status; use it when explaining reminders to the user. "
         "Important distinctions: `pending` is not due yet; `due` has reached its trigger time "
@@ -413,10 +413,10 @@ void RegisterReminderTools(ReminderManager& manager) {
         "reminder, and before cancelling or changing one. After a reminder is spoken, check for "
         "`awaiting_response` before interpreting the user's next utterance, even when it is short "
         "(such as `好的` or `知道了`).",
-        PropertyList({Property("include_completed", kPropertyTypeBoolean, false)}),
+        PropertyList(),
         [&manager](const PropertyList& properties) -> ToolResult {
-            const bool include_completed = properties["include_completed"].value<bool>();
-            const auto tasks = manager.ListReminders(include_completed);
+            (void)properties;
+            const auto tasks = manager.ListReminders();
             CJsonUniquePtr root(cJSON_CreateObject());
             CJsonUniquePtr array(cJSON_CreateArray());
             if (root == nullptr || array == nullptr) {
