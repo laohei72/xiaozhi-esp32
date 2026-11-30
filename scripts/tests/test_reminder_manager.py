@@ -172,9 +172,11 @@ public:
     uint32_t CreateReminder(const std::string& text, ReminderType type, uint64_t delay_ms,
                             int64_t trigger_unix, int hour, int minute, int weekday,
                             int weekly_hour, int weekly_minute, std::string& out_error) {
+        const int schedule_hour = type == ReminderType::kAbsolute ? -1 : hour;
+        const int schedule_minute = type == ReminderType::kAbsolute ? -1 : minute;
         return ::ReminderManager::CreateReminder(
-            text, type, delay_ms, trigger_unix, hour, minute, -1, 0, 0, 0, hour, minute,
-            weekday, weekly_hour, weekly_minute, out_error);
+            text, type, delay_ms, trigger_unix, schedule_hour, schedule_minute, -1, 0, 0, 0,
+            hour, minute, weekday, weekly_hour, weekly_minute, out_error);
     }
 
     bool UpdateReminder(uint32_t id, const std::string& text, ReminderType requested_type,
