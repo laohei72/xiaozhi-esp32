@@ -162,8 +162,10 @@ int64_t ReminderManager::ComputeNextTrigger(const ReminderTask& task, int64_t af
 }
 
 std::string ReminderManager::BuildSchedule(ReminderType type, uint64_t delay_ms,
-                                           int64_t trigger_unix, int daily_hour, int daily_minute,
-                                           int weekly_weekday, int weekly_hour, int weekly_minute,
+                                           int64_t trigger_unix, int hour, int minute,
+                                           int day_offset, int year, int month, int day,
+                                           int daily_hour, int daily_minute, int weekly_weekday,
+                                           int weekly_hour, int weekly_minute,
                                            uint64_t created_ms, ReminderTask& task) {
     task.type = type;
     task.recurring_active = IsRecurring(type);
@@ -182,12 +184,56 @@ std::string ReminderManager::BuildSchedule(ReminderType type, uint64_t delay_ms,
             if (task.trigger_ms < created_ms) return "invalid-time";
             task.recurring_active = false;
             return "";
-        case ReminderType::kAbsolute:
+        case ReminderType::kAbsolute: {
             if (!IsSystemTimeSynced()) return "time-not-synced";
-            if (trigger_unix <= 0) return "invalid-time";
+            const bool has_hour = hour >= 0 && hour <= 23;
+            const bool has_minute = minute >= 0 && minute <= 59;
+            if (has_hour != has_minute) return "hour-minute-required";
+            const bool any_date = year != 0 || month != 0 || day != 0;
+            const bool has_date = year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+            if (any_date && !has_date) return "invalid-date";
+            const bool has_day_offset = day_offset >= 0 && day_offset <= 2;
+            if (has_date && has_day_offset) return "date-and-day-offset-conflict";
+            if (has_date && !has_hour) return "hour-minute-required";
+            if (has_hour) {
+                const int64_t now_unix = NowUnixSeconds();
+                const std::time_t now = static_cast<std::time_t>(now_unix);
+                struct tm target = {};
+                if (localtime_r(&now, &target) == nullptr) return "invalid-time";
+                target.tm_hour = hour; target.tm_min = minute; target.tm_sec = 0; target.tm_isdst = -1;
+                if (has_date) {
+                    target.tm_year = year - 1900; target.tm_mon = month - 1; target.tm_mday = day;
+                    const std::time_t candidate = mktime(&target);
+                    if (candidate == static_cast<std::time_t>(-1)) return "invalid-date";
+                    struct tm check = {};
+                    if (localtime_r(&candidate, &check) == nullptr ||
+                        check.tm_year != year - 1900 || check.tm_mon != month - 1 ||
+                        check.tm_mday != day || check.tm_hour != hour ||
+                        check.tm_min != minute || check.tm_sec != 0) return "invalid-date";
+                    if (static_cast<int64_t>(candidate) <= now_unix) return "time-in-past";
+                    task.trigger_unix = static_cast<int64_t>(candidate);
+                } else {
+                    const int effective_offset = has_day_offset ? day_offset : 0;
+                    target.tm_mday += effective_offset;
+                    std::time_t candidate = mktime(&target);
+                    if (candidate == static_cast<std::time_t>(-1)) return "invalid-time";
+                    if (effective_offset == 0 && static_cast<int64_t>(candidate) <= now_unix) {
+                        target.tm_mday += 1; target.tm_isdst = -1;
+                        candidate = mktime(&target);
+                        if (candidate == static_cast<std::time_t>(-1)) return "invalid-time";
+                    }
+                    if (static_cast<int64_t>(candidate) <= now_unix) return "time-in-past";
+                    task.trigger_unix = static_cast<int64_t>(candidate);
+                }
+                task.recurring_active = false;
+                return "";
+            }
+            // Compatibility-only path for older callers using a Unix timestamp.
+            if (any_date || has_day_offset || trigger_unix <= 0) return "invalid-time";
             task.trigger_unix = trigger_unix;
             task.recurring_active = false;
             return "";
+        }
         case ReminderType::kDaily: {
             if (!IsSystemTimeSynced()) return "time-not-synced";
             if (daily_hour < 0 || daily_hour > 23 || daily_minute < 0 || daily_minute > 59)
@@ -515,9 +561,11 @@ void ReminderManager::PruneFinishedLocked() {
 }
 
 uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType type,
-                                         uint64_t delay_ms, int64_t trigger_unix, int daily_hour,
-                                         int daily_minute, int weekly_weekday, int weekly_hour,
-                                         int weekly_minute, std::string& out_error) {
+                                         uint64_t delay_ms, int64_t trigger_unix,
+                                         int hour, int minute, int day_offset, int year,
+                                         int month, int day, int daily_hour, int daily_minute,
+                                         int weekly_weekday, int weekly_hour, int weekly_minute,
+                                         std::string& out_error) {
     out_error.clear();
     if (text.empty() || IsBlank(text)) {
         out_error = "empty-text";
@@ -537,8 +585,9 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
     task.state = ReminderState::kPending;
     task.created_ms = NowMonotonicMs();
     task.last_fired_unix = 0;
-    out_error = BuildSchedule(type, delay_ms, trigger_unix, daily_hour, daily_minute, weekly_weekday,
-                              weekly_hour, weekly_minute, task.created_ms, task);
+    out_error = BuildSchedule(type, delay_ms, trigger_unix, hour, minute, day_offset, year, month,
+                              day, daily_hour, daily_minute, weekly_weekday, weekly_hour,
+                              weekly_minute, task.created_ms, task);
     if (!out_error.empty()) return 0;
 
     PruneFinishedLocked();
@@ -552,9 +601,10 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
 }
 
 bool ReminderManager::UpdateReminder(uint32_t id, const std::string& text, ReminderType type,
-                                     uint64_t delay_ms, int64_t trigger_unix, int daily_hour,
-                                     int daily_minute, int weekly_weekday, int weekly_hour,
-                                     int weekly_minute, std::string& out_error) {
+                                     uint64_t delay_ms, int64_t trigger_unix, int hour, int minute,
+                                     int day_offset, int year, int month, int day,
+                                     int daily_hour, int daily_minute, int weekly_weekday,
+                                     int weekly_hour, int weekly_minute, std::string& out_error) {
     out_error.clear();
     if (!text.empty() && IsBlank(text)) {
         out_error = "empty-text";
@@ -571,8 +621,9 @@ bool ReminderManager::UpdateReminder(uint32_t id, const std::string& text, Remin
         return false;
     }
     ReminderTask updated = *task;
-    out_error = BuildSchedule(type, delay_ms, trigger_unix, daily_hour, daily_minute, weekly_weekday,
-                              weekly_hour, weekly_minute, updated.created_ms, updated);
+    out_error = BuildSchedule(type, delay_ms, trigger_unix, hour, minute, day_offset, year, month,
+                              day, daily_hour, daily_minute, weekly_weekday, weekly_hour,
+                              weekly_minute, updated.created_ms, updated);
     if (!out_error.empty()) return false;
     if (!text.empty()) updated.text = text;
     updated.state = ReminderState::kPending;
