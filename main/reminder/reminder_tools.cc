@@ -58,6 +58,9 @@ std::string ErrorText(const std::string& code) {
     if (code == "task-limit-reached") {
         return "the device already holds 16 active reminders, cancel one first";
     }
+    if (code == "storage-full") {
+        return "device storage is full; the reminder was not created or changed. No changes were saved.";
+    }
     if (code == "time-not-synced") {
         return "the device clock is not synchronized yet, so only relative reminders work";
     }
