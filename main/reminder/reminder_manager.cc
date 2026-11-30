@@ -445,10 +445,16 @@ static bool PruneAndSave(std::vector<ReminderTask>& tasks) {
     }
 }
 
-void ReminderManager::SaveLocked() {
+bool ReminderManager::SaveLocked() {
+    // PruneAndSave may remove finished entries while retrying a full NVS write. Keep an
+    // in-memory snapshot so a failed save never leaves RAM ahead of the persisted state.
+    const std::vector<ReminderTask> before_save = tasks_;
     if (!PruneAndSave(tasks_)) {
+        tasks_ = before_save;
         ESP_LOGE(TAG, "Reminder changes could not be persisted");
+        return false;
     }
+    return true;
 }
 
 void ReminderManager::Init() {
@@ -595,7 +601,14 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
     if (next_id_ == 0) next_id_ = 1;
     const uint32_t id = task.id;
     tasks_.push_back(task);
-    SaveLocked();
+    if (!SaveLocked()) {
+        tasks_.erase(std::remove_if(tasks_.begin(), tasks_.end(),
+                                    [id](const ReminderTask& item) { return item.id == id; }),
+                     tasks_.end());
+        out_error = "storage-full";
+        ESP_LOGE(TAG, "Create reminder %u rolled back because persistence failed", id);
+        return 0;
+    }
     ESP_LOGI(TAG, "Created reminder %u (%s): %s", id, TypeName(type), text.c_str());
     return id;
 }
@@ -777,8 +790,17 @@ bool ReminderManager::UpdateReminder(uint32_t id, const std::string& text, int h
     updated.state = ReminderState::kPending;
     updated.retry_not_before_ms = 0;
     updated.retry_count = 0;
+    const ReminderTask original = *task;
     *task = updated;
-    SaveLocked();
+    if (!SaveLocked()) {
+        // SaveLocked restores the post-edit vector after a failed write; reacquire the pointer
+        // because its rollback may have reallocated the vector.
+        ReminderTask* current = FindLocked(id);
+        if (current != nullptr) *current = original;
+        out_error = "storage-full";
+        ESP_LOGE(TAG, "Update reminder %u rolled back because persistence failed", id);
+        return false;
+    }
     ESP_LOGI(TAG, "Updated reminder %u (%s): %s", id, TypeName(updated.type),
              updated.text.c_str());
     return true;
