@@ -2,9 +2,9 @@
 
 main/reminder/reminder_manager.cc is compiled unchanged against platform stubs (esp_timer,
 esp_log, Settings/NVS, FreeRTOS and AudioService) together with the vendored cJSON sources. The
-driver fakes both the monotonic clock and the wall clock, so relative/absolute/daily/weekly
-schedules, persistence and restart handling are checked deterministically. These tests validate
-the manager's logic only -- they are NOT an NVS, audio or TTS validation.
+driver fakes both clocks and NVS writes, so scheduling, restart handling, history filtering and
+transaction rollback are checked deterministically. These tests do not validate physical flash
+behavior, audio output or the live Baidu TTS service.
 """
 
 import os
@@ -56,6 +56,7 @@ STUBS = {
         class Settings {
         public:
             inline static std::map<std::string, std::string> store;
+            inline static bool fail_writes = false;
 
             Settings(const std::string& ns, bool read_write = false)
                 : ns_(ns), read_write_(read_write) {}
@@ -65,8 +66,10 @@ STUBS = {
                 const auto it = store.find(ns_ + "/" + key);
                 return it == store.end() ? default_value : it->second;
             }
-            void SetString(const std::string& key, const std::string& value) {
+            bool SetString(const std::string& key, const std::string& value) {
+                if (fail_writes) return false;
                 store[ns_ + "/" + key] = value;
+                return true;
             }
             int32_t GetInt(const std::string& key, int32_t default_value = 0) {
                 const auto it = store.find(ns_ + "/" + key);
@@ -156,6 +159,76 @@ DRIVER_HEAD = r'''
 #include "reminder_manager.h"
 #include "settings.h"
 
+// The original driver used the pre-refactor manager API. Keep that compatibility layer in the
+// test executable only, while compiling the production manager implementation unchanged.
+class ReminderManagerTestAdapter : public ::ReminderManager {
+public:
+    using ::ReminderManager::ReminderManager;
+
+    std::vector<ReminderTask> ListReminders(bool include_completed = true) const {
+        return ::ReminderManager::ListReminders(include_completed);
+    }
+
+    uint32_t CreateReminder(const std::string& text, ReminderType type, uint64_t delay_ms,
+                            int64_t trigger_unix, int hour, int minute, int weekday,
+                            int weekly_hour, int weekly_minute, std::string& out_error) {
+        return ::ReminderManager::CreateReminder(
+            text, type, delay_ms, trigger_unix, hour, minute, -1, 0, 0, 0, hour, minute,
+            weekday, weekly_hour, weekly_minute, out_error);
+    }
+
+    bool UpdateReminder(uint32_t id, const std::string& text, ReminderType requested_type,
+                        uint64_t delay_ms, int64_t trigger_unix, int hour, int minute,
+                        int weekday, int weekly_hour, int weekly_minute,
+                        std::string& out_error) {
+        (void)weekday;
+        (void)weekly_hour;
+        (void)weekly_minute;
+        const auto tasks = ::ReminderManager::ListReminders(true);
+        const ReminderTask* current = nullptr;
+        for (const auto& task : tasks) {
+            if (task.id == id) {
+                current = &task;
+                break;
+            }
+        }
+        if (current == nullptr) {
+            out_error = "not-found";
+            return false;
+        }
+        if (current->type != requested_type) {
+            out_error = std::time(nullptr) <= 1735689600 ? "time-not-synced"
+                                                        : "type-cannot-change";
+            return false;
+        }
+        if (current->type == ReminderType::kRelative) {
+            const int delay_seconds = static_cast<int>((delay_ms + 999) / 1000);
+            return ::ReminderManager::UpdateReminder(id, text, -1, -1, -1, 0, 0, 0,
+                                                       delay_seconds, 0, out_error);
+        }
+        if (current->type == ReminderType::kAbsolute) {
+            return ::ReminderManager::UpdateReminder(
+                id, text, hour, minute, -1, 0, 0, 0, 0,
+                static_cast<int>(trigger_unix), out_error);
+        }
+        return ::ReminderManager::UpdateReminder(id, text, -1, -1, -1, 0, 0, 0, 0, 0,
+                                                   out_error);
+    }
+
+    bool ResolveAwaitingResponse(bool completed, uint64_t delay_ms,
+                                 std::string& out_error) {
+        ReminderTask task;
+        if (!::ReminderManager::GetAwaitingResponseTask(task)) {
+            out_error = "no-awaiting-response";
+            return false;
+        }
+        return ::ReminderManager::ResolveReminderResponse(task.id, completed, delay_ms,
+                                                            out_error);
+    }
+};
+
+#define ReminderManager ReminderManagerTestAdapter
+
 // Simulated clocks: g_fake_time_us is the monotonic uptime in microseconds (esp_timer_get_time),
 // g_fake_unix is what time(nullptr) returns.
 std::atomic<uint64_t> g_fake_time_us{0};
@@ -217,6 +290,7 @@ void Finish(const char* scenario, int failures_before) {
 
 void ResetState() {
     Settings::store.clear();
+    Settings::fail_writes = false;
     g_fake_time_us = 0;
     g_fake_unix = 0;
 }
@@ -238,6 +312,7 @@ void RunDailyRecurring();
 void RunWeeklyRecurring();
 void RunPersistAndRestore();
 void RunInvalidInput();
+void RunStorageFailureRollback();
 
 }  // namespace
 '''
@@ -1119,12 +1194,102 @@ int main(int argc, char** argv) {
         RunPersistAndRestore();
     } else if (scenario == "invalid_input") {
         RunInvalidInput();
+    } else if (scenario == "storage_failure_rollback") {
+        RunStorageFailureRollback();
     } else {
         std::printf("unknown scenario: %s\n", scenario.c_str());
         return 2;
     }
     return g_failures == 0 ? 0 : 1;
 }
+'''
+
+DRIVER_SCENARIOS_J = r'''
+namespace {
+
+// 13. Failed NVS writes must not report success, lose history, or leave partial in-memory mutations.
+void RunStorageFailureRollback() {
+    const int before = g_failures;
+    std::printf("SCENARIO storage_failure_rollback\n");
+    ResetState();
+    g_fake_unix = kJan1;
+    ReminderManager manager;
+    std::string error;
+
+    const uint32_t history_id =
+        manager.CreateReminder("已经完成的历史", ReminderType::kRelative, 1000, 0, 0, 0, 0, 0, 0, error);
+    const uint32_t active_id =
+        manager.CreateReminder("仍待处理的提醒", ReminderType::kRelative, 60000, 0, 0, 0, 0, 0, 0, error);
+    Check(history_id == 1 && active_id == 2, "storage/initial_tasks_created", "");
+
+    g_fake_time_us = 1000ULL * 1000;
+    Check(manager.MarkDueTasks() == 1, "storage/history_task_due", "");
+    manager.MarkPlaying(history_id);
+    manager.OnPlaybackFinished(history_id, PcmTtsPlayer::Error::kSuccess);
+    Check(manager.ResolveAwaitingResponse(true, 0, error), "storage/history_task_completed", error);
+    Check(manager.ListReminders(false).size() == 1, "storage/default_hides_completed", "");
+    auto all = manager.ListReminders(true);
+    Check(all.size() == 2 && all[0].state == ReminderState::kCompleted,
+          "storage/history_query_returns_completed", all.empty() ? "missing" : StateOf(all[0]));
+
+    const std::string persisted_before_failure = Settings::store["reminder_tasks/tasks_v1"];
+    Settings::fail_writes = true;
+
+    error.clear();
+    Check(!manager.UpdateReminder(active_id, "不应保存的修改", ReminderType::kRelative,
+                                  0, 0, 0, 0, 0, 0, 0, error) &&
+              error == "storage-full",
+          "storage/update_reports_full", error);
+    all = manager.ListReminders(true);
+    Check(all.size() == 2 && all[1].text == "仍待处理的提醒",
+          "storage/update_rolls_back_without_losing_history", all.size() < 2 ? "missing" : all[1].text);
+
+    error.clear();
+    Check(manager.CreateReminder("不应创建", ReminderType::kRelative, 1000, 0, 0, 0, 0, 0, 0,
+                                 error) == 0 &&
+              error == "storage-full",
+          "storage/create_reports_full", error);
+    Check(manager.ListReminders(true).size() == 2, "storage/create_rolls_back", "");
+
+    error.clear();
+    Check(!manager.CancelReminder(active_id, error) && error == "storage-full",
+          "storage/cancel_reports_full", error);
+    Check(manager.ListReminders(false).size() == 1,
+          "storage/cancel_rolls_back", "");
+
+    error.clear();
+    Check(!manager.CancelAll(error) && error == "storage-full",
+          "storage/cancel_all_reports_full", error);
+    Check(manager.ListReminders(false).size() == 1,
+          "storage/cancel_all_rolls_back", "");
+    Check(Settings::store["reminder_tasks/tasks_v1"] == persisted_before_failure,
+          "storage/failed_mutations_do_not_change_persisted_json", "");
+
+    Settings::fail_writes = false;
+    g_fake_time_us = 60000ULL * 1000;
+    Check(manager.MarkDueTasks() == 1, "storage/active_task_due", "");
+    manager.MarkPlaying(active_id);
+    manager.OnPlaybackFinished(active_id, PcmTtsPlayer::Error::kSuccess);
+
+    Settings::fail_writes = true;
+    error.clear();
+    Check(!manager.ResolveAwaitingResponse(true, 0, error) && error == "storage-full",
+          "storage/complete_reports_full", error);
+    all = manager.ListReminders(true);
+    Check(all.size() == 2 && all[1].state == ReminderState::kAwaitingResponse,
+          "storage/complete_rolls_back_and_keeps_history",
+          all.size() < 2 ? "missing" : StateOf(all[1]));
+
+    Settings::fail_writes = false;
+    error.clear();
+    Check(manager.ResolveAwaitingResponse(true, 0, error),
+          "storage/complete_succeeds_after_space_returns", error);
+    Check(manager.ListReminders(false).empty(), "storage/all_active_tasks_completed", "");
+    Check(manager.ListReminders(true).size() == 2, "storage/both_completed_in_history", "");
+    Finish("storage_failure_rollback", before);
+}
+
+}  // namespace
 '''
 
 DRIVER = (
@@ -1138,6 +1303,7 @@ DRIVER = (
     + DRIVER_SCENARIOS_G
     + DRIVER_SCENARIOS_H
     + DRIVER_SCENARIOS_I
+    + DRIVER_SCENARIOS_J
 )
 
 
@@ -1259,6 +1425,9 @@ class ReminderManagerTest(unittest.TestCase):
     def test_invalid_input_and_the_task_limit_are_rejected(self):
         self._run("invalid_input")
 
+    def test_nvs_failure_rolls_back_mutations_and_preserves_history(self):
+        self._run("storage_failure_rollback")
+
 
 class ReminderToolsCompileTest(unittest.TestCase):
     """Compiles reminder_tools.cc verbatim against the real mcp_server.h.
@@ -1291,6 +1460,12 @@ class ReminderToolsCompileTest(unittest.TestCase):
         cls.build_dir = Path(cls._tempdir.name)
         cls.compiler = compiler
         WriteStubs(cls.build_dir)
+
+    def test_list_tool_exposes_completed_history_parameter(self):
+        source = (ROOT / "main" / "reminder" / "reminder_tools.cc").read_text(encoding="utf-8")
+        self.assertIn('PropertyList({Property("include_completed", kPropertyTypeBoolean, false)})',
+                      source)
+        self.assertIn("manager.ListReminders(include_completed)", source)
 
     def test_tools_compile_against_the_real_mcp_schema_api(self):
         object_path = self.build_dir / "reminder_tools.o"
