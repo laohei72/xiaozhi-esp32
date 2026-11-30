@@ -61,9 +61,11 @@ std::string ErrorText(const std::string& code) {
     if (code == "time-not-synced") {
         return "the device clock is not synchronized yet, so only relative reminders work";
     }
-    if (code == "invalid-time") {
-        return "the requested time is not valid";
-    }
+    if (code == "invalid-time") return "the requested time is not valid";
+    if (code == "time-in-past") return "the explicitly requested date and time have already passed; ask the user what future time they want, and do not move it to tomorrow automatically";
+    if (code == "invalid-date") return "the requested calendar date is invalid; tell the user and ask for a valid date";
+    if (code == "hour-minute-required") return "hour and minute must both be provided";
+    if (code == "date-and-day-offset-conflict") return "use either year/month/day or day_offset, not both";
     if (code == "not-found") {
         return "no reminder with that id";
     }
@@ -95,6 +97,12 @@ struct Schedule {
     ReminderType type = ReminderType::kRelative;
     uint64_t delay_ms = 0;
     int64_t trigger_unix = 0;
+    int hour = -1;
+    int minute = -1;
+    int day_offset = -1;
+    int year = 0;
+    int month = 0;
+    int day = 0;
     int daily_hour = 0;
     int daily_minute = 0;
     int weekly_weekday = 0;
@@ -113,6 +121,10 @@ std::string BuildScheduleFromProperties(const PropertyList& properties, Schedule
     const int trigger_unix = properties["trigger_unix"].value<int>();
     const int hour = properties["hour"].value<int>();
     const int minute = properties["minute"].value<int>();
+    const int day_offset = properties["day_offset"].value<int>();
+    const int year = properties["year"].value<int>();
+    const int month = properties["month"].value<int>();
+    const int day = properties["day"].value<int>();
     const int weekday = properties["weekday"].value<int>();
 
     switch (schedule.type) {
@@ -122,12 +134,20 @@ std::string BuildScheduleFromProperties(const PropertyList& properties, Schedule
             }
             schedule.delay_ms = static_cast<uint64_t>(delay_seconds) * 1000;
             break;
-        case ReminderType::kAbsolute:
-            if (trigger_unix <= 0) {
-                return "trigger_unix must be a Unix timestamp in seconds for an absolute reminder";
-            }
+        case ReminderType::kAbsolute: {
+            const bool has_hour = hour >= 0, has_minute = minute >= 0;
+            if (has_hour != has_minute) return "hour-minute-required";
+            const bool any_date = year != 0 || month != 0 || day != 0;
+            const bool has_date = year > 0 && month > 0 && day > 0;
+            if (any_date && !has_date) return "invalid-date";
+            if (has_date && day_offset >= 0) return "date-and-day-offset-conflict";
+            if (has_date && !has_hour) return "hour-minute-required";
+            if (!has_hour && trigger_unix <= 0) return "invalid-time";
             schedule.trigger_unix = trigger_unix;
+            schedule.hour = hour; schedule.minute = minute; schedule.day_offset = day_offset;
+            schedule.year = year; schedule.month = month; schedule.day = day;
             break;
+        }
         case ReminderType::kDaily:
             schedule.daily_hour = hour;
             schedule.daily_minute = minute;
@@ -278,8 +298,12 @@ PropertyList CreateProperties(bool text_required = true) {
         Property("type", kPropertyTypeString, std::string("relative")),
         Property("delay_seconds", kPropertyTypeInteger, 0, 0, 30 * 24 * 60 * 60),
         Property("trigger_unix", kPropertyTypeInteger, 0, 0, int_max),
-        Property("hour", kPropertyTypeInteger, 0, 0, 23),
-        Property("minute", kPropertyTypeInteger, 0, 0, 59),
+        Property("hour", kPropertyTypeInteger, -1, -1, 23),
+        Property("minute", kPropertyTypeInteger, -1, -1, 59),
+        Property("day_offset", kPropertyTypeInteger, -1, -1, 2),
+        Property("year", kPropertyTypeInteger, 0, 0, 2100),
+        Property("month", kPropertyTypeInteger, 0, 0, 12),
+        Property("day", kPropertyTypeInteger, 0, 0, 31),
         Property("weekday", kPropertyTypeInteger, 0, 0, 6),
     });
 }
@@ -306,12 +330,19 @@ void RegisterReminderTools(ReminderManager& manager) {
         "Choose the schedule with `type`:\n"
         "- relative: `delay_seconds` from now. The most reliable kind, and the right choice for "
         "every request phrased as a duration (\"in 30 minutes\", \"in 2 hours\").\n"
-        "- absolute: `trigger_unix`, a Unix timestamp in seconds, for one specific moment.\n"
+        "- absolute: provide `hour` and `minute`, plus either `year`/`month`/`day` for an explicit calendar date or `day_offset` (0=today, 1=tomorrow, 2=the day after tomorrow). If no date is stated, use day_offset=0.\n"
         "- daily: `hour` and `minute`, every day at that time.\n"
         "- weekly: `weekday` (0 = Sunday, 6 = Saturday), `hour` and `minute`, every week.\n"
-        "Daily, weekly and absolute times are the device's local time. Call `self.reminders.list` "
-        "first when the request needs the current time, and check the existing reminders so the "
-        "same task is not created twice.",
+        "For 'today at X', pass the explicit current year/month/day and hour/minute; if already "
+        "past, report time-in-past and ask the user for a new time, never roll it to tomorrow. "
+        "For tomorrow use day_offset=1; for the day after tomorrow use day_offset=2. For 'X "
+        "o'clock' with no date use day_offset=0; a past time then rolls to tomorrow. For a named "
+        "month/day, pass the full year/month/day and hour/minute. Never calculate trigger_unix; "
+        "the device converts local date/time. trigger_unix is compatibility-only. hour/minute "
+        "must be provided together; year/month/day must be provided together; never combine a "
+        "calendar date with day_offset. If time-in-past or invalid-date is returned, explain it "
+        "and ask the user to confirm a new time/date; do not silently retry. Call "
+        "`self.reminders.list` first when needed and check for duplicates.",
         CreateProperties(),
         [&manager](const PropertyList& properties) -> ToolResult {
             ESP_LOGI(TAG,
@@ -332,6 +363,8 @@ void RegisterReminderTools(ReminderManager& manager) {
             const std::string text = properties["text"].value<std::string>();
             const uint32_t id =
                 manager.CreateReminder(text, schedule.type, schedule.delay_ms, schedule.trigger_unix,
+                                       schedule.hour, schedule.minute, schedule.day_offset,
+                                       schedule.year, schedule.month, schedule.day,
                                        schedule.daily_hour, schedule.daily_minute,
                                        schedule.weekly_weekday, schedule.weekly_hour,
                                        schedule.weekly_minute, error);
@@ -441,12 +474,13 @@ void RegisterReminderTools(ReminderManager& manager) {
 
     mcp_server.AddTool(
         "self.reminders.update",
-        "Change an existing reminder and keep its id, for example when the user asks to move it to "
-        "another time. The arguments are the ones of `self.reminders.create` plus `id`, so the "
-        "schedule must be sent in full again: read the current one with `self.reminders.list` "
-        "first. Leave `text` out to keep the current text. A one-shot reminder that already played "
-        "comes back and plays again at the new time. If the task is currently `awaiting_response`, "
-        "use `self.reminders.respond` with action `snooze` instead of changing its schedule.",
+        "Change an existing reminder and keep its id. Read it with `self.reminders.list` first. "
+        "Leave `text` out to keep the current text. When changing the schedule, use the same "
+        "date/time rules as `self.reminders.create`: absolute times use hour/minute and either "
+        "day_offset or year/month/day; never calculate trigger_unix. Explicit dates in the past "
+        "return time-in-past and must be confirmed with the user, never silently moved to tomorrow. "
+        "A one-shot reminder that already played comes back and plays again at the new time. If "
+        "the task is `awaiting_response`, use `self.reminders.respond` with action `snooze`.",
         UpdateProperties(), [&manager](const PropertyList& properties) -> ToolResult {
             Schedule schedule;
             std::string error = BuildScheduleFromProperties(properties, schedule);
@@ -456,9 +490,11 @@ void RegisterReminderTools(ReminderManager& manager) {
             const uint32_t id = static_cast<uint32_t>(properties["id"].value<int>());
             const std::string text = properties["text"].value<std::string>();
             if (!manager.UpdateReminder(id, text, schedule.type, schedule.delay_ms,
-                                        schedule.trigger_unix, schedule.daily_hour,
-                                        schedule.daily_minute, schedule.weekly_weekday,
-                                        schedule.weekly_hour, schedule.weekly_minute, error)) {
+                                        schedule.trigger_unix, schedule.hour, schedule.minute,
+                                        schedule.day_offset, schedule.year, schedule.month,
+                                        schedule.day, schedule.daily_hour, schedule.daily_minute,
+                                        schedule.weekly_weekday, schedule.weekly_hour,
+                                        schedule.weekly_minute, error)) {
                 return std::unexpected(ErrorText(error));
             }
             return DescribeTask(manager, id);
