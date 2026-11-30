@@ -150,6 +150,10 @@ bool MqttProtocol::StartMqttClient(bool report_error) {
                 auto alive = alive_;  // Capture alive flag
                 Application::GetInstance().Schedule([this, alive]() {
                     if (*alive) {
+                        // Notify the application before the channel-closed callback runs.
+                        if (on_server_goodbye_ != nullptr) {
+                            on_server_goodbye_();
+                        }
                         // Server initiated goodbye, don't send goodbye back to avoid ping-pong
                         CloseAudioChannel(false);
                     }
