@@ -85,14 +85,11 @@ public:
                             int weekly_weekday, int weekly_hour, int weekly_minute,
                             std::string& out_error);
 
-    // Rewrites the schedule of an existing task and returns it to kPending.
-    // out_error: not-found, plus the CreateReminder() codes for invalid input.
-    bool UpdateReminder(uint32_t id, const std::string& text, ReminderType type, uint64_t delay_ms,
-                        int64_t trigger_unix, int hour, int minute,
+    // Updates only supplied fields, preserves the task type, and returns it to kPending.
+    // Schedule fields must match the existing type; daily/weekly schedule changes are unsupported.
+    bool UpdateReminder(uint32_t id, const std::string& text, int hour, int minute,
                         int day_offset, int year, int month, int day,
-                        int daily_hour, int daily_minute,
-                        int weekly_weekday, int weekly_hour, int weekly_minute,
-                        std::string& out_error);
+                        int delay_seconds, int trigger_unix, std::string& out_error);
 
     // out_error: not-found when the id is unknown or already cancelled.
     bool CancelReminder(uint32_t id, std::string& out_error);
