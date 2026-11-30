@@ -360,8 +360,7 @@ bool ReminderManager::LoadLocked() {
             continue;
         }
         next_id_ = std::max(next_id_, task.id + 1);
-        if (task.state == ReminderState::kCompleted ||
-            task.state == ReminderState::kCancelled) {
+        if (task.state == ReminderState::kCancelled) {
             continue;
         }
         tasks_.push_back(task);
@@ -450,10 +449,14 @@ static bool PruneAndSave(std::vector<ReminderTask>& tasks) {
 }
 
 bool ReminderManager::SaveLocked() {
-    if (!PruneAndSave(tasks_)) {
+    // Pruning is part of the attempted transaction. Work on a snapshot so a failed NVS write
+    // cannot silently delete completed history from the live task list.
+    std::vector<ReminderTask> candidate = tasks_;
+    if (!PruneAndSave(candidate)) {
         ESP_LOGE(TAG, "Reminder changes could not be persisted");
         return false;
     }
+    tasks_.swap(candidate);
     return true;
 }
 
@@ -598,13 +601,14 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
                               weekly_minute, task.created_ms, task);
     if (!out_error.empty()) return 0;
 
+    const std::vector<ReminderTask> original_tasks = tasks_;
     PruneFinishedLocked();
     task.id = next_id_++;
     if (next_id_ == 0) next_id_ = 1;
     const uint32_t id = task.id;
     tasks_.push_back(task);
     if (!SaveLocked()) {
-        tasks_.pop_back();
+        tasks_ = original_tasks;
         next_id_ = id;
         out_error = "storage-full";
         ESP_LOGE(TAG, "Failed to persist reminder %u: storage full", id);
@@ -855,12 +859,14 @@ bool ReminderManager::CancelAll(std::string& out_error) {
 }
 
 std::vector<ReminderTask> ReminderManager::ListReminders(bool include_completed) const {
-    // include_completed is ignored: completed and cancelled tasks are removed from
-    // tasks_ and are never stored, so the list always contains only active tasks.
-    // The parameter is kept only to avoid changing the header in this change.
-    (void)include_completed;
     std::lock_guard<std::mutex> lock(mutex_);
-    std::vector<ReminderTask> result = tasks_;
+    std::vector<ReminderTask> result;
+    result.reserve(tasks_.size());
+    for (const auto& task : tasks_) {
+        if (task.state == ReminderState::kCancelled) continue;
+        if (!include_completed && task.state == ReminderState::kCompleted) continue;
+        result.push_back(task);
+    }
     std::sort(result.begin(), result.end(),
               [](const ReminderTask& lhs, const ReminderTask& rhs) { return lhs.id < rhs.id; });
     return result;
@@ -1060,25 +1066,27 @@ bool ReminderManager::ResolveReminderResponse(uint32_t id, bool completed, uint6
                 return false;
             }
         } else {
-            std::vector<ReminderTask> original_tasks = tasks_;
-            tasks_.erase(std::remove_if(tasks_.begin(), tasks_.end(),
-                                        [id](const ReminderTask& item) { return item.id == id; }),
-                         tasks_.end());
-            ESP_LOGW(TAG, "Reminder %u completed; no next recurring run can be calculated, removing it", id);
+            const ReminderTask original = *task;
+            task->state = ReminderState::kCompleted;
+            task->recurring_active = false;
+            task->retry_count = 0;
+            task->retry_not_before_ms = 0;
+            ESP_LOGW(TAG, "Reminder %u completed; no next recurring run could be calculated", id);
             if (!SaveLocked()) {
-                tasks_.swap(original_tasks);
+                if (ReminderTask* current = FindLocked(id)) *current = original;
                 out_error = "storage-full";
                 return false;
             }
         }
     } else {
-        std::vector<ReminderTask> original_tasks = tasks_;
-        tasks_.erase(std::remove_if(tasks_.begin(), tasks_.end(),
-                                    [id](const ReminderTask& item) { return item.id == id; }),
-                     tasks_.end());
-        ESP_LOGI(TAG, "Reminder %u explicitly completed and removed", id);
+        const ReminderTask original = *task;
+        task->state = ReminderState::kCompleted;
+        task->recurring_active = false;
+        task->retry_count = 0;
+        task->retry_not_before_ms = 0;
+        ESP_LOGI(TAG, "Reminder %u explicitly completed and retained in history", id);
         if (!SaveLocked()) {
-            tasks_.swap(original_tasks);
+            if (ReminderTask* current = FindLocked(id)) *current = original;
             out_error = "storage-full";
             return false;
         }
