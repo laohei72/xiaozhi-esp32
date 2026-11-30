@@ -69,10 +69,10 @@ constexpr uint64_t kReminderRetryDelayMs = 30 * 1000;
 // The listening window is reopened after every assistant response, with no turn-count limit.
 constexpr uint64_t kReminderResponseProcessingTimeoutMs = 60 * 1000;
 
-// Reminder schedule fields are local time, while the firmware clock is UTC until a zone is set (the
-// time itself comes from the OTA server, there is no SNTP client). The zone therefore comes from
-// the same out-of-band "reminder" NVS namespace as the TTS credentials: tz holds a POSIX TZ string,
-// "CST-8" (UTC+8) when unset. This also fixes the clock on the status bar.
+// The system clock is kept as UTC Unix time. Reminder schedule fields are local time, so TZ is
+// configured separately for localtime_r()/mktime() conversions. The zone comes from the same
+// out-of-band "reminder" NVS namespace as the TTS credentials: tz holds a POSIX TZ string,
+// "CST-8" (UTC+8) when unset. This also fixes local-time display on the status bar.
 void ApplyReminderTimeZone() {
     Settings settings("reminder", false);
     const std::string tz = settings.GetString("tz", "CST-8");
