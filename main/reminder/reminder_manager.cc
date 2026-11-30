@@ -814,10 +814,10 @@ bool ReminderManager::CancelReminder(uint32_t id, std::string& out_error) {
         return false;
     }
     std::vector<ReminderTask> original_tasks = tasks_;
-    tasks_.erase(std::remove_if(tasks_.begin(), tasks_.end(),
-                                [id](const ReminderTask& item) { return item.id == id; }),
-                 tasks_.end());
+    task->state = ReminderState::kCancelled;
+    task->recurring_active = false;
     if (!SaveLocked()) {
+        // SaveLocked may prune entries and invalidate task pointers.
         tasks_.swap(original_tasks);
         out_error = "storage-full";
         ESP_LOGE(TAG, "Failed to persist cancellation of reminder %u: storage full", id);
@@ -830,9 +830,20 @@ bool ReminderManager::CancelReminder(uint32_t id, std::string& out_error) {
 bool ReminderManager::CancelAll(std::string& out_error) {
     out_error.clear();
     std::lock_guard<std::mutex> lock(mutex_);
-    if (tasks_.empty()) return true;
+    if (tasks_.empty()) {
+        return true;
+    }
     std::vector<ReminderTask> original_tasks = tasks_;
-    tasks_.clear();
+    bool changed = false;
+    for (auto& task : tasks_) {
+        if (task.state == ReminderState::kCancelled) continue;
+        task.state = ReminderState::kCancelled;
+        task.recurring_active = false;
+        changed = true;
+    }
+    if (!changed) {
+        return true;
+    }
     if (!SaveLocked()) {
         tasks_.swap(original_tasks);
         out_error = "storage-full";
