@@ -64,7 +64,11 @@ std::string ErrorText(const std::string& code) {
     if (code == "invalid-time") return "the requested time is not valid";
     if (code == "time-in-past") return "the explicitly requested date and time have already passed; ask the user what future time they want, and do not move it to tomorrow automatically";
     if (code == "invalid-date") return "the requested calendar date is invalid; tell the user and ask for a valid date";
-    if (code == "hour-minute-required") return "hour and minute must both be provided";
+    if (code == "hour-minute-required" || code == "hour-minute-must-be-paired") return "hour and minute must both be provided";
+    if (code == "at-least-one-field-required") return "provide at least one field to change";
+    if (code == "date-must-be-complete") return "year, month and day must be provided together";
+    if (code == "delay-seconds-required-for-relative") return "delay_seconds is required for a relative reminder";
+    if (code == "time-update-not-supported-for-recurring") return "schedule changes for daily and weekly reminders are not supported; only text can be changed";
     if (code == "date-and-day-offset-conflict") return "use either year/month/day or day_offset, not both";
     if (code == "not-found") {
         return "no reminder with that id";
@@ -308,13 +312,23 @@ PropertyList CreateProperties(bool text_required = true) {
     });
 }
 
-// Update needs the id on top of the create fields; |text| stays optional so it can be left out to
-// keep the current text.
+// Update fields use sentinels so omitted values never overwrite the stored schedule.
 PropertyList UpdateProperties() {
-    PropertyList properties = CreateProperties(false);
-    properties.AddProperty(
-        Property("id", kPropertyTypeInteger, 1, std::numeric_limits<int>::max()));
-    return properties;
+    const int int_max = std::numeric_limits<int>::max();
+    Property text("text", kPropertyTypeString, std::string());
+    text.SetMaxLength(kMaxTextBytes);
+    return PropertyList({
+        Property("id", kPropertyTypeInteger, 1, int_max),
+        text,
+        Property("hour", kPropertyTypeInteger, -1, -1, 23),
+        Property("minute", kPropertyTypeInteger, -1, -1, 59),
+        Property("day_offset", kPropertyTypeInteger, -1, -1, 2),
+        Property("year", kPropertyTypeInteger, 0, 0, 2100),
+        Property("month", kPropertyTypeInteger, 0, 0, 12),
+        Property("day", kPropertyTypeInteger, 0, 0, 31),
+        Property("delay_seconds", kPropertyTypeInteger, 0, 0, 30 * 24 * 60 * 60),
+        Property("trigger_unix", kPropertyTypeInteger, 0, 0, int_max),
+    });
 }
 
 }  // namespace
@@ -478,27 +492,34 @@ void RegisterReminderTools(ReminderManager& manager) {
 
     mcp_server.AddTool(
         "self.reminders.update",
-        "Change an existing reminder and keep its id. Read it with `self.reminders.list` first. "
-        "Leave `text` out to keep the current text. When changing the schedule, use the same "
-        "date/time rules as `self.reminders.create`: absolute times use hour/minute and either "
-        "day_offset or year/month/day; never calculate trigger_unix. Explicit dates in the past "
-        "return time-in-past and must be confirmed with the user, never silently moved to tomorrow. "
-        "A one-shot reminder that already played comes back and plays again at the new time. If "
-        "the task is `awaiting_response`, use `self.reminders.respond` with action `snooze`.",
+        "Modify the text or schedule of an existing reminder; call `self.reminders.list` first. "
+        "The reminder type cannot be changed. To change type, cancel the old reminder and create "
+        "a new one. At least one field must be changed. A non-empty text replaces the current "
+        "text; an empty or omitted text keeps it unchanged, and text cannot be cleared. "
+        "For absolute reminders, hour and minute may be updated independently; omitted time/date "
+        "parts retain their current values. day_offset (0=today, 1=tomorrow, 2=day after tomorrow) "
+        "is relative to today and retains the current local time unless hour/minute are supplied. "
+        "year/month/day parts may be updated independently and omitted parts retain the current "
+        "date. Do not combine day_offset with calendar-date fields. Explicit dates in the past "
+        "return time-in-past; ask the user for a new time and do not silently roll forward. "
+        "For relative reminders, use delay_seconds. Time changes to daily/weekly reminders are "
+        "not supported; text-only updates are allowed. Never calculate trigger_unix; it is "
+        "compatibility-only. Successful updates return the reminder to pending.",
         UpdateProperties(), [&manager](const PropertyList& properties) -> ToolResult {
-            Schedule schedule;
-            std::string error = BuildScheduleFromProperties(properties, schedule);
-            if (!error.empty()) {
-                return std::unexpected(ErrorText(error));
-            }
             const uint32_t id = static_cast<uint32_t>(properties["id"].value<int>());
             const std::string text = properties["text"].value<std::string>();
-            if (!manager.UpdateReminder(id, text, schedule.type, schedule.delay_ms,
-                                        schedule.trigger_unix, schedule.hour, schedule.minute,
-                                        schedule.day_offset, schedule.year, schedule.month,
-                                        schedule.day, schedule.daily_hour, schedule.daily_minute,
-                                        schedule.weekly_weekday, schedule.weekly_hour,
-                                        schedule.weekly_minute, error)) {
+            const int hour = properties["hour"].value<int>();
+            const int minute = properties["minute"].value<int>();
+            const int day_offset = properties["day_offset"].value<int>();
+            const int year = properties["year"].value<int>();
+            const int month = properties["month"].value<int>();
+            const int day = properties["day"].value<int>();
+            const int delay_seconds = properties["delay_seconds"].value<int>();
+            const int trigger_unix = properties["trigger_unix"].value<int>();
+
+            std::string error;
+            if (!manager.UpdateReminder(id, text, hour, minute, day_offset, year, month, day,
+                                        delay_seconds, trigger_unix, error)) {
                 return std::unexpected(ErrorText(error));
             }
             return DescribeTask(manager, id);
