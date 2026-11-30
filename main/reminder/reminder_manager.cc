@@ -600,11 +600,10 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
     return id;
 }
 
-bool ReminderManager::UpdateReminder(uint32_t id, const std::string& text, ReminderType type,
-                                     uint64_t delay_ms, int64_t trigger_unix, int hour, int minute,
+bool ReminderManager::UpdateReminder(uint32_t id, const std::string& text, int hour, int minute,
                                      int day_offset, int year, int month, int day,
-                                     int daily_hour, int daily_minute, int weekly_weekday,
-                                     int weekly_hour, int weekly_minute, std::string& out_error) {
+                                     int delay_seconds, int trigger_unix,
+                                     std::string& out_error) {
     out_error.clear();
     if (!text.empty() && IsBlank(text)) {
         out_error = "empty-text";
@@ -614,24 +613,174 @@ bool ReminderManager::UpdateReminder(uint32_t id, const std::string& text, Remin
         out_error = "text-too-long";
         return false;
     }
+
     std::lock_guard<std::mutex> lock(mutex_);
     ReminderTask* task = FindLocked(id);
     if (task == nullptr || task->state == ReminderState::kCancelled) {
         out_error = "not-found";
         return false;
     }
+
+    const bool has_hour = hour >= 0;
+    const bool has_minute = minute >= 0;
+    const bool has_day_offset = day_offset >= 0;
+    const bool has_year = year > 0;
+    const bool has_month = month > 0;
+    const bool has_day = day > 0;
+    const bool has_date_part = has_year || has_month || has_day;
+    const bool has_delay = delay_seconds > 0;
+    const bool has_trigger = trigger_unix > 0;
+    const bool has_schedule_change = has_hour || has_minute || has_day_offset ||
+                                     has_date_part || has_delay || has_trigger;
+
+    if (text.empty() && !has_schedule_change) {
+        out_error = "at-least-one-field-required";
+        return false;
+    }
+    if (has_trigger && (has_hour || has_minute || has_day_offset || has_date_part || has_delay)) {
+        out_error = "invalid-time";
+        return false;
+    }
+    if (has_day_offset && has_date_part) {
+        out_error = "date-and-day-offset-conflict";
+        return false;
+    }
+    if (has_delay && (has_hour || has_minute || has_day_offset || has_date_part || has_trigger)) {
+        out_error = "invalid-time";
+        return false;
+    }
+
+    // Work on a copy: every validation failure leaves the stored task untouched.
     ReminderTask updated = *task;
-    out_error = BuildSchedule(type, delay_ms, trigger_unix, hour, minute, day_offset, year, month,
-                              day, daily_hour, daily_minute, weekly_weekday, weekly_hour,
-                              weekly_minute, updated.created_ms, updated);
-    if (!out_error.empty()) return false;
     if (!text.empty()) updated.text = text;
+
+    if (has_schedule_change) {
+        switch (updated.type) {
+            case ReminderType::kRelative: {
+                if (!has_delay || has_hour || has_minute || has_day_offset ||
+                    has_date_part || has_trigger) {
+                    out_error = "delay-seconds-required-for-relative";
+                    return false;
+                }
+                const uint64_t now_ms = NowMonotonicMs();
+                const uint64_t delay_ms = static_cast<uint64_t>(delay_seconds) * 1000;
+                if (delay_ms == 0 || delay_ms > UINT64_MAX - now_ms) {
+                    out_error = "invalid-time";
+                    return false;
+                }
+                updated.created_ms = now_ms;
+                updated.trigger_ms = now_ms + delay_ms;
+                updated.trigger_unix = 0;
+                break;
+            }
+            case ReminderType::kAbsolute: {
+                if (has_delay) {
+                    out_error = "invalid-time";
+                    return false;
+                }
+                if (!IsSystemTimeSynced()) {
+                    out_error = "time-not-synced";
+                    return false;
+                }
+                if (has_trigger) {
+                    if (static_cast<int64_t>(trigger_unix) <= NowUnixSeconds()) {
+                        out_error = "time-in-past";
+                        return false;
+                    }
+                    updated.trigger_unix = trigger_unix;
+                    break;
+                }
+
+                const std::time_t base_unix = static_cast<std::time_t>(updated.trigger_unix);
+                struct tm target = {};
+                if (updated.trigger_unix <= 0 || localtime_r(&base_unix, &target) == nullptr) {
+                    out_error = "invalid-time";
+                    return false;
+                }
+                const int target_hour = has_hour ? hour : target.tm_hour;
+                const int target_minute = has_minute ? minute : target.tm_min;
+                const int target_year = has_year ? year : target.tm_year + 1900;
+                const int target_month = has_month ? month : target.tm_mon + 1;
+                const int target_day = has_day ? day : target.tm_mday;
+                if (target_hour < 0 || target_hour > 23 ||
+                    target_minute < 0 || target_minute > 59 ||
+                    target_year < 2025 || target_year > 2100 ||
+                    target_month < 1 || target_month > 12 ||
+                    target_day < 1 || target_day > 31) {
+                    out_error = "invalid-date";
+                    return false;
+                }
+
+                // day_offset is relative to today, retaining the existing local clock time
+                // unless the caller supplied a replacement hour and/or minute.
+                if (has_day_offset) {
+                    const std::time_t now = static_cast<std::time_t>(NowUnixSeconds());
+                    if (localtime_r(&now, &target) == nullptr) {
+                        out_error = "invalid-time";
+                        return false;
+                    }
+                    target.tm_mday += day_offset;
+                } else {
+                    target.tm_year = target_year - 1900;
+                    target.tm_mon = target_month - 1;
+                    target.tm_mday = target_day;
+                }
+                target.tm_hour = target_hour;
+                target.tm_min = target_minute;
+                target.tm_sec = 0;
+                target.tm_isdst = -1;
+                std::time_t candidate = mktime(&target);
+                if (candidate == static_cast<std::time_t>(-1)) {
+                    out_error = "invalid-time";
+                    return false;
+                }
+                struct tm check = {};
+                if (localtime_r(&candidate, &check) == nullptr ||
+                    check.tm_year != target.tm_year || check.tm_mon != target.tm_mon ||
+                    check.tm_mday != target.tm_mday || check.tm_hour != target_hour ||
+                    check.tm_min != target_minute || check.tm_sec != 0) {
+                    out_error = "invalid-date";
+                    return false;
+                }
+                const int64_t now_unix = NowUnixSeconds();
+                if (static_cast<int64_t>(candidate) <= now_unix) {
+                    if (has_day_offset && day_offset == 0) {
+                        struct tm tomorrow = check;
+                        tomorrow.tm_mday += 1;
+                        tomorrow.tm_isdst = -1;
+                        candidate = mktime(&tomorrow);
+                        if (candidate == static_cast<std::time_t>(-1) ||
+                            localtime_r(&candidate, &check) == nullptr ||
+                            check.tm_hour != target_hour || check.tm_min != target_minute) {
+                            out_error = "invalid-time";
+                            return false;
+                        }
+                    } else {
+                        out_error = "time-in-past";
+                        return false;
+                    }
+                }
+                if (static_cast<int64_t>(candidate) <= now_unix) {
+                    out_error = "time-in-past";
+                    return false;
+                }
+                updated.trigger_unix = static_cast<int64_t>(candidate);
+                break;
+            }
+            case ReminderType::kDaily:
+            case ReminderType::kWeekly:
+                out_error = "time-update-not-supported-for-recurring";
+                return false;
+        }
+    }
+
     updated.state = ReminderState::kPending;
     updated.retry_not_before_ms = 0;
     updated.retry_count = 0;
     *task = updated;
     SaveLocked();
-    ESP_LOGI(TAG, "Updated reminder %u (%s): %s", id, TypeName(type), updated.text.c_str());
+    ESP_LOGI(TAG, "Updated reminder %u (%s): %s", id, TypeName(updated.type),
+             updated.text.c_str());
     return true;
 }
 
