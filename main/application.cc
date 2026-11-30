@@ -746,6 +746,21 @@ void Application::InitializeProtocol() {
         }
     });
 
+    protocol_->OnServerGoodbye([this]() {
+        if (reminder_response_listening_) {
+            ReminderTask task;
+            if (reminder_manager_.GetAwaitingResponseTask(task)) {
+                if (reminder_manager_.PauseReminder(task.id)) {
+                    ESP_LOGI(TAG, "Reminder %u paused after server goodbye",
+                             static_cast<unsigned long>(task.id));
+                }
+            }
+            reminder_response_listening_ = false;
+            reminder_response_resolution_pending_ = false;
+            reminder_response_deadline_ms_ = 0;
+        }
+    });
+
     protocol_->OnAudioChannelClosed([this, &board]() {
         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
         Schedule([this]() {
