@@ -755,12 +755,23 @@ bool ReminderManager::ResolveReminderResponse(uint32_t id, bool completed, uint6
         out_error = "reminder id not found";
         return false;
     }
-    if (task->state != ReminderState::kAwaitingResponse &&
-        task->state != ReminderState::kPaused) {
-        out_error = "reminder is not awaiting a response or paused";
+    const bool awaiting_response = task->state == ReminderState::kAwaitingResponse;
+    const bool paused = task->state == ReminderState::kPaused;
+    const bool not_yet_spoken = task->state == ReminderState::kPending ||
+                                task->state == ReminderState::kDue;
+
+    // Completion may acknowledge any active task, including one not spoken yet. Snoozing only
+    // makes sense after the reminder has been spoken and is awaiting the user's decision.
+    if (completed) {
+        if (!awaiting_response && !paused && !not_yet_spoken) {
+            out_error = "reminder cannot be completed in its current state";
+            return false;
+        }
+    } else if (!awaiting_response && !paused) {
+        out_error = "only an awaiting-response or paused reminder can be snoozed";
         return false;
     }
-    if (task->state == ReminderState::kAwaitingResponse) {
+    if (awaiting_response) {
         for (const auto& candidate : tasks_) {
             if (candidate.id != id && candidate.state == ReminderState::kAwaitingResponse) {
                 out_error = "another reminder currently owns the response channel";
