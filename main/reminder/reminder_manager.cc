@@ -1049,7 +1049,7 @@ bool ReminderManager::ResolveReminderResponse(uint32_t id, bool completed, uint6
                 return false;
             }
         } else {
-            const std::vector<ReminderTask> original_tasks = tasks_;
+            std::vector<ReminderTask> original_tasks = tasks_;
             tasks_.erase(std::remove_if(tasks_.begin(), tasks_.end(),
                                         [id](const ReminderTask& item) { return item.id == id; }),
                          tasks_.end());
@@ -1061,7 +1061,7 @@ bool ReminderManager::ResolveReminderResponse(uint32_t id, bool completed, uint6
             }
         }
     } else {
-        const std::vector<ReminderTask> original_tasks = tasks_;
+        std::vector<ReminderTask> original_tasks = tasks_;
         tasks_.erase(std::remove_if(tasks_.begin(), tasks_.end(),
                                     [id](const ReminderTask& item) { return item.id == id; }),
                      tasks_.end());
