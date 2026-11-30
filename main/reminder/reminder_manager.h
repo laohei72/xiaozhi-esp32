@@ -79,15 +79,20 @@ public:
     // Creates a task and returns its id (> 0), or 0 with out_error set to one of:
     // empty-text, text-too-long, task-limit-reached, time-not-synced, invalid-time.
     uint32_t CreateReminder(const std::string& text, ReminderType type, uint64_t delay_ms,
-                            int64_t trigger_unix, int daily_hour, int daily_minute,
+                            int64_t trigger_unix, int hour, int minute,
+                            int day_offset, int year, int month, int day,
+                            int daily_hour, int daily_minute,
                             int weekly_weekday, int weekly_hour, int weekly_minute,
                             std::string& out_error);
 
     // Rewrites the schedule of an existing task and returns it to kPending.
     // out_error: not-found, plus the CreateReminder() codes for invalid input.
     bool UpdateReminder(uint32_t id, const std::string& text, ReminderType type, uint64_t delay_ms,
-                        int64_t trigger_unix, int daily_hour, int daily_minute, int weekly_weekday,
-                        int weekly_hour, int weekly_minute, std::string& out_error);
+                        int64_t trigger_unix, int hour, int minute,
+                        int day_offset, int year, int month, int day,
+                        int daily_hour, int daily_minute,
+                        int weekly_weekday, int weekly_hour, int weekly_minute,
+                        std::string& out_error);
 
     // out_error: not-found when the id is unknown or already cancelled.
     bool CancelReminder(uint32_t id, std::string& out_error);
@@ -142,9 +147,10 @@ private:
     // Validates the schedule for |type| and fills the trigger/rule fields of |task|. Returns an
     // empty string on success, otherwise one of the CreateReminder() error codes.
     static std::string BuildSchedule(ReminderType type, uint64_t delay_ms, int64_t trigger_unix,
-                                    int daily_hour, int daily_minute, int weekly_weekday,
-                                    int weekly_hour, int weekly_minute, uint64_t created_ms,
-                                    ReminderTask& task);
+                                    int hour, int minute, int day_offset, int year, int month,
+                                    int day, int daily_hour, int daily_minute,
+                                    int weekly_weekday, int weekly_hour, int weekly_minute,
+                                    uint64_t created_ms, ReminderTask& task);
 
     ReminderTask* FindLocked(uint32_t id);
     const ReminderTask* FindLocked(uint32_t id) const;
