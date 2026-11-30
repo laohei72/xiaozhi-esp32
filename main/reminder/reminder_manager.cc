@@ -830,7 +830,6 @@ bool ReminderManager::PauseReminder(uint32_t id) {
     if (task == nullptr || task->state != ReminderState::kAwaitingResponse) return false;
     task->state = ReminderState::kPaused;
     SaveLocked();
-    ESP_LOGI(TAG, "Reminder %u paused after server goodbye", id);
     return true;
 }
 
