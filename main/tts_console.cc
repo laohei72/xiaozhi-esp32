@@ -236,14 +236,14 @@ int TtsCommand(int argc, char** argv) {
 
     if (argc == 3 && std::strcmp(argv[1], "provider") == 0) {
         if (std::strcmp(argv[2], "baidu") != 0 && std::strcmp(argv[2], "azure") != 0) {
-            std::printf("提供商只能是 baidu 或 azure。\\r\\n");
+            std::printf("提供商只能是 baidu 或 azure。\r\n");
             return 1;
         }
         if (!SaveConfigValue("tts_provider", argv[2])) {
-            std::printf("保存提供商选择失败。\\r\\n");
+            std::printf("保存提供商选择失败。\r\n");
             return 1;
         }
-        std::printf("提醒 TTS 提供商已设置为：%s。\\r\\n",
+        std::printf("提醒 TTS 提供商已设置为：%s。\r\n",
                     std::strcmp(argv[2], "azure") == 0 ? "微软 Azure Speech" : "百度");
         return 0;
     }
