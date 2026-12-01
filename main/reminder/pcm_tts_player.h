@@ -55,6 +55,7 @@ public:
         kHttpFailed,
         kBaiduJsonError,
         kAudioFormatError,
+        kServiceRejected,
     };
 
     enum class ReadResult {
