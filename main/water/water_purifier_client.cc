@@ -98,8 +98,20 @@ void WaterPurifierClient::Run() {
         });
         websocket->OnDisconnected([this, events]() {
             connected_.store(false);
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                latest_json_.clear();
+                last_update_us_ = 0;
+            }
             xEventGroupSetBits(events, kDisconnectedBit);
         });
+
+        // A reconnect must obtain a new snapshot before the MCP tool can report live values.
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            latest_json_.clear();
+            last_update_us_ = 0;
+        }
 
         ESP_LOGI(TAG, "Connecting to water purifier: %s", kWaterPurifierUrl);
         auto result = websocket->Connect(kWaterPurifierUrl);
