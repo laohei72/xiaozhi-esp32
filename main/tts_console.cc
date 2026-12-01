@@ -195,7 +195,7 @@ void PrintStatus() {
                 has_azure_voice ? "" : "（默认）");
 }
 
-int SetBaiduValue(const char* key, const char* label) {
+int SetConfigValue(const char* key, const char* label) {
     std::string value;
     if (!ReadHiddenLine(label, value)) {
         return 1;
@@ -262,10 +262,10 @@ int TtsCommand(int argc, char** argv) {
 
     if (argc == 3 && std::strcmp(argv[1], "baidu") == 0) {
         if (std::strcmp(argv[2], "set-ak") == 0) {
-            return SetBaiduValue("tts_api_key", "请输入百度 AK");
+            return SetConfigValue("tts_api_key", "请输入百度 AK");
         }
         if (std::strcmp(argv[2], "set-sk") == 0) {
-            return SetBaiduValue("tts_secret_key", "请输入百度 SK");
+            return SetConfigValue("tts_secret_key", "请输入百度 SK");
         }
         if (std::strcmp(argv[2], "set-voice") == 0) {
             std::string voice;
