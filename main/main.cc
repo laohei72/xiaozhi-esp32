@@ -8,6 +8,7 @@
 #include <freertos/task.h>
 
 #include "application.h"
+#include "tts_console.h"
 
 #define TAG "main"
 
@@ -25,5 +26,8 @@ extern "C" void app_main(void)
     // Initialize and run the application
     auto& app = Application::GetInstance();
     app.Initialize();
+    if (!InitializeTtsConsole(app)) {
+        ESP_LOGW(TAG, "TTS serial console unavailable; continuing normal application startup");
+    }
     app.Run();  // This function runs the main event loop and never returns
 }
