@@ -211,14 +211,15 @@ int SetBaiduValue(const char* key, const char* label) {
 int TtsCommand(int argc, char** argv) {
     if (argc == 1 || (argc == 2 && std::strcmp(argv[1], "help") == 0)) {
         std::printf(
-            "命令：\r\n"
-            "  tts status             查看百度和 Azure 配置状态\r\n"
-            "  tts baidu set-ak       设置百度 AK（输入不回显）\r\n"
-            "  tts baidu set-sk       设置百度 SK（输入不回显）\r\n"
-            "  tts baidu set-voice    设置百度音色 ID\r\n"
-            "  tts baidu test         播放百度 TTS 测试语句\r\n");\n            "  tts azure set-key         设置 Azure Speech Key（输入不回显）\\r\\n"
+            "命令：\\r\\n"
+            "  tts status                查看百度和 Azure 配置状态\\r\\n"
+            "  tts baidu set-ak          设置百度 AK（输入不回显）\\r\\n"
+            "  tts baidu set-sk          设置百度 SK（输入不回显）\\r\\n"
+            "  tts baidu set-voice       设置百度音色 ID\\r\\n"
+            "  tts baidu test            播放百度 TTS 测试语句\\r\\n"
+            "  tts azure set-key         设置 Azure Speech Key（输入不回显）\\r\\n"
             "  tts azure set-region      设置 Azure Speech Region\\r\\n"
-            "  tts azure set-voice       设置 Azure Speech Voice\\r\\n"
+            "  tts azure set-voice       设置 Azure Speech Voice\\r\\n");
         return 0;
     }
 
