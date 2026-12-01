@@ -225,7 +225,8 @@ int TtsCommand(int argc, char** argv) {
             "  tts baidu test            播放百度 TTS 测试语句\r\n"
             "  tts azure set-key         设置 Azure Speech Key（输入不回显）\r\n"
             "  tts azure set-region      设置 Azure Speech Region\r\n"
-            "  tts azure set-voice       设置 Azure Speech Voice\r\n");
+            "  tts azure set-voice       设置 Azure Speech Voice\r\n"
+            "  tts azure test            播放 Azure Speech 测试语句\r\n");
         return 0;
     }
 
@@ -249,6 +250,15 @@ int TtsCommand(int argc, char** argv) {
     }
 
     if (argc == 3 && std::strcmp(argv[1], "azure") == 0) {
+        if (std::strcmp(argv[2], "test") == 0) {
+            if (g_application == nullptr) {
+                std::printf("应用尚未初始化，无法启动测试。\\r\\n");
+                return 1;
+            }
+            g_application->StartPcmTtsTest(true);
+            std::printf("已请求启动 Azure Speech TTS 测试；请查看后续设备日志和播报结果。\\r\\n");
+            return 0;
+        }
         if (std::strcmp(argv[2], "set-key") == 0) {
             return SetConfigValue("azure_speech_key", "请输入 Azure Speech Key");
         }
@@ -311,7 +321,7 @@ int TtsCommand(int argc, char** argv) {
                 std::printf("应用尚未初始化，无法启动测试。\r\n");
                 return 1;
             }
-            g_application->StartPcmTtsTest();
+            g_application->StartPcmTtsTest(false);
             std::printf("已请求启动百度 TTS 测试；请查看后续设备日志和播报结果。\r\n");
             return 0;
         }
