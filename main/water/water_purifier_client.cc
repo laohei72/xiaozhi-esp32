@@ -16,9 +16,11 @@ namespace {
 constexpr char kWaterPurifierUrl[] = "ws://192.168.3.147/ws";
 constexpr int kWebSocketConnectId = 2;
 constexpr size_t kMaxSnapshotBytes = 8192;
+constexpr size_t kMaxCommandBytes = 256;
 constexpr int64_t kSnapshotFreshnessUs = 3500000;
 constexpr int64_t kNoDataReconnectUs = 5000000;
 constexpr EventBits_t kDisconnectedBit = (1U << 0);
+constexpr TickType_t kCommandPollTicks = pdMS_TO_TICKS(100);
 
 bool IsWaterPurifierSnapshot(const char* data, size_t length) {
     if (data == nullptr || length == 0 || length > kMaxSnapshotBytes) {
@@ -102,6 +104,7 @@ void WaterPurifierClient::Run() {
                 std::lock_guard<std::mutex> lock(mutex_);
                 latest_json_.clear();
                 last_update_us_ = 0;
+                queued_command_.clear();
             }
             xEventGroupSetBits(events, kDisconnectedBit);
         });
@@ -111,6 +114,8 @@ void WaterPurifierClient::Run() {
             std::lock_guard<std::mutex> lock(mutex_);
             latest_json_.clear();
             last_update_us_ = 0;
+            queued_command_.clear();
+            command_in_flight_ = false;
         }
 
         ESP_LOGI(TAG, "Connecting to water purifier: %s", kWaterPurifierUrl);
@@ -129,9 +134,32 @@ void WaterPurifierClient::Run() {
             }
 
             while (websocket->IsConnected()) {
+                std::string command;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (!queued_command_.empty() && !command_in_flight_) {
+                        command.swap(queued_command_);
+                        command_in_flight_ = true;
+                    }
+                }
+
+                if (!command.empty()) {
+                    const bool sent = websocket->Send(command);
+                    {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        command_in_flight_ = false;
+                    }
+                    if (sent) {
+                        ESP_LOGI(TAG, "Purifier control command sent to WebSocket");
+                    } else {
+                        ESP_LOGW(TAG, "Failed to send purifier control command");
+                        break;
+                    }
+                }
+
                 const EventBits_t bits =
                     xEventGroupWaitBits(events, kDisconnectedBit, pdTRUE, pdFALSE,
-                                        pdMS_TO_TICKS(1000));
+                                        kCommandPollTicks);
                 if ((bits & kDisconnectedBit) != 0) {
                     break;
                 }
@@ -153,6 +181,11 @@ void WaterPurifierClient::Run() {
         // Destroy the WebSocket before deleting the event group: its receive task may still invoke
         // OnDisconnected while the transport is being joined.
         websocket.reset();
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            queued_command_.clear();
+            command_in_flight_ = false;
+        }
         vEventGroupDelete(events);
         vTaskDelay(pdMS_TO_TICKS(3000));
     }
@@ -170,5 +203,19 @@ bool WaterPurifierClient::GetLatestStatus(std::string& json) const {
     }
 
     json = latest_json_;
+    return true;
+}
+
+bool WaterPurifierClient::QueueCommand(const std::string& command) {
+    if (command.empty() || command.size() > kMaxCommandBytes || !connected_.load()) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!connected_.load() || !queued_command_.empty() || command_in_flight_) {
+        return false;
+    }
+
+    queued_command_ = command;
     return true;
 }
