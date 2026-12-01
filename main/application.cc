@@ -9,6 +9,7 @@
 #include "mcp_server.h"
 #include "mqtt_protocol.h"
 #include "reminder/reminder_tools.h"
+#include "water/water_tools.h"
 #include "settings.h"
 #include "system_info.h"
 #include "text_glyph_payload.h"
@@ -230,6 +231,7 @@ void Application::Initialize() {
     // The reminder feature keeps its tools in its own translation unit; the manager is a member, so
     // both transports reach the same task list.
     RegisterReminderTools(reminder_manager_);
+    RegisterWaterTools(water_purifier_client_);
     // Registration is complete here, so this is the only place the whole inventory exists.
     // It is logged because a server that accepts a bounded number of tools drops the rest
     // quietly: the only sign on this device was an alert at boot and a sad face, which is
@@ -470,6 +472,8 @@ void Application::Run() {
 
 void Application::HandleNetworkConnectedEvent() {
     ESP_LOGI(TAG, "Network connected");
+    // Keep purifier I/O on its own low-priority worker; never block the Application task.
+    water_purifier_client_.Start();
     auto state = GetDeviceState();
 
     if (state == kDeviceStateStarting || state == kDeviceStateWifiConfiguring) {
