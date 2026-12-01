@@ -18,7 +18,7 @@ constexpr int kWebSocketConnectId = 2;
 constexpr size_t kMaxSnapshotBytes = 8192;
 constexpr int64_t kSnapshotFreshnessUs = 3500000;
 constexpr int64_t kNoDataReconnectUs = 5000000;
-constexpr EventBits_t kDisconnectedBit = BIT0;
+constexpr EventBits_t kDisconnectedBit = (1U << 0);
 
 bool IsWaterPurifierSnapshot(const char* data, size_t length) {
     if (data == nullptr || length == 0 || length > kMaxSnapshotBytes) {
