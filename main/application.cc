@@ -19,7 +19,6 @@
 #include <arpa/inet.h>
 #include <cJSON.h>
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <vector>
 #include <cstdlib>
@@ -101,35 +100,6 @@ void ApplyReminderTimeZone() {
     }
     tzset();
     ESP_LOGI(TAG, "Reminder time zone: %s", tz.c_str());
-}
-
-// A short 880 Hz, 100 ms reminder chime in the PCM player's native 24 kHz mono s16le format.
-// It is prepended to the selected provider's stream, so both Baidu and Azure use the same sound.
-std::vector<uint8_t> BuildReminderChimePcm() {
-    constexpr int kSampleRate = 24000;
-    constexpr int kDurationMs = 100;
-    constexpr int kFadeMs = 5;
-    constexpr int kSampleCount = kSampleRate * kDurationMs / 1000;
-    constexpr int kFadeSamples = kSampleRate * kFadeMs / 1000;
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr double kFrequencyHz = 880.0;
-    constexpr double kAmplitude = 0.20;
-
-    std::vector<uint8_t> pcm(static_cast<size_t>(kSampleCount) * 2);
-    for (int i = 0; i < kSampleCount; ++i) {
-        double envelope = 1.0;
-        if (i < kFadeSamples) {
-            envelope = static_cast<double>(i) / kFadeSamples;
-        } else if (i >= kSampleCount - kFadeSamples) {
-            envelope = static_cast<double>(kSampleCount - 1 - i) / kFadeSamples;
-        }
-        const double wave = std::sin(2.0 * kPi * kFrequencyHz * i / kSampleRate);
-        const auto sample = static_cast<int16_t>(std::lround(wave * kAmplitude * envelope * 32767.0));
-        const uint16_t bits = static_cast<uint16_t>(sample);
-        pcm[static_cast<size_t>(i) * 2] = static_cast<uint8_t>(bits & 0xff);
-        pcm[static_cast<size_t>(i) * 2 + 1] = static_cast<uint8_t>((bits >> 8) & 0xff);
-    }
-    return pcm;
 }
 
 // esp_timer_get_time() in ms, the base every relative reminder deadline uses.
@@ -377,6 +347,11 @@ void Application::Run() {
         if (bits & MAIN_EVENT_PLAYBACK_DRAINED) {
             if (audio_service_.IsPlaybackIdle()) {
                 notify_player_.OnPlaybackDrained();
+                if (pending_reminder_after_chime_) {
+                    ReminderTask task = std::move(*pending_reminder_after_chime_);
+                    pending_reminder_after_chime_.reset();
+                    StartReminderTts(task);
+                }
             }
             // Deferred listening start (auto mode): the playback queue has
             // drained, so it is now safe to enable voice processing.
@@ -1747,30 +1722,30 @@ void Application::HandleReminderTick() {
 
 bool Application::StartReminderPlayback(const ReminderTask& task) {
     const uint32_t id = task.id;
+    ESP_LOGI(TAG, "Queuing reminder %lu", static_cast<unsigned long>(id));
+
+    // Claim the task before playing the built-in prompt so the next clock tick cannot start it again.
+    reminder_manager_.MarkPlaying(id);
+
+    // Reuse Xiaozhi's built-in popup Ding. The playback-drained event starts TTS only after
+    // the OGG sound has completely left the shared audio output queue.
+    pending_reminder_after_chime_ = task;
+    audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+    return true;
+}
+
+bool Application::StartReminderTts(const ReminderTask& task) {
+    const uint32_t id = task.id;
     const std::string text = task.text;
     ESP_LOGI(TAG, "Speaking reminder %lu", static_cast<unsigned long>(id));
-
-    // Claim the task before any I/O: TakeNextDueTask() is read-only, so this is what keeps the next
-    // tick from starting the same task again while the worker is still fetching the credentials.
-    reminder_manager_.MarkPlaying(id);
 
     // Provider selection is persisted in the reminder namespace; Baidu remains the default.
     // The selected source opens on the PCM worker task, never blocking the main event loop.
     const bool use_azure = IsAzureTtsSelected();
     active_tts_is_azure_ = use_azure;
-    // Put the local chime at the head of the same PCM stream. This keeps the sound identical
-    // for both providers and guarantees it finishes before the first spoken TTS samples.
-    PcmTtsPlayer::ChunkReader reader =
-        [this, use_azure, chime_pcm = BuildReminderChimePcm(), chime_pending = true](
-            std::vector<uint8_t>& chunk) mutable {
-            if (chime_pending) {
-                chunk = std::move(chime_pcm);
-                chime_pending = false;
-                ESP_LOGI(TAG, "Reminder chime queued before speech");
-                return PcmTtsPlayer::ReadResult::kOk;
-            }
-            return use_azure ? azure_tts_source_.Read(chunk) : baidu_tts_source_.Read(chunk);
-        };
+    PcmTtsPlayer::ChunkReader reader = [this, use_azure](std::vector<uint8_t>& chunk) {
+        return use_azure ? azure_tts_source_.Read(chunk) : baidu_tts_source_.Read(chunk);
+    };
     PcmTtsPlayer::PrepareCallback prepare = [this, text, use_azure]() {
         return use_azure ? azure_tts_source_.Open(text) : baidu_tts_source_.Open(text);
     };
@@ -1785,8 +1760,6 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
     if (!StartPcmTtsSession(provider_name, kBaiduTtsSampleRate, kBaiduTtsChannels,
                             std::move(reader), std::move(prepare), std::move(close))) {
         active_tts_is_azure_ = false;
-        // Nothing was started, so hand the task back: it stays due and is retried on a later tick
-        // instead of being dropped.
         reminder_manager_.MarkPlaybackFailed(id);
         reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
         ESP_LOGW(TAG, "Failed to start reminder %lu playback", static_cast<unsigned long>(id));
