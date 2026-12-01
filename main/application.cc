@@ -33,7 +33,7 @@ namespace {
 
 // Stage-4b self test: a fixed Chinese sentence rendered by Baidu TTS, streamed through the same
 // PCM playback path a reminder will use.
-constexpr char kBaiduTtsSelfTestText[] = "测试一下，这是提醒时间的语音播报。";
+constexpr char kPcmTtsSelfTestText[] = "测试一下，这是提醒时间的语音播报。";
 // The only format AudioService::BeginPcmPlayback() accepts, and the format the request asks for.
 constexpr int kBaiduTtsSampleRate = BaiduTtsSource::kSampleRate;
 constexpr int kBaiduTtsChannels = BaiduTtsSource::kChannels;
@@ -1542,8 +1542,10 @@ void Application::StartPcmTtsTest(bool use_azure) {
             return use_azure ? azure_tts_source_.Read(chunk) : baidu_tts_source_.Read(chunk);
         };
         PcmTtsPlayer::PrepareCallback prepare = [this, use_azure]() {
-            return use_azure ? azure_tts_source_.Open(kBaiduTtsSelfTestText)
-                             : baidu_tts_source_.Open(kBaiduTtsSelfTestText);
+            if (use_azure) {
+                return azure_tts_source_.Open(kPcmTtsSelfTestText);
+            }
+            return baidu_tts_source_.Open(kPcmTtsSelfTestText);
         };
         PcmTtsPlayer::CloseCallback close = [this, use_azure]() {
             if (use_azure) {
