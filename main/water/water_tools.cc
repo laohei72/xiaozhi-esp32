@@ -356,9 +356,12 @@ void RegisterWaterTools(WaterPurifierClient& client) {
         "PHASE cancel: use only when the user explicitly cancels or declines the pending operation; "
         "pass its challenge_id.\n"
         "The purifier WebSocket protocol has no execution acknowledgement. After confirm succeeds, "
-        "say the command was queued for transmission, not that the physical operation completed. "
-        "For restart/clear_stats/factory_reset, the device is expected to reboot. Never retry a "
-        "command automatically after a timeout or ambiguous result; ask the user to request it again.",
+        "call self.water.get_status once to obtain a fresh snapshot. Report only what that snapshot "
+        "actually shows; if it does not prove the requested operation completed, say the command was "
+        "queued for transmission but completion cannot be confirmed. Never claim physical completion "
+        "from a successful local queue operation. For restart/clear_stats/factory_reset, the device is "
+        "expected to reboot. Never retry a command automatically after a timeout or ambiguous result; "
+        "ask the user to request it again.",
         PropertyList({phase, operation, filter_number, challenge_id, spoken_confirmation}),
         [&client](const PropertyList& properties) -> ToolResult {
             const std::string requested_phase = properties["phase"].value<std::string>();
