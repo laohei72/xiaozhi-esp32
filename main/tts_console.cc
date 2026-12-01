@@ -18,6 +18,7 @@ namespace {
 constexpr char kTag[] = "TtsConsole";
 constexpr char kNvsNamespace[] = "reminder";
 constexpr size_t kMaxCredentialLength = 256;
+constexpr char kDefaultAzureVoice[] = "zh-CN-XiaoxiaoNeural";
 
 Application* g_application = nullptr;
 esp_console_repl_t* g_repl = nullptr;
@@ -79,7 +80,7 @@ bool WriteNvsString(const char* key, const std::string* value) {
     return true;
 }
 
-bool SaveBaiduValue(const char* key, const std::string& value) {
+bool SaveConfigValue(const char* key, const std::string& value) {
     std::string previous;
     const bool had_previous = ReadNvsString(key, previous);
 
@@ -177,6 +178,21 @@ void PrintStatus() {
     } else {
         std::printf("  Voice：5003（默认）\r\n");
     }
+    const bool has_azure_key =
+        ReadNvsString("azure_speech_key", value) && !value.empty();
+    std::string azure_region;
+    const bool has_azure_region =
+        ReadNvsString("azure_speech_region", azure_region) && !azure_region.empty();
+    std::string azure_voice;
+    const bool has_azure_voice =
+        ReadNvsString("azure_speech_voice", azure_voice) && !azure_voice.empty();
+    std::printf("微软 Azure Speech 配置状态：\r\n");
+    std::printf("  Key：%s\r\n", has_azure_key ? "已配置" : "未配置");
+    std::printf("  Region：%s\r\n",
+                has_azure_region ? azure_region.c_str() : "未配置");
+    std::printf("  Voice：%s%s\r\n",
+                has_azure_voice ? azure_voice.c_str() : kDefaultAzureVoice,
+                has_azure_voice ? "" : "（默认）");
 }
 
 int SetBaiduValue(const char* key, const char* label) {
@@ -184,7 +200,7 @@ int SetBaiduValue(const char* key, const char* label) {
     if (!ReadHiddenLine(label, value)) {
         return 1;
     }
-    if (!SaveBaiduValue(key, value)) {
+    if (!SaveConfigValue(key, value)) {
         std::printf("保存失败；未确认新配置有效。\r\n");
         return 1;
     }
@@ -196,17 +212,51 @@ int TtsCommand(int argc, char** argv) {
     if (argc == 1 || (argc == 2 && std::strcmp(argv[1], "help") == 0)) {
         std::printf(
             "命令：\r\n"
-            "  tts status             查看百度配置状态\r\n"
+            "  tts status             查看百度和 Azure 配置状态\r\n"
             "  tts baidu set-ak       设置百度 AK（输入不回显）\r\n"
             "  tts baidu set-sk       设置百度 SK（输入不回显）\r\n"
             "  tts baidu set-voice    设置百度音色 ID\r\n"
-            "  tts baidu test         播放百度 TTS 测试语句\r\n");
+            "  tts baidu test         播放百度 TTS 测试语句\r\n");\n            "  tts azure set-key         设置 Azure Speech Key（输入不回显）\\r\\n"
+            "  tts azure set-region      设置 Azure Speech Region\\r\\n"
+            "  tts azure set-voice       设置 Azure Speech Voice\\r\\n"
         return 0;
     }
 
     if (argc == 2 && std::strcmp(argv[1], "status") == 0) {
         PrintStatus();
         return 0;
+    }
+
+    if (argc == 3 && std::strcmp(argv[1], "azure") == 0) {
+        if (std::strcmp(argv[2], "set-key") == 0) {
+            return SetConfigValue("azure_speech_key", "请输入 Azure Speech Key");
+        }
+        if (std::strcmp(argv[2], "set-region") == 0 ||
+            std::strcmp(argv[2], "set-voice") == 0) {
+            const bool is_region = std::strcmp(argv[2], "set-region") == 0;
+            std::string value;
+            if (!ReadHiddenLine(is_region ? "请输入 Azure Speech Region"
+                                          : "请输入 Azure Speech Voice",
+                                value)) {
+                return 1;
+            }
+            const size_t max_length = is_region ? 64 : 128;
+            const bool valid = !value.empty() && value.size() <= max_length &&
+                std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+                    return std::isalnum(ch) != 0 || ch == '-';
+                });
+            if (!valid) {
+                std::printf("格式不正确（仅允许字母、数字和连字符），未保存。\\r\\n");
+                return 1;
+            }
+            const char* key = is_region ? "azure_speech_region" : "azure_speech_voice";
+            if (!SaveConfigValue(key, value)) {
+                std::printf("保存失败；未确认新配置有效。\\r\\n");
+                return 1;
+            }
+            std::printf("保存成功，已从 NVS 回读验证。\\r\\n");
+            return 0;
+        }
     }
 
     if (argc == 3 && std::strcmp(argv[1], "baidu") == 0) {
@@ -228,7 +278,7 @@ int TtsCommand(int argc, char** argv) {
                 std::printf("音色 ID 只能由 1 到 16 位数字组成，未保存。\r\n");
                 return 1;
             }
-            if (!SaveBaiduValue("tts_voice", voice)) {
+            if (!SaveConfigValue("tts_voice", voice)) {
                 std::printf("保存失败；未确认新配置有效。\r\n");
                 return 1;
             }
