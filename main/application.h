@@ -158,8 +158,8 @@ private:
     // Reminder tasks. The clock tick settles them and starts their utterance through the PCM
     // player below.
     ReminderManager reminder_manager_;
-    // Baidu TTS transport of the PCM utterances. Declared before the player so it outlives the
-    // player's worker task, which owns every Http call of a session.
+    // TTS transports are declared before the player so they outlive its worker task, which owns
+    // every Http call of an active session.
     BaiduTtsSource baidu_tts_source_;
     AzureTtsSource azure_tts_source_;
     PcmTtsPlayer pcm_tts_player_;
