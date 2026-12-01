@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unistd.h>
 
 #include "application.h"
 #include "esp_console.h"
@@ -113,11 +114,13 @@ bool ReadHiddenLine(const char* label, std::string& value) {
     std::fflush(stdout);
 
     while (true) {
-        const int ch = std::fgetc(stdin);
-        if (ch == EOF) {
+        unsigned char input = 0;
+        const ssize_t count = ::read(STDIN_FILENO, &input, 1);
+        if (count != 1) {
             std::printf("\r\n输入中断。\r\n");
             return false;
         }
+        const int ch = input;
         if (ch == 3) {
             std::printf("\r\n已取消。\r\n");
             return false;
