@@ -19,6 +19,9 @@
 #include <arpa/inet.h>
 #include <cJSON.h>
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -98,6 +101,35 @@ void ApplyReminderTimeZone() {
     }
     tzset();
     ESP_LOGI(TAG, "Reminder time zone: %s", tz.c_str());
+}
+
+// A short 880 Hz, 100 ms reminder chime in the PCM player's native 24 kHz mono s16le format.
+// It is prepended to the selected provider's stream, so both Baidu and Azure use the same sound.
+std::vector<uint8_t> BuildReminderChimePcm() {
+    constexpr int kSampleRate = 24000;
+    constexpr int kDurationMs = 100;
+    constexpr int kFadeMs = 5;
+    constexpr int kSampleCount = kSampleRate * kDurationMs / 1000;
+    constexpr int kFadeSamples = kSampleRate * kFadeMs / 1000;
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kFrequencyHz = 880.0;
+    constexpr double kAmplitude = 0.20;
+
+    std::vector<uint8_t> pcm(static_cast<size_t>(kSampleCount) * 2);
+    for (int i = 0; i < kSampleCount; ++i) {
+        double envelope = 1.0;
+        if (i < kFadeSamples) {
+            envelope = static_cast<double>(i) / kFadeSamples;
+        } else if (i >= kSampleCount - kFadeSamples) {
+            envelope = static_cast<double>(kSampleCount - 1 - i) / kFadeSamples;
+        }
+        const double wave = std::sin(2.0 * kPi * kFrequencyHz * i / kSampleRate);
+        const auto sample = static_cast<int16_t>(std::lround(wave * kAmplitude * envelope * 32767.0));
+        const uint16_t bits = static_cast<uint16_t>(sample);
+        pcm[static_cast<size_t>(i) * 2] = static_cast<uint8_t>(bits & 0xff);
+        pcm[static_cast<size_t>(i) * 2 + 1] = static_cast<uint8_t>((bits >> 8) & 0xff);
+    }
+    return pcm;
 }
 
 // esp_timer_get_time() in ms, the base every relative reminder deadline uses.
@@ -1726,9 +1758,19 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
     // The selected source opens on the PCM worker task, never blocking the main event loop.
     const bool use_azure = IsAzureTtsSelected();
     active_tts_is_azure_ = use_azure;
-    PcmTtsPlayer::ChunkReader reader = [this, use_azure](std::vector<uint8_t>& chunk) {
-        return use_azure ? azure_tts_source_.Read(chunk) : baidu_tts_source_.Read(chunk);
-    };
+    // Put the local chime at the head of the same PCM stream. This keeps the sound identical
+    // for both providers and guarantees it finishes before the first spoken TTS samples.
+    PcmTtsPlayer::ChunkReader reader =
+        [this, use_azure, chime_pcm = BuildReminderChimePcm(), chime_pending = true](
+            std::vector<uint8_t>& chunk) mutable {
+            if (chime_pending) {
+                chunk = std::move(chime_pcm);
+                chime_pending = false;
+                ESP_LOGI(TAG, "Reminder chime queued before speech");
+                return PcmTtsPlayer::ReadResult::kOk;
+            }
+            return use_azure ? azure_tts_source_.Read(chunk) : baidu_tts_source_.Read(chunk);
+        };
     PcmTtsPlayer::PrepareCallback prepare = [this, text, use_azure]() {
         return use_azure ? azure_tts_source_.Open(text) : baidu_tts_source_.Open(text);
     };
