@@ -272,13 +272,10 @@ bool InitializeTtsConsole(Application& application) {
         return false;
     }
 
-    const esp_console_cmd_t command = {
-        .command = "tts",
-        .help = "Baidu TTS configuration and playback test",
-        .hint = nullptr,
-        .func = &TtsCommand,
-        .argtable = nullptr,
-    };
+    esp_console_cmd_t command = {};
+    command.command = "tts";
+    command.help = "Baidu TTS configuration and playback test";
+    command.func = &TtsCommand;
     err = esp_console_cmd_register(&command);
     if (err != ESP_OK) {
         ESP_LOGE(kTag, "Failed to register tts command: %s", esp_err_to_name(err));
