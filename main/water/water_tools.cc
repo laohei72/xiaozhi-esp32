@@ -17,7 +17,10 @@ void RegisterWaterTools(WaterPurifierClient& client) {
         "device is unavailable or the snapshot is stale, tell the user that live data could not be "
         "read; never substitute remembered or cached values. Do not invent units or meanings for "
         "fields. The tds field is not a real water-quality measurement because the purifier's "
-        "TDS sensor is not connected; treat its zero value as unavailable.",
+        "TDS sensor is not connected; treat its zero value as unavailable. When answering in Chinese, "
+        "speak decimal percentages using the Chinese word 点 rather than a decimal punctuation mark. "
+        "For example, tank_p=20.4 must be spoken as 百分之二十点四, not as 二十 followed by 百分之四. "
+        "Keep the exact numeric value; do not round it or split its integer and fractional parts.",
         PropertyList(),
         [&client](const PropertyList&) -> ToolResult {
             std::string status_json;
