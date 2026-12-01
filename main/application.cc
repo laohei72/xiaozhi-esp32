@@ -49,6 +49,19 @@ bool LoadBaiduTtsConfig(BaiduTtsConfig& config) {
     return !config.api_key.empty() && !config.secret_key.empty();
 }
 
+bool LoadAzureTtsConfig(AzureTtsConfig& config) {
+    Settings settings("reminder", false);
+    config.key = settings.GetString("azure_speech_key");
+    config.region = settings.GetString("azure_speech_region");
+    config.voice = settings.GetString("azure_speech_voice", "zh-CN-XiaoxiaoNeural");
+    return !config.key.empty() && !config.region.empty();
+}
+
+bool IsAzureTtsSelected() {
+    Settings settings("reminder", false);
+    return settings.GetString("tts_provider", "baidu") == "azure";
+}
+
 // One transport per request, created on the worker task that will use it (Http is not documented
 // as thread-safe, so it is never shared between the main and the worker task).
 std::unique_ptr<Http> CreateBaiduTtsHttp() {
@@ -97,6 +110,7 @@ uint64_t NowMonotonicMs() {
 Application::Application()
     : notify_player_(audio_service_),
       baidu_tts_source_(&LoadBaiduTtsConfig, &CreateBaiduTtsHttp),
+      azure_tts_source_(&LoadAzureTtsConfig, &CreateBaiduTtsHttp),
       pcm_tts_player_(audio_service_) {
     event_group_ = xEventGroupCreate();
 
@@ -1592,7 +1606,11 @@ bool Application::StopPcmTts(const char* reason) {
              static_cast<unsigned long>(pcm_tts_player_.session_id()), reason);
     // Tell the source first: it flips an atomic generation counter, so a blocked token or body
     // read returns without touching the transport from this (main) task.
-    baidu_tts_source_.Cancel();
+    if (active_tts_is_azure_) {
+        azure_tts_source_.Cancel();
+    } else {
+        baidu_tts_source_.Cancel();
+    }
     // Cancels on the player's worker task; the worker reports kCancelled through
     // HandlePcmTtsFinished(), which restores the idle state if we leave it Speaking here.
     pcm_tts_player_.Stop();
@@ -1693,15 +1711,27 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
     // tick from starting the same task again while the worker is still fetching the credentials.
     reminder_manager_.MarkPlaying(id);
 
-    // The source opens itself on the player's worker task (§9.1), so the token request and the HTTP
-    // round trip never block the main event loop.
-    PcmTtsPlayer::ChunkReader reader = [this](std::vector<uint8_t>& chunk) {
-        return baidu_tts_source_.Read(chunk);
+    // Provider selection is persisted in the reminder namespace; Baidu remains the default.
+    // The selected source opens on the PCM worker task, never blocking the main event loop.
+    const bool use_azure = IsAzureTtsSelected();
+    active_tts_is_azure_ = use_azure;
+    PcmTtsPlayer::ChunkReader reader = [this, use_azure](std::vector<uint8_t>& chunk) {
+        return use_azure ? azure_tts_source_.Read(chunk) : baidu_tts_source_.Read(chunk);
     };
-    PcmTtsPlayer::PrepareCallback prepare = [this, text]() { return baidu_tts_source_.Open(text); };
-    PcmTtsPlayer::CloseCallback close = [this]() { baidu_tts_source_.Close(); };
-    if (!StartPcmTtsSession("reminder", kBaiduTtsSampleRate, kBaiduTtsChannels, std::move(reader),
-                            std::move(prepare), std::move(close))) {
+    PcmTtsPlayer::PrepareCallback prepare = [this, text, use_azure]() {
+        return use_azure ? azure_tts_source_.Open(text) : baidu_tts_source_.Open(text);
+    };
+    PcmTtsPlayer::CloseCallback close = [this, use_azure]() {
+        if (use_azure) {
+            azure_tts_source_.Close();
+        } else {
+            baidu_tts_source_.Close();
+        }
+    };
+    const char* provider_name = use_azure ? "azure speech reminder" : "baidu reminder";
+    if (!StartPcmTtsSession(provider_name, kBaiduTtsSampleRate, kBaiduTtsChannels,
+                            std::move(reader), std::move(prepare), std::move(close))) {
+        active_tts_is_azure_ = false;
         // Nothing was started, so hand the task back: it stays due and is retried on a later tick
         // instead of being dropped.
         reminder_manager_.MarkPlaybackFailed(id);
@@ -1727,6 +1757,7 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
         // The reminder this utterance speaks, 0 for the self test.
         const uint32_t reminder_id = pcm_tts_reminder_id_;
         pcm_tts_reminder_id_ = 0;
+        active_tts_is_azure_ = false;
         const uint32_t dropped = pcm_tts_dropped_packets_.exchange(0);
         if (dropped > 0) {
             ESP_LOGW(TAG, "Dropped %lu server audio packets during PCM TTS playback",
