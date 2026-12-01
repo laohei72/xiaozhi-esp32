@@ -113,7 +113,7 @@ private:
             // Stage-4a PCM TTS self test: plays a local 24 kHz tone through AudioService.
             auto& app = Application::GetInstance();
             if (app.GetDeviceState() == kDeviceStateIdle) {
-                app.StartPcmTtsTest();
+                app.StartPcmTtsTest(false);
             }
         });
         boot_button_.OnLongPress([this]() {
