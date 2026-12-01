@@ -1,0 +1,36 @@
+#ifndef WATER_PURIFIER_CLIENT_H_
+#define WATER_PURIFIER_CLIENT_H_
+
+#include <atomic>
+#include <mutex>
+#include <string>
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/event_groups.h>
+#include <freertos/task.h>
+
+class WaterPurifierClient {
+public:
+    WaterPurifierClient() = default;
+    WaterPurifierClient(const WaterPurifierClient&) = delete;
+    WaterPurifierClient& operator=(const WaterPurifierClient&) = delete;
+
+    // Starts one low-priority worker. The worker owns the persistent WebSocket and reconnects
+    // independently, so MCP calls never perform network I/O on the Application task.
+    void Start();
+
+    // Returns only a currently connected snapshot received within the freshness window.
+    bool GetLatestStatus(std::string& json) const;
+
+private:
+    static void TaskEntry(void* arg);
+    void Run();
+
+    mutable std::mutex mutex_;
+    std::string latest_json_;
+    int64_t last_update_us_ = 0;
+    std::atomic<bool> started_{false};
+    std::atomic<bool> connected_{false};
+};
+
+#endif  // WATER_PURIFIER_CLIENT_H_
