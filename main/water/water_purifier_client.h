@@ -2,6 +2,7 @@
 #define WATER_PURIFIER_CLIENT_H_
 
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <string>
 
