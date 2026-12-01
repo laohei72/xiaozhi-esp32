@@ -23,6 +23,10 @@ public:
     // Returns only a currently connected snapshot received within the freshness window.
     bool GetLatestStatus(std::string& json) const;
 
+    // Queues one command for the WebSocket worker. This never performs network I/O on the caller.
+    // The purifier protocol has no command acknowledgement, so true means queued, not executed.
+    bool QueueCommand(const std::string& command);
+
 private:
     static void TaskEntry(void* arg);
     void Run();
@@ -30,6 +34,8 @@ private:
     mutable std::mutex mutex_;
     std::string latest_json_;
     int64_t last_update_us_ = 0;
+    std::string queued_command_;
+    bool command_in_flight_ = false;
     std::atomic<bool> started_{false};
     std::atomic<bool> connected_{false};
 };
