@@ -17,6 +17,7 @@ constexpr char kWaterPurifierUrl[] = "ws://192.168.3.147/ws";
 constexpr int kWebSocketConnectId = 2;
 constexpr size_t kMaxSnapshotBytes = 8192;
 constexpr size_t kMaxCommandBytes = 256;
+constexpr size_t kMaxQueuedCommands = 5;
 constexpr int64_t kSnapshotFreshnessUs = 3500000;
 constexpr int64_t kNoDataReconnectUs = 5000000;
 constexpr EventBits_t kDisconnectedBit = (1U << 0);
@@ -104,7 +105,7 @@ void WaterPurifierClient::Run() {
                 std::lock_guard<std::mutex> lock(mutex_);
                 latest_json_.clear();
                 last_update_us_ = 0;
-                queued_command_.clear();
+                queued_commands_.clear();
             }
             xEventGroupSetBits(events, kDisconnectedBit);
         });
@@ -114,7 +115,7 @@ void WaterPurifierClient::Run() {
             std::lock_guard<std::mutex> lock(mutex_);
             latest_json_.clear();
             last_update_us_ = 0;
-            queued_command_.clear();
+            queued_commands_.clear();
             command_in_flight_ = false;
         }
 
@@ -137,8 +138,9 @@ void WaterPurifierClient::Run() {
                 std::string command;
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
-                    if (!queued_command_.empty() && !command_in_flight_) {
-                        command.swap(queued_command_);
+                    if (!queued_commands_.empty() && !command_in_flight_) {
+                        command = std::move(queued_commands_.front());
+                        queued_commands_.pop_front();
                         command_in_flight_ = true;
                     }
                 }
@@ -183,7 +185,7 @@ void WaterPurifierClient::Run() {
         websocket.reset();
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            queued_command_.clear();
+            queued_commands_.clear();
             command_in_flight_ = false;
         }
         vEventGroupDelete(events);
@@ -207,15 +209,26 @@ bool WaterPurifierClient::GetLatestStatus(std::string& json) const {
 }
 
 bool WaterPurifierClient::QueueCommand(const std::string& command) {
-    if (command.empty() || command.size() > kMaxCommandBytes || !connected_.load()) {
+    return QueueCommands(std::vector<std::string>{command});
+}
+
+bool WaterPurifierClient::QueueCommands(const std::vector<std::string>& commands) {
+    if (commands.empty() || commands.size() > kMaxQueuedCommands || !connected_.load()) {
         return false;
+    }
+    for (const auto& command : commands) {
+        if (command.empty() || command.size() > kMaxCommandBytes) {
+            return false;
+        }
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!connected_.load() || !queued_command_.empty() || command_in_flight_) {
+    if (!connected_.load() || !queued_commands_.empty() || command_in_flight_) {
         return false;
     }
 
-    queued_command_ = command;
+    for (const auto& command : commands) {
+        queued_commands_.push_back(command);
+    }
     return true;
 }
