@@ -169,7 +169,11 @@ void PrintStatus() {
     const bool has_ak = ReadNvsString("tts_api_key", value) && !value.empty();
     const bool has_sk = ReadNvsString("tts_secret_key", value) && !value.empty();
     const bool has_voice = ReadNvsString("tts_voice", value) && !value.empty();
+    std::string provider;
+    const bool has_provider = ReadNvsString("tts_provider", provider) && !provider.empty();
 
+    std::printf("当前提醒 TTS 提供商：%s\r\n",
+                has_provider && provider == "azure" ? "微软 Azure Speech" : "百度（默认）");
     std::printf("百度 TTS 配置状态：\r\n");
     std::printf("  AK：%s\r\n", has_ak ? "已配置" : "未配置");
     std::printf("  SK：%s\r\n", has_sk ? "已配置" : "未配置");
@@ -212,7 +216,9 @@ int TtsCommand(int argc, char** argv) {
     if (argc == 1 || (argc == 2 && std::strcmp(argv[1], "help") == 0)) {
         std::printf(
             "命令：\r\n"
-            "  tts status                查看百度和 Azure 配置状态\r\n"
+            "  tts status                查看提供商选择及百度/Azure 配置状态\r\n"
+            "  tts provider baidu        提醒播报使用百度 TTS（默认）\r\n"
+            "  tts provider azure        提醒播报使用微软 Azure Speech\r\n"
             "  tts baidu set-ak          设置百度 AK（输入不回显）\r\n"
             "  tts baidu set-sk          设置百度 SK（输入不回显）\r\n"
             "  tts baidu set-voice       设置百度音色 ID\r\n"
@@ -225,6 +231,20 @@ int TtsCommand(int argc, char** argv) {
 
     if (argc == 2 && std::strcmp(argv[1], "status") == 0) {
         PrintStatus();
+        return 0;
+    }
+
+    if (argc == 3 && std::strcmp(argv[1], "provider") == 0) {
+        if (std::strcmp(argv[2], "baidu") != 0 && std::strcmp(argv[2], "azure") != 0) {
+            std::printf("提供商只能是 baidu 或 azure。\\r\\n");
+            return 1;
+        }
+        if (!SaveConfigValue("tts_provider", argv[2])) {
+            std::printf("保存提供商选择失败。\\r\\n");
+            return 1;
+        }
+        std::printf("提醒 TTS 提供商已设置为：%s。\\r\\n",
+                    std::strcmp(argv[2], "azure") == 0 ? "微软 Azure Speech" : "百度");
         return 0;
     }
 
@@ -325,7 +345,7 @@ bool InitializeTtsConsole(Application& application) {
 
     esp_console_cmd_t command = {};
     command.command = "tts";
-    command.help = "Baidu TTS configuration and playback test";
+    command.help = "Baidu and Azure TTS configuration and provider selection";
     command.func = &TtsCommand;
     err = esp_console_cmd_register(&command);
     if (err != ESP_OK) {
