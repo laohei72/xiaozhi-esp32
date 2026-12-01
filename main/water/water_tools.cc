@@ -111,8 +111,8 @@ bool BuildControlSpec(const std::string& operation, int filter_number, ControlSp
         spec.expected_reboot = true;
     } else {
         error =
-            "Unsupported operation. Choose flush, calibrate, force_full, reset_filter, reset_error, "
-            "restart, clear_stats, or factory_reset.";
+            "Unsupported operation. Choose flush, calibrate, force_full, reset_filter, reset_all_filters, "
+            "reset_error, restart, clear_stats, or factory_reset.";
         return false;
     }
 
