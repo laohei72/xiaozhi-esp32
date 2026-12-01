@@ -370,6 +370,8 @@ const char* PcmTtsPlayer::GetErrorName(Error error) {
             return "baidu-json-error";
         case Error::kAudioFormatError:
             return "audio-format-error";
+        case Error::kServiceRejected:
+            return "service-rejected";
     }
     return "unknown";
 }
