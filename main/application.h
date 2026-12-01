@@ -125,7 +125,7 @@ public:
     AecMode GetAecMode() const { return aec_mode_; }
     void PlaySound(const std::string_view& sound);
     void StartNotifyPlayerTest();
-    void StartPcmTtsTest();
+    void StartPcmTtsTest(bool use_azure);
     AudioService& GetAudioService() { return audio_service_; }
     // Reminder tasks (main/reminder/reminder_manager.*). Thread-safe, so the MCP tools call it
     // from wherever they run; the utterances are started by the main task only.
