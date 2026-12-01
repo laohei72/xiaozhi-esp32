@@ -22,6 +22,7 @@
 #include "device_state_machine.h"
 #include "notify/notify_player.h"
 #include "reminder/baidu_tts_source.h"
+#include "reminder/azure_tts_source.h"
 #include "reminder/pcm_tts_player.h"
 #include "reminder/reminder_manager.h"
 
@@ -160,7 +161,9 @@ private:
     // Baidu TTS transport of the PCM utterances. Declared before the player so it outlives the
     // player's worker task, which owns every Http call of a session.
     BaiduTtsSource baidu_tts_source_;
+    AzureTtsSource azure_tts_source_;
     PcmTtsPlayer pcm_tts_player_;
+    bool active_tts_is_azure_ = false;
     uint32_t notification_playback_id_ = 0;
     // Session id of the PCM TTS utterance the UI is currently showing; 0 when none is active.
     uint32_t pcm_tts_session_id_ = 0;
