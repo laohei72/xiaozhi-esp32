@@ -82,7 +82,7 @@ PcmTtsPlayer::Error AzureTtsSource::Open(const std::string& text) {
         return PcmTtsPlayer::Error::kHttpFailed;
     }
 
-    const std::string body = BuildSsml(text, config.voice);
+    std::string body = BuildSsml(text, config.voice);
     const std::string url = "https://" + config.region +
                             ".tts.speech.microsoft.com/cognitiveservices/v1";
     http->SetTimeout(kRequestTimeoutMs);
@@ -91,7 +91,7 @@ PcmTtsPlayer::Error AzureTtsSource::Open(const std::string& text) {
     http->SetHeader("Content-Type", "application/ssml+xml");
     http->SetHeader("X-Microsoft-OutputFormat", kOutputFormat);
     http->SetHeader("User-Agent", "xiaozhi-esp32");
-    http->SetContent(body);
+    http->SetContent(std::move(body));
 
     auto opened = http->Open("POST", url);
     if (!opened) {
