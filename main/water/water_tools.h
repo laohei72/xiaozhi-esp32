@@ -4,8 +4,8 @@
 class WaterPurifierClient;
 
 /**
- * Registers the read-only water purifier MCP tool.
- * The client owns its background WebSocket worker and outlives the MCP callback.
+ * Registers the live-status and explicitly authorized voice-control MCP tools.
+ * The client owns its background WebSocket worker and outlives the MCP callbacks.
  */
 void RegisterWaterTools(WaterPurifierClient& client);
 
