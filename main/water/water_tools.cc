@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <cJSON.h>
 
@@ -23,7 +24,7 @@ constexpr uint64_t kControlConfirmationTimeoutMs = 30 * 1000;
 struct ControlSpec {
     std::string operation;
     std::string label;
-    std::string command;
+    std::vector<std::string> commands;
     std::string confirmation_phrase;
     std::string warning;
     bool expected_reboot = false;
@@ -50,17 +51,17 @@ bool BuildControlSpec(const std::string& operation, int filter_number, ControlSp
 
     if (operation == "flush") {
         spec.label = "启动系统冲洗";
-        spec.command = "flush_start";
+        spec.commands = {"flush_start"};
         spec.confirmation_phrase = "确认启动系统冲洗";
     } else if (operation == "calibrate") {
         spec.label = "启动普通标定";
-        spec.command = "start cal";
+        spec.commands = {"start cal"};
         spec.confirmation_phrase = "确认启动普通标定";
     } else if (operation == "force_full") {
         // This is the single existing 'start full cal' command. The purifier's own web UI labels
         // this action '强制满水'; it is not a second, separate full-calibration command.
         spec.label = "强制满水（完整标定）";
-        spec.command = "start full cal";
+        spec.commands = {"start full cal"};
         spec.confirmation_phrase = "确认执行强制满水";
     } else if (operation == "reset_filter") {
         if (filter_number < 1 || filter_number > 5) {
@@ -68,24 +69,31 @@ bool BuildControlSpec(const std::string& operation, int filter_number, ControlSp
             return false;
         }
         spec.label = "重置 F" + std::to_string(filter_number) + " 滤芯寿命";
-        spec.command = "reset f" + std::to_string(filter_number);
+        spec.commands = {"reset f" + std::to_string(filter_number)};
         spec.confirmation_phrase =
             "确认重置F" + std::to_string(filter_number) + "滤芯寿命";
         if (filter_number == 4) {
             spec.warning = "F4 is the RO membrane life counter.";
         }
+    } else if (operation == "reset_all_filters") {
+        spec.label = "重置全部五级滤芯寿命";
+        spec.commands = {"reset f1", "reset f2", "reset f3", "reset f4", "reset f5"};
+        spec.confirmation_phrase = "确认重置全部五级滤芯寿命";
+        spec.warning =
+            "The purifier UI implements this as five separate reset commands. If the WebSocket "
+            "disconnects during delivery, only some filter counters may be reset.";
     } else if (operation == "reset_error") {
         spec.label = "清除错误并恢复正常模式";
-        spec.command = "reset error";
+        spec.commands = {"reset error"};
         spec.confirmation_phrase = "确认清除错误并恢复正常模式";
     } else if (operation == "restart") {
         spec.label = "重启净水器";
-        spec.command = R"({"cmd":"SYS_RESTART"})";
+        spec.commands = {R"({"cmd":"SYS_RESTART"})"};
         spec.confirmation_phrase = "确认重启净水器";
         spec.expected_reboot = true;
     } else if (operation == "clear_stats") {
         spec.label = "清除统计数据";
-        spec.command = R"({"cmd":"SYS_CLEAR_STATS"})";
+        spec.commands = {R"({"cmd":"SYS_CLEAR_STATS"})"};
         spec.confirmation_phrase = "我确认清除统计数据";
         spec.warning =
             "This permanently clears the purifier's statistics store and then restarts the purifier. "
@@ -93,7 +101,7 @@ bool BuildControlSpec(const std::string& operation, int filter_number, ControlSp
         spec.expected_reboot = true;
     } else if (operation == "factory_reset") {
         spec.label = "恢复出厂设置（清除存储）";
-        spec.command = R"({"cmd":"SYS_FACTORY_RESET"})";
+        spec.commands = {R"({"cmd":"SYS_FACTORY_RESET"})"};
         spec.confirmation_phrase = "我确认恢复出厂设置";
         spec.warning =
             "This clears the purifier's tank, filter-life and statistics stores, sets the tank to "
@@ -180,7 +188,7 @@ ToolResult HandleControlRequest(const PropertyList& properties, WaterPurifierCli
         std::lock_guard<std::mutex> lock(g_control_mutex);
         if (g_pending_control.active && now < g_pending_control.expires_at_ms) {
             if (g_pending_control.spec.operation == spec.operation &&
-                g_pending_control.spec.command == spec.command) {
+                g_pending_control.spec.commands == spec.commands) {
                 pending = g_pending_control;
             } else {
                 return std::unexpected(
@@ -249,7 +257,7 @@ ToolResult HandleControlConfirmation(const PropertyList& properties,
             "The purifier connection or live snapshot was lost before confirmation. No command was sent; "
             "the user must request the operation again.");
     }
-    if (!client.QueueCommand(confirmed.spec.command)) {
+    if (!client.QueueCommands(confirmed.spec.commands)) {
         return std::unexpected(
             "The purifier command queue is unavailable or busy. No command was accepted. "
             "The user must request the operation again.");
@@ -263,6 +271,7 @@ ToolResult HandleControlConfirmation(const PropertyList& properties,
     cJSON_AddStringToObject(result, "operation", confirmed.spec.label.c_str());
     cJSON_AddBoolToObject(result, "device_execution_acknowledgement", false);
     cJSON_AddBoolToObject(result, "expected_device_reboot", confirmed.spec.expected_reboot);
+    cJSON_AddNumberToObject(result, "commands_queued", static_cast<double>(confirmed.spec.commands.size()));
     cJSON_AddStringToObject(
         result, "important_note",
         "The command was accepted by the local WebSocket worker queue. The purifier firmware "
@@ -340,7 +349,8 @@ void RegisterWaterTools(WaterPurifierClient& client) {
         "PHASE request: choose one operation and create a 30-second pending confirmation. Supported "
         "operation values: flush (system flush), calibrate (ordinary calibration), force_full "
         "(the existing 'start full cal' command, labelled '强制满水' by the purifier UI), "
-        "reset_filter (requires filter_number 1-5), reset_error (clear error and force normal mode), "
+        "reset_filter (requires filter_number 1-5), reset_all_filters (send the five existing filter reset commands), "
+        "reset_error (clear error and force normal mode), "
         "restart (reboot purifier), clear_stats (irreversibly clear statistics then reboot), and "
         "factory_reset (clear tank/filter/statistics stores, set tank empty, reset all five filter "
         "counters, then reboot). The factory-reset command does not indicate that Wi-Fi credentials "
