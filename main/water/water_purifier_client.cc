@@ -164,7 +164,7 @@ bool WaterPurifierClient::GetLatestStatus(std::string& json) const {
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    if (latest_json_.empty() || last_update_us_ == 0 ||
+    if (!connected_.load() || latest_json_.empty() || last_update_us_ == 0 ||
         esp_timer_get_time() - last_update_us_ > kSnapshotFreshnessUs) {
         return false;
     }
