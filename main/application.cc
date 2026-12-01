@@ -1529,26 +1529,35 @@ void Application::HandleNotificationFinished(uint32_t playback_id, bool success)
     StopNotification();
 }
 
-void Application::StartPcmTtsTest() {
-    Schedule([this]() {
+void Application::StartPcmTtsTest(bool use_azure) {
+    Schedule([this, use_azure]() {
         if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
             pcm_tts_player_.IsBusy()) {
             ESP_LOGW(TAG, "PCM TTS test ignored: device is busy");
             return;
         }
-        // Stage 4b: a fixed Chinese sentence from Baidu TTS behind the same reader interface a
-        // reminder will use. The source opens itself on the player's worker task, so the token and
-        // the request never block the main event loop.
-        PcmTtsPlayer::ChunkReader reader = [this](std::vector<uint8_t>& chunk) {
-            return baidu_tts_source_.Read(chunk);
+
+        // Test either provider through the same PCM playback path used by reminders.
+        PcmTtsPlayer::ChunkReader reader = [this, use_azure](std::vector<uint8_t>& chunk) {
+            return use_azure ? azure_tts_source_.Read(chunk) : baidu_tts_source_.Read(chunk);
         };
-        PcmTtsPlayer::PrepareCallback prepare = [this]() {
-            return baidu_tts_source_.Open(kBaiduTtsSelfTestText);
+        PcmTtsPlayer::PrepareCallback prepare = [this, use_azure]() {
+            return use_azure ? azure_tts_source_.Open(kBaiduTtsSelfTestText)
+                             : baidu_tts_source_.Open(kBaiduTtsSelfTestText);
         };
-        PcmTtsPlayer::CloseCallback close = [this]() { baidu_tts_source_.Close(); };
-        if (!StartPcmTtsSession("baidu tts", kBaiduTtsSampleRate, kBaiduTtsChannels,
+        PcmTtsPlayer::CloseCallback close = [this, use_azure]() {
+            if (use_azure) {
+                azure_tts_source_.Close();
+            } else {
+                baidu_tts_source_.Close();
+            }
+        };
+        active_tts_is_azure_ = use_azure;
+        const char* provider_name = use_azure ? "azure speech tts test" : "baidu tts test";
+        if (!StartPcmTtsSession(provider_name, kBaiduTtsSampleRate, kBaiduTtsChannels,
                                 std::move(reader), std::move(prepare), std::move(close))) {
-            ESP_LOGE(TAG, "Failed to start the PCM TTS test");
+            active_tts_is_azure_ = false;
+            ESP_LOGE(TAG, "Failed to start the %s", provider_name);
         }
     });
 }
