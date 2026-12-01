@@ -26,6 +26,7 @@
 #include "reminder/azure_tts_source.h"
 #include "reminder/pcm_tts_player.h"
 #include "reminder/reminder_manager.h"
+#include "water/water_purifier_client.h"
 
 // Main event bits
 #define MAIN_EVENT_SCHEDULE             (1 << 0)
@@ -159,6 +160,8 @@ private:
     // Reminder tasks. The clock tick settles them and starts their utterance through the PCM
     // player below.
     ReminderManager reminder_manager_;
+    // Maintains a fresh read-only snapshot from the household water purifier.
+    WaterPurifierClient water_purifier_client_;
     // TTS transports are declared before the player so they outlive its worker task, which owns
     // every Http call of an active session.
     BaiduTtsSource baidu_tts_source_;
