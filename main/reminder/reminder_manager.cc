@@ -355,6 +355,8 @@ bool ReminderManager::LoadLocked() {
 
         std::vector<ReminderTask> parsed;
         parsed.reserve(std::min(static_cast<size_t>(cJSON_GetArraySize(array)), kMaxRestoreEntries));
+        std::vector<uint32_t> seen_ids;
+        seen_ids.reserve(std::min(static_cast<size_t>(cJSON_GetArraySize(array)), kMaxRestoreEntries));
         uint32_t candidate_next_id = 1;
         size_t entry_count = 0;
         for (const cJSON* item = array->child; item != nullptr; item = item->next) {
@@ -368,12 +370,11 @@ bool ReminderManager::LoadLocked() {
                 ESP_LOGE(TAG, "Stored reminder list contains an invalid entry; rejecting the entire file");
                 return false;
             }
-            for (const auto& existing : parsed) {
-                if (existing.id == task.id) {
-                    ESP_LOGE(TAG, "Stored reminder list contains duplicate id %u", task.id);
-                    return false;
-                }
+            if (std::find(seen_ids.begin(), seen_ids.end(), task.id) != seen_ids.end()) {
+                ESP_LOGE(TAG, "Stored reminder list contains duplicate id %u", task.id);
+                return false;
             }
+            seen_ids.push_back(task.id);
             candidate_next_id = std::max(candidate_next_id, task.id + 1);
             if (task.state != ReminderState::kCancelled) parsed.push_back(std::move(task));
         }
