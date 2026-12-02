@@ -27,7 +27,7 @@ bool g_ready = false;
 bool IsBlankPartition(const esp_partition_t* partition) {
     if (partition == nullptr) return false;
 
-    uint8_t buffer[256];
+    static uint8_t buffer[1024];
     for (size_t offset = 0; offset < partition->size; offset += sizeof(buffer)) {
         const size_t count = (partition->size - offset < sizeof(buffer))
                                  ? partition->size - offset
