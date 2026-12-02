@@ -133,17 +133,20 @@ bool Read(std::string& data, bool& not_found) {
         return false;
     }
     if (ReadPath(kDataPath, data, not_found)) return true;
-    if (!not_found) return false;
 
-    // Recover a fully written temporary file if power was lost after its close
-    // but before the atomic rename promoted it to the primary path.
+    // A temp file may be the only intact copy after an interrupted write or
+    // filesystem-level damage. The caller must validate its JSON before promotion.
+    const bool primary_missing = not_found;
     bool temp_not_found = false;
     if (ReadPath(kTempPath, data, temp_not_found)) {
-        not_found = true;  // Primary file is still absent; caller must promote this copy.
-        ESP_LOGW(kTag, "Found a pending reminder file; attempting recovery");
+        not_found = true;  // Caller must promote the recovered copy over the primary path.
+        ESP_LOGW(kTag, "Found a pending reminder file; attempting validated recovery");
         return true;
     }
-    if (!temp_not_found) not_found = false;
+
+    // Preserve the distinction between an absent primary file and an I/O error.
+    // In either case, never report an empty store unless both paths are absent.
+    not_found = primary_missing && temp_not_found;
     return false;
 }
 
