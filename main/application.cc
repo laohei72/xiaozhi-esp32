@@ -1304,6 +1304,23 @@ void Application::HandleStateChangedEvent() {
             display->SetStatus(Lang::Strings::LISTENING);
             display->SetEmotion("neutral");
 
+            // Use the gap after an assistant turn, before microphone uplink starts, to deliver
+            // one due reminder. Switch to Idle first because the existing reminder PCM path
+            // requires Idle; its Speaking transition then owns microphone shutdown and playback.
+            // Do not interrupt the dedicated response session for a reminder already being handled.
+            if (!reminder_response_listening_ && !pending_reminder_after_chime_ &&
+                !notify_player_.IsBusy() && !pcm_tts_player_.IsBusy() &&
+                NowMonotonicMs() >= reminder_retry_not_before_ms_) {
+                ReminderTask due_task;
+                if (reminder_manager_.TakeNextDueTask(due_task)) {
+                    ESP_LOGI(TAG, "Delivering reminder %lu in the post-response listening gap",
+                             static_cast<unsigned long>(due_task.id));
+                    SetDeviceState(kDeviceStateIdle);
+                    StartReminderPlayback(due_task);
+                    break;
+                }
+            }
+
             // Make sure the audio processor is running
             if (play_popup_on_listening_ || reminder_response_listening_ ||
                 !audio_service_.IsAudioProcessorRunning()) {
