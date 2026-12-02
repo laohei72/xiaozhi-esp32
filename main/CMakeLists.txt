@@ -1229,6 +1229,7 @@ idf_component_register(SRCS ${SOURCES}
                         esp_app_format
                         app_update
                         spi_flash
+                        joltwallet__littlefs
                         mbedtls
                         console
                         efuse
