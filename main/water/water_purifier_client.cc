@@ -128,6 +128,7 @@ void WaterPurifierClient::Run() {
                      result.error().ToString().c_str());
         } else {
             connected_.store(websocket->IsConnected());
+            const int64_t connected_at_us = esp_timer_get_time();
             ESP_LOGI(TAG, "Water purifier WebSocket connected");
             // The purifier currently pushes a snapshot on connect. Requesting telemetry as well
             // matches its existing browser client and asks for an immediate full synchronization.
@@ -172,8 +173,12 @@ void WaterPurifierClient::Run() {
                     std::lock_guard<std::mutex> lock(mutex_);
                     last_update = last_update_us_;
                 }
-                if (last_update == 0 || esp_timer_get_time() - last_update > kNoDataReconnectUs) {
-                    ESP_LOGW(TAG, "No recent water purifier snapshot; reconnecting");
+                // Give the server time to push its initial snapshot after the WebSocket
+                // handshake. A zero last_update means "not received yet", not "timed out".
+                const int64_t snapshot_reference_us =
+                    last_update != 0 ? last_update : connected_at_us;
+                if (esp_timer_get_time() - snapshot_reference_us > kNoDataReconnectUs) {
+                    ESP_LOGW(TAG, "No recent water purifier snapshot within 5 seconds; reconnecting");
                     break;
                 }
             }
