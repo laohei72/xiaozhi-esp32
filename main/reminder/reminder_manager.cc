@@ -981,15 +981,14 @@ void ReminderManager::MarkPlaying(uint32_t id) {
         ESP_LOGW(TAG, "Reminder %u is %s, not starting it", id, StateName(task->state));
         return;
     }
-    const ReminderTask original = *task;
     task->state = ReminderState::kPlaying;
     task->retry_not_before_ms = 0;
     const int64_t now_unix = NowUnixSeconds();
     if (now_unix > kMinTrustedUnix) task->last_fired_unix = now_unix;
     if (!SaveLocked()) {
-        if (ReminderTask* current = FindLocked(id)) *current = original;
-        ESP_LOGE(TAG, "Failed to persist playing state for reminder %u; restored in-memory state", id);
-        return;
+        // Playback is about to proceed; keep the runtime state transition so its
+        // completion callback can still resolve the reminder in this boot.
+        ESP_LOGE(TAG, "Failed to persist playing state for reminder %u; runtime state retained", id);
     }
     ESP_LOGI(TAG, "Reminder %u is playing", id);
 }
@@ -1005,12 +1004,9 @@ void ReminderManager::MarkPlaybackFailed(uint32_t id) {
         ESP_LOGW(TAG, "Reminder %u is %s, nothing to roll back", id, StateName(task->state));
         return;
     }
-    const ReminderTask original = *task;
     task->state = ReminderState::kDue;
     if (!SaveLocked()) {
-        if (ReminderTask* current = FindLocked(id)) *current = original;
-        ESP_LOGE(TAG, "Failed to persist due state after playback failure for reminder %u; restored in-memory state", id);
-        return;
+        ESP_LOGE(TAG, "Failed to persist due state after playback failure for reminder %u; runtime state retained", id);
     }
     ESP_LOGW(TAG, "Reminder %u could not be played, it stays due", id);
 }
@@ -1027,7 +1023,6 @@ void ReminderManager::OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error)
                  StateName(task->state));
         return;
     }
-    const ReminderTask original = *task;
     if (error == PcmTtsPlayer::Error::kSuccess) {
         task->state = ReminderState::kAwaitingResponse;
         ESP_LOGI(TAG, "Reminder %u playback finished; awaiting user response", id);
@@ -1045,8 +1040,9 @@ void ReminderManager::OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error)
                  PcmTtsPlayer::GetErrorName(error));
     }
     if (!SaveLocked()) {
-        if (ReminderTask* current = FindLocked(id)) *current = original;
-        ESP_LOGE(TAG, "Failed to persist playback result for reminder %u; restored in-memory state", id);
+        // Audio has already finished; preserve the runtime result so the response
+        // path remains usable. A reboot will recover from the last durable state.
+        ESP_LOGE(TAG, "Failed to persist playback result for reminder %u; runtime state retained", id);
     }
 }
 
