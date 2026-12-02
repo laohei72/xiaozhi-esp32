@@ -50,7 +50,7 @@ struct ReminderTask {
 
 /**
  * Owns the reminder tasks: create, list, update, cancel, due detection, recurring schedules and
- * NVS persistence (namespace "reminder_tasks", key "tasks_v1").
+ * LittleFS persistence with one-time migration from the legacy NVS key "reminder_tasks/tasks_v1".
  *
  * It never plays audio, holds no Application pointer and never calls Schedule(). The main task
  * drives it from the clock tick and feeds PCM playback results back through
@@ -72,7 +72,7 @@ public:
     ReminderManager(const ReminderManager&) = delete;
     ReminderManager& operator=(const ReminderManager&) = delete;
 
-    // Restores the tasks from NVS and settles the ones that expired while the device was off.
+    // Restores tasks from LittleFS (migrating the legacy NVS value once) and settles tasks that expired while off.
     // Relative tasks are re-armed for their original delay, because trigger_ms counts from boot.
     void Init();
 
