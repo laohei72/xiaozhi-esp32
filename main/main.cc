@@ -24,6 +24,11 @@ extern "C" void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
 
+    // Mount reminder storage before Application restores reminder tasks.
+    if (!ReminderStorage::Initialize()) {
+        ESP_LOGW(TAG, "Reminder LittleFS unavailable; legacy NVS data will be preserved");
+    }
+
     // Initialize and run the application
     auto& app = Application::GetInstance();
     app.Initialize();
