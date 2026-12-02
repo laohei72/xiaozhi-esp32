@@ -314,8 +314,12 @@ void RegisterWaterTools(WaterPurifierClient& client) {
         "or filter status. The result is a recent device snapshot. If the tool reports that the "
         "device is unavailable or the snapshot is stale, tell the user that live data could not be "
         "read; never substitute remembered or cached values. Do not invent units or meanings for "
-        "fields. The tds field is not a real water-quality measurement because the purifier's "
-        "TDS sensor is not connected; treat its zero value as unavailable.",
+        "fields. When speaking decimal measurements from the snapshot, convert them into Chinese spoken words "
+        "and do not output an Arabic numeral with a decimal point. For example, say '十二点五升' "
+        "for 12.5 liters, '二十点四' for 20.4, and '零点八' for 0.8. Keep the integer and "
+        "fraction together as one spoken number; never split them at the decimal point. The tds "
+        "field is not a real water-quality measurement because the purifier's TDS sensor is not "
+        "connected; treat its zero value as unavailable.",
         PropertyList(),
         [&client](const PropertyList&) -> ToolResult {
             std::string status_json;
