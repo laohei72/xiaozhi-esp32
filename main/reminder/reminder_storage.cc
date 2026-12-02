@@ -8,7 +8,7 @@
 #include <esp_err.h>
 #include <esp_log.h>
 #include <esp_partition.h>
-#include <esp_vfs_littlefs.h>
+#include <esp_littlefs.h>
 
 #include <unistd.h>
 
