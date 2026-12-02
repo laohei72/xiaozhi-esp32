@@ -824,7 +824,7 @@ bool ReminderManager::UpdateReminder(uint32_t id, const std::string& text, int h
     const ReminderTask original = *task;
     *task = updated;
     if (!SaveLocked()) {
-        // PruneAndSave may erase finished entries and invalidate pointers.
+        // Save failure must restore the in-memory task because persistence is transactional.
         if (ReminderTask* current = FindLocked(id)) *current = original;
         out_error = "storage-full";
         ESP_LOGE(TAG, "Failed to persist update of reminder %u: storage full", id);
