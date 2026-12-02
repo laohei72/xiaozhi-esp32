@@ -59,7 +59,7 @@ std::string ErrorText(const std::string& code) {
         return "the device already holds 16 active reminders, cancel one first";
     }
     if (code == "storage-full") {
-        return "device storage is full; the requested reminder operation was not saved. The reminder was not created, modified, or cancelled.";
+        return "reminder storage is unavailable or full; the requested operation was not saved. The reminder was not created, modified, or cancelled.";
     }
     if (code == "time-not-synced") {
         return "the device clock is not synchronized yet, so only relative reminders work";
@@ -359,7 +359,7 @@ void RegisterReminderTools(ReminderManager& manager) {
         "must be provided together; year/month/day must be provided together; never combine a "
         "calendar date with day_offset. If time-in-past or invalid-date is returned, explain it "
         "and ask the user to confirm a new time/date; do not silently retry. If the device returns "
-        "`storage-full`, tell the user storage is insufficient and the reminder was not created. "
+        "`storage-full`, tell the user reminder storage is unavailable or full and the reminder was not created. "
         "Never claim success. Call "
         "`self.reminders.list` first when needed and check for duplicates.",
         CreateProperties(),
@@ -511,7 +511,7 @@ void RegisterReminderTools(ReminderManager& manager) {
         "For relative reminders, use delay_seconds. Time changes to daily/weekly reminders are "
         "not supported; text-only updates are allowed. Never calculate trigger_unix; it is "
         "compatibility-only. Successful updates return the reminder to pending. If the device "
-        "returns `storage-full`, tell the user storage is insufficient and the reminder was not "
+        "returns `storage-full`, tell the user reminder storage is unavailable or full and the reminder was not "
         "modified; do not claim success.",
         UpdateProperties(), [&manager](const PropertyList& properties) -> ToolResult {
             const uint32_t id = static_cast<uint32_t>(properties["id"].value<int>());
@@ -537,7 +537,7 @@ void RegisterReminderTools(ReminderManager& manager) {
                        "Cancel one reminder by `id` only when the user explicitly asks to cancel it. Read the id "
                        "with `self.reminders.list` first; never guess it. Do not use cancel to mark a "
                        "reminder as handled; use `self.reminders.respond` with action `complete`. "
-                       "If the device returns `storage-full`, tell the user storage is insufficient "
+                       "If the device returns `storage-full`, tell the user reminder storage is unavailable or full "
                        "and the reminder was not cancelled; do not claim success.",
                        PropertyList({Property("id", kPropertyTypeInteger, 1,
                                               std::numeric_limits<int>::max())}),
