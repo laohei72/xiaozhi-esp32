@@ -29,14 +29,23 @@ Move reminder-task persistence out of NVS and into a dedicated LittleFS data par
 
 A separate LittleFS partition is required. The existing 16 MB layout has no unallocated flash region after the 8 MB assets partition, so LittleFS cannot be added by merely appending a CSV row.
 
-Before editing the partition table:
-1. Determine the actual maximum generated/installed assets image size for the Bread Compact Wi-Fi build and whether its partition can be safely reduced.
-2. Determine a conservative LittleFS capacity for reminder JSON, temporary replacement files, and future growth.
-3. Confirm all offsets, alignment, OTA slot sizes, assets bounds, and total 16 MB flash bounds.
-4. Keep NVS at the same offset and size (`0x9000`, `0x4000`).
-5. Preserve the existing assets label and packed-asset behavior.
+A first candidate has been added to the 16 MB table on the work branch:
+- Keep the two OTA app slots unchanged; they still end at `0x800000`.
+- Keep `assets` at `0x800000`, reduce it from 8 MB to 7 MB.
+- Add `reminders`, type `data`, subtype `littlefs`, at `0xF00000`, size 1 MB.
+- Keep NVS at `0x9000`, size `0x4000`; do not change the 8 MB table.
 
-No partition size or offset is approved yet.
+The 1 MB LittleFS allocation is intentionally generous for the current 16-active-task limit, the existing 64-entry restore bound, JSON history, and temporary replacement file. The build system obtains the `assets` partition size and passes it as `--max_size` to the asset generator, so the Bread Compact build will reject an asset image that exceeds the proposed 7 MB limit. This candidate is not considered release-verified until that build succeeds and the generated asset image size is inspected.
+
+The `joltwallet/littlefs` managed component is pinned on the work branch to a stable version. The application mounts the partition at runtime; it does not need to generate a pre-populated LittleFS image. The component documentation notes that LittleFS image generation is not supported on Windows, which is not required for this runtime-created reminder store.
+
+Keep the following checks before device flashing:
+1. Confirm the generated assets image fits in 7 MB with margin.
+2. Confirm all offsets, alignment, OTA slot sizes, assets bounds, and total 16 MB flash bounds.
+3. Confirm the 1 MB partition is blank or erase only this newly allocated partition during first provisioning; never format a non-blank mount failure automatically.
+4. Preserve the existing assets label and packed-asset behavior.
+
+The candidate layout is committed to the work branch for build validation; it is not yet flashed to the device.
 
 ## Migration and persistence requirements
 
