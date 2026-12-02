@@ -377,10 +377,15 @@ bool ReminderManager::LoadLocked() {
         // A previous boot may have completed the file migration but reset before
         // deleting the legacy NVS key. Remove only that reminder key, never the namespace.
         Settings legacy(kNvsNamespace, false);
-        if (!legacy.GetString(kNvsKey).empty()) {
+        const std::string legacy_raw = legacy.GetString(kNvsKey);
+        if (!legacy_raw.empty() && legacy_raw == raw) {
             Settings cleanup(kNvsNamespace, true);
             cleanup.EraseKey(kNvsKey);
-            ESP_LOGI(TAG, "Restored reminders from LittleFS; retired the legacy NVS copy");
+            ESP_LOGI(TAG, "Restored reminders from LittleFS; legacy NVS copy matches");
+        } else if (!legacy_raw.empty()) {
+            // A different NVS value may have been written by an older firmware after
+            // rollback. Preserve it rather than silently deleting a potentially newer copy.
+            ESP_LOGW(TAG, "LittleFS and legacy NVS reminder data differ; preserving NVS copy");
         }
         ESP_LOGI(TAG, "Restored reminders from LittleFS");
         return true;
