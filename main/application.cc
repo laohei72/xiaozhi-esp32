@@ -138,6 +138,17 @@ Application::Application()
                                                 .name = "clock_timer",
                                                 .skip_unhandled_events = true};
     esp_timer_create(&clock_timer_args, &clock_timer_handle_);
+
+    esp_timer_create_args_t reminder_repeat_args = {
+        .callback = [](void* arg) {
+            auto* app = static_cast<Application*>(arg);
+            xEventGroupSetBits(app->event_group_, MAIN_EVENT_REMINDER_REPEAT);
+        },
+        .arg = this,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "reminder_repeat",
+        .skip_unhandled_events = true};
+    esp_timer_create(&reminder_repeat_args, &reminder_repeat_timer_handle_);
 }
 
 Application::~Application() {
@@ -146,6 +157,10 @@ Application::~Application() {
     if (clock_timer_handle_ != nullptr) {
         esp_timer_stop(clock_timer_handle_);
         esp_timer_delete(clock_timer_handle_);
+    }
+    if (reminder_repeat_timer_handle_ != nullptr) {
+        esp_timer_stop(reminder_repeat_timer_handle_);
+        esp_timer_delete(reminder_repeat_timer_handle_);
     }
     if (startup_wake_word_hint_timer_ != nullptr) {
         esp_timer_stop(startup_wake_word_hint_timer_);
@@ -315,7 +330,7 @@ void Application::Run() {
         MAIN_EVENT_NETWORK_CONNECTED | MAIN_EVENT_NETWORK_DISCONNECTED | MAIN_EVENT_TOGGLE_CHAT |
         MAIN_EVENT_START_LISTENING | MAIN_EVENT_STOP_LISTENING | MAIN_EVENT_ACTIVATION_DONE |
         MAIN_EVENT_STATE_CHANGED | MAIN_EVENT_PLAYBACK_DRAINED | MAIN_EVENT_STARTUP_HINT_TIMEOUT |
-        MAIN_EVENT_PROTOCOL_PENDING;
+        MAIN_EVENT_PROTOCOL_PENDING | MAIN_EVENT_REMINDER_REPEAT;
 
     while (true) {
         auto bits = xEventGroupWaitBits(event_group_, ALL_EVENTS, pdTRUE, pdFALSE, portMAX_DELAY);
@@ -344,6 +359,14 @@ void Application::Run() {
 
         if (bits & MAIN_EVENT_STATE_CHANGED) {
             HandleStateChangedEvent();
+        }
+
+        if (bits & MAIN_EVENT_REMINDER_REPEAT) {
+            if (reminder_repeat_task_ && reminder_second_pass_) {
+                ESP_LOGI(TAG, "Starting second reminder announcement for %lu",
+                         static_cast<unsigned long>(reminder_repeat_task_->id));
+                StartReminderTts(*reminder_repeat_task_);
+            }
         }
 
         if (bits & MAIN_EVENT_PLAYBACK_DRAINED) {
@@ -1726,8 +1749,8 @@ void Application::HandleReminderTick() {
 
     // Never talk over a conversation, a notification or another utterance. The task stays due, so
     // nothing is lost by skipping it here.
-    if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
-        pcm_tts_player_.IsBusy()) {
+    if (reminder_repeat_task_ || GetDeviceState() != kDeviceStateIdle ||
+        notify_player_.IsBusy() || pcm_tts_player_.IsBusy()) {
         return;
     }
     if (NowMonotonicMs() < reminder_retry_not_before_ms_) {
@@ -1747,6 +1770,8 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
 
     // Claim the task before playing the built-in prompt so the next clock tick cannot start it again.
     reminder_manager_.MarkPlaying(id);
+    reminder_repeat_task_ = task;
+    reminder_second_pass_ = false;
 
     // Reuse Xiaozhi's built-in popup Ding. The playback-drained event starts TTS only after
     // the OGG sound has completely left the shared audio output queue.
@@ -1781,6 +1806,8 @@ bool Application::StartReminderTts(const ReminderTask& task) {
     if (!StartPcmTtsSession(provider_name, kBaiduTtsSampleRate, kBaiduTtsChannels,
                             std::move(reader), std::move(prepare), std::move(close))) {
         active_tts_is_azure_ = false;
+        reminder_repeat_task_.reset();
+        reminder_second_pass_ = false;
         reminder_manager_.MarkPlaybackFailed(id);
         reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
         ESP_LOGW(TAG, "Failed to start reminder %lu playback", static_cast<unsigned long>(id));
@@ -1817,8 +1844,22 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
             ESP_LOGW(TAG, "PCM TTS session %lu finished with %s",
                      static_cast<unsigned long>(session_id), PcmTtsPlayer::GetErrorName(error));
         }
-        if (reminder_id != 0) {
+        bool waiting_for_second_pass = false;
+        if (reminder_id != 0 && error == PcmTtsPlayer::Error::kSuccess &&
+            !reminder_second_pass_ && reminder_repeat_task_) {
+            const esp_err_t timer_err = esp_timer_start_once(reminder_repeat_timer_handle_, 2000000);
+            if (timer_err == ESP_OK) {
+                reminder_second_pass_ = true;
+                waiting_for_second_pass = true;
+                ESP_LOGI(TAG, "First reminder announcement finished; repeating in 2 seconds");
+            } else {
+                ESP_LOGE(TAG, "Could not schedule reminder repeat: %s", esp_err_to_name(timer_err));
+            }
+        }
+        if (reminder_id != 0 && !waiting_for_second_pass) {
             reminder_manager_.OnPlaybackFinished(reminder_id, error);
+            reminder_repeat_task_.reset();
+            reminder_second_pass_ = false;
             if (error != PcmTtsPlayer::Error::kSuccess) {
                 reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
             }
@@ -1827,9 +1868,9 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
         if (GetDeviceState() == kDeviceStateSpeaking) {
             SetDeviceState(kDeviceStateIdle);
         }
-        if (reminder_id != 0 && error == PcmTtsPlayer::Error::kSuccess) {
-            // The reminder is now awaiting a semantic response, not completed. Open the existing
-            // audio channel and start an automatic-stop response session without a wake word.
+        if (reminder_id != 0 && error == PcmTtsPlayer::Error::kSuccess &&
+            !waiting_for_second_pass) {
+            // Both announcements have finished; only now open the response session.
             StartReminderResponseListening();
             return;
         }
