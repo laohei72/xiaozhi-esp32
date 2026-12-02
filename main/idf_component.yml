@@ -1,5 +1,6 @@
 ## IDF Component Manager Manifest File
 dependencies:
+  joltwallet/littlefs: ==1.22.3
   espressif/ip101:
     version: ^1.1.0
     rules:
