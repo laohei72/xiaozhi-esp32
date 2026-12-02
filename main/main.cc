@@ -8,6 +8,7 @@
 #include <freertos/task.h>
 
 #include "application.h"
+#include "reminder/reminder_storage.h"
 #include "tts_console.h"
 
 #define TAG "main"
