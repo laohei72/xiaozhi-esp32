@@ -374,18 +374,28 @@ bool ReminderManager::LoadLocked() {
     bool file_not_found = false;
     const bool file_read = ReminderStorage::Read(raw, file_not_found);
     if (file_read && parse_tasks(raw)) {
+        bool primary_ready = !file_not_found;
+        if (file_not_found) {
+            // Read() may have recovered a complete temp file after power loss. Promote
+            // it before retiring any legacy NVS copy.
+            primary_ready = ReminderStorage::WriteAtomically(raw);
+            if (!primary_ready) {
+                ESP_LOGW(TAG, "Recovered reminder temp file remains unpromoted; NVS will be preserved");
+            }
+        }
+
         // A previous boot may have completed the file migration but reset before
         // deleting the legacy NVS key. Remove only that reminder key, never the namespace.
         Settings legacy(kNvsNamespace, false);
         const std::string legacy_raw = legacy.GetString(kNvsKey);
-        if (!legacy_raw.empty() && legacy_raw == raw) {
+        if (primary_ready && !legacy_raw.empty() && legacy_raw == raw) {
             Settings cleanup(kNvsNamespace, true);
             cleanup.EraseKey(kNvsKey);
             ESP_LOGI(TAG, "Restored reminders from LittleFS; legacy NVS copy matches");
         } else if (!legacy_raw.empty()) {
             // A different NVS value may have been written by an older firmware after
             // rollback. Preserve it rather than silently deleting a potentially newer copy.
-            ESP_LOGW(TAG, "LittleFS and legacy NVS reminder data differ; preserving NVS copy");
+            ESP_LOGW(TAG, "LittleFS and legacy NVS reminder data differ or file recovery is pending; preserving NVS copy");
         }
         ESP_LOGI(TAG, "Restored reminders from LittleFS");
         return true;
