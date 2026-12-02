@@ -335,7 +335,7 @@ bool ReminderManager::LoadLocked() {
     auto parse_tasks = [this](const std::string& raw) -> bool {
         tasks_.clear();
         next_id_ = 1;
-        if (raw.empty()) return true;
+        if (raw.empty()) return false;
 
         CJsonUniquePtr root(cJSON_Parse(raw.c_str()));
         if (root == nullptr || !cJSON_IsObject(root.get())) {
