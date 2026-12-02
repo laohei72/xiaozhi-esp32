@@ -349,7 +349,7 @@ bool ReminderManager::LoadLocked() {
         }
         const cJSON* array = cJSON_GetObjectItem(root.get(), "tasks");
         if (!cJSON_IsArray(array)) {
-            ESP_LOGW(TAG, "Discarding stored reminders: \\"tasks\\" is not an array");
+            ESP_LOGW(TAG, "Discarding stored reminders: \"tasks\" is not an array");
             return false;
         }
         for (const cJSON* item = array->child; item != nullptr; item = item->next) {
