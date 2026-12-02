@@ -12,6 +12,7 @@
 
 #include "cjson_utils.h"
 #include "settings.h"
+#include "reminder_storage.h"
 
 #define TAG "Reminder"
 
@@ -330,41 +331,98 @@ bool ParseStoredTask(const cJSON* item, ReminderTask& task) {
 bool ReminderManager::LoadLocked() {
     tasks_.clear();
     next_id_ = 1;
-    Settings settings(kNvsNamespace, false);
-    const std::string raw = settings.GetString(kNvsKey);
-    if (raw.empty()) return true;
-    CJsonUniquePtr root(cJSON_Parse(raw.c_str()));
-    if (root == nullptr || !cJSON_IsObject(root.get())) {
-        ESP_LOGW(TAG, "Discarding stored reminders: value is not a JSON object");
+
+    auto parse_tasks = [this](const std::string& raw) -> bool {
+        tasks_.clear();
+        next_id_ = 1;
+        if (raw.empty()) return true;
+
+        CJsonUniquePtr root(cJSON_Parse(raw.c_str()));
+        if (root == nullptr || !cJSON_IsObject(root.get())) {
+            ESP_LOGW(TAG, "Discarding stored reminders: value is not a JSON object");
+            return false;
+        }
+        const cJSON* version = cJSON_GetObjectItem(root.get(), "version");
+        if (!cJSON_IsNumber(version) || version->valueint != kJsonVersion) {
+            ESP_LOGW(TAG, "Discarding stored reminders: unsupported version");
+            return false;
+        }
+        const cJSON* array = cJSON_GetObjectItem(root.get(), "tasks");
+        if (!cJSON_IsArray(array)) {
+            ESP_LOGW(TAG, "Discarding stored reminders: \\"tasks\\" is not an array");
+            return false;
+        }
+        for (const cJSON* item = array->child; item != nullptr; item = item->next) {
+            if (tasks_.size() >= kMaxRestoreEntries) {
+                ESP_LOGW(TAG, "Stored reminder list is longer than %u entries, ignoring the rest",
+                         static_cast<unsigned>(kMaxRestoreEntries));
+                break;
+            }
+            ReminderTask task;
+            if (!ParseStoredTask(item, task)) {
+                ESP_LOGW(TAG, "Ignoring an invalid stored reminder");
+                continue;
+            }
+            next_id_ = std::max(next_id_, task.id + 1);
+            if (task.state == ReminderState::kCancelled) continue;
+            tasks_.push_back(task);
+        }
+        return true;
+    };
+
+    std::string raw;
+    bool file_not_found = false;
+    const bool file_read = ReminderStorage::Read(raw, file_not_found);
+    if (file_read && parse_tasks(raw)) {
+        // A previous boot may have completed the file migration but reset before
+        // deleting the legacy NVS key. Remove only that reminder key, never the namespace.
+        Settings legacy(kNvsNamespace, false);
+        if (!legacy.GetString(kNvsKey).empty()) {
+            Settings cleanup(kNvsNamespace, true);
+            cleanup.EraseKey(kNvsKey);
+            ESP_LOGI(TAG, "Restored reminders from LittleFS; retired the legacy NVS copy");
+        }
+        ESP_LOGI(TAG, "Restored reminders from LittleFS");
+        return true;
+    }
+
+    if (file_read) {
+        ESP_LOGE(TAG, "LittleFS reminder file is invalid; trying the preserved NVS copy");
+    } else if (ReminderStorage::IsReady() && !file_not_found) {
+        ESP_LOGE(TAG, "LittleFS reminder file could not be read; trying the preserved NVS copy");
+    }
+
+    Settings legacy(kNvsNamespace, false);
+    const std::string legacy_raw = legacy.GetString(kNvsKey);
+    if (legacy_raw.empty()) {
+        // No legacy data is a normal first boot. A non-empty but unreadable primary
+        // file is not treated as an empty reminder list.
+        return !file_read && (file_not_found || !ReminderStorage::IsReady());
+    }
+    if (!parse_tasks(legacy_raw)) {
+        ESP_LOGE(TAG, "Legacy NVS reminder data is invalid; preserving it for recovery");
         return false;
     }
-    const cJSON* version = cJSON_GetObjectItem(root.get(), "version");
-    if (!cJSON_IsNumber(version) || version->valueint != kJsonVersion) {
-        ESP_LOGW(TAG, "Discarding stored reminders: unsupported version");
-        return false;
-    }
-    const cJSON* array = cJSON_GetObjectItem(root.get(), "tasks");
-    if (!cJSON_IsArray(array)) {
-        ESP_LOGW(TAG, "Discarding stored reminders: \"tasks\" is not an array");
-        return false;
-    }
-    for (const cJSON* item = array->child; item != nullptr; item = item->next) {
-        if (tasks_.size() >= kMaxRestoreEntries) {
-            ESP_LOGW(TAG, "Stored reminder list is longer than %u entries, ignoring the rest",
-                     static_cast<unsigned>(kMaxRestoreEntries));
-            break;
+
+    if (ReminderStorage::IsReady() && file_not_found) {
+        // Keep the NVS source until the LittleFS copy has been written and read back.
+        if (ReminderStorage::WriteAtomically(legacy_raw)) {
+            std::string verified;
+            bool verified_missing = false;
+            if (ReminderStorage::Read(verified, verified_missing) && verified == legacy_raw) {
+                Settings cleanup(kNvsNamespace, true);
+                cleanup.EraseKey(kNvsKey);
+                ESP_LOGI(TAG, "Migrated legacy reminders from NVS to LittleFS");
+            } else {
+                ESP_LOGE(TAG, "Reminder migration read-back failed; legacy NVS data preserved");
+            }
+        } else {
+            ESP_LOGE(TAG, "Reminder migration write failed; legacy NVS data preserved");
         }
-        ReminderTask task;
-        if (!ParseStoredTask(item, task)) {
-            ESP_LOGW(TAG, "Ignoring an invalid stored reminder");
-            continue;
-        }
-        next_id_ = std::max(next_id_, task.id + 1);
-        if (task.state == ReminderState::kCancelled) {
-            continue;
-        }
-        tasks_.push_back(task);
+    } else if (!ReminderStorage::IsReady()) {
+        ESP_LOGW(TAG, "LittleFS unavailable; loaded legacy reminders read-only from NVS");
     }
+
     return true;
 }
 
@@ -410,53 +468,16 @@ static bool BuildTasksJson(const std::vector<ReminderTask>& tasks, std::string& 
     return true;
 }
 
-// Drops the oldest finished tasks (keeping the newest id as the monotonic anchor) until the
-// list fits below the limit, then tries to persist again. Returns true only when a write succeeded.
-static bool PruneAndSave(std::vector<ReminderTask>& tasks) {
-    while (true) {
-        std::string json;
-        if (!BuildTasksJson(tasks, json)) {
-            ESP_LOGE(TAG, "Failed to persist reminders: serialization failed");
-            return false;
-        }
-        Settings settings(kNvsNamespace, true);
-        if (settings.SetString(kNvsKey, json)) {
-            return true;
-        }
-        // The write failed, most likely because the NVS partition is full: drop the oldest
-        // finished task and retry. If nothing can be dropped, give up instead of aborting.
-        uint32_t newest_id = 0;
-        for (const auto& task : tasks) {
-            newest_id = std::max(newest_id, task.id);
-        }
-        auto victim = tasks.end();
-        for (auto it = tasks.begin(); it != tasks.end(); ++it) {
-            const bool finished =
-                it->state == ReminderState::kCompleted || it->state == ReminderState::kCancelled;
-            if (finished && it->id != newest_id) {
-                victim = it;
-                break;
-            }
-        }
-        if (victim == tasks.end()) {
-            ESP_LOGE(TAG, "Failed to persist reminders: NVS full and nothing left to drop");
-            return false;
-        }
-        ESP_LOGW(TAG, "NVS full, dropping finished reminder %u to free space",
-                 static_cast<unsigned>(victim->id));
-        tasks.erase(victim);
-    }
-}
-
 bool ReminderManager::SaveLocked() {
-    // Pruning is part of the attempted transaction. Work on a snapshot so a failed NVS write
-    // cannot silently delete completed history from the live task list.
-    std::vector<ReminderTask> candidate = tasks_;
-    if (!PruneAndSave(candidate)) {
-        ESP_LOGE(TAG, "Reminder changes could not be persisted");
+    std::string json;
+    if (!BuildTasksJson(tasks_, json)) {
+        ESP_LOGE(TAG, "Failed to persist reminders: serialization failed");
         return false;
     }
-    tasks_.swap(candidate);
+    if (!ReminderStorage::WriteAtomically(json)) {
+        ESP_LOGE(TAG, "Reminder changes could not be persisted to LittleFS");
+        return false;
+    }
     return true;
 }
 
