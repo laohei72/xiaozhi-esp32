@@ -339,34 +339,47 @@ bool ReminderManager::LoadLocked() {
 
         CJsonUniquePtr root(cJSON_Parse(raw.c_str()));
         if (root == nullptr || !cJSON_IsObject(root.get())) {
-            ESP_LOGW(TAG, "Discarding stored reminders: value is not a JSON object");
+            ESP_LOGW(TAG, "Stored reminders are not a valid JSON object");
             return false;
         }
         const cJSON* version = cJSON_GetObjectItem(root.get(), "version");
         if (!cJSON_IsNumber(version) || version->valueint != kJsonVersion) {
-            ESP_LOGW(TAG, "Discarding stored reminders: unsupported version");
+            ESP_LOGW(TAG, "Stored reminders have an unsupported version");
             return false;
         }
         const cJSON* array = cJSON_GetObjectItem(root.get(), "tasks");
         if (!cJSON_IsArray(array)) {
-            ESP_LOGW(TAG, "Discarding stored reminders: \"tasks\" is not an array");
+            ESP_LOGW(TAG, "Stored reminder tasks field is not an array");
             return false;
         }
+
+        std::vector<ReminderTask> parsed;
+        parsed.reserve(std::min(static_cast<size_t>(cJSON_GetArraySize(array)), kMaxRestoreEntries));
+        uint32_t candidate_next_id = 1;
+        size_t entry_count = 0;
         for (const cJSON* item = array->child; item != nullptr; item = item->next) {
-            if (tasks_.size() >= kMaxRestoreEntries) {
-                ESP_LOGW(TAG, "Stored reminder list is longer than %u entries, ignoring the rest",
+            if (++entry_count > kMaxRestoreEntries) {
+                ESP_LOGE(TAG, "Stored reminder list exceeds the %u-entry recovery limit",
                          static_cast<unsigned>(kMaxRestoreEntries));
-                break;
+                return false;
             }
             ReminderTask task;
-            if (!ParseStoredTask(item, task)) {
-                ESP_LOGW(TAG, "Ignoring an invalid stored reminder");
-                continue;
+            if (!ParseStoredTask(item, task) || task.id == UINT32_MAX) {
+                ESP_LOGE(TAG, "Stored reminder list contains an invalid entry; rejecting the entire file");
+                return false;
             }
-            next_id_ = std::max(next_id_, task.id + 1);
-            if (task.state == ReminderState::kCancelled) continue;
-            tasks_.push_back(task);
+            for (const auto& existing : parsed) {
+                if (existing.id == task.id) {
+                    ESP_LOGE(TAG, "Stored reminder list contains duplicate id %u", task.id);
+                    return false;
+                }
+            }
+            candidate_next_id = std::max(candidate_next_id, task.id + 1);
+            if (task.state != ReminderState::kCancelled) parsed.push_back(std::move(task));
         }
+
+        tasks_ = std::move(parsed);
+        next_id_ = candidate_next_id;
         return true;
     };
 
@@ -911,6 +924,7 @@ std::vector<ReminderTask> ReminderManager::ListReminders(bool include_completed)
 size_t ReminderManager::MarkDueTasks() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (tasks_.empty()) return 0;
+    const auto original_tasks = tasks_;
     const uint64_t now_ms = NowMonotonicMs();
     int64_t now_unix = NowUnixSeconds();
     if (now_unix <= kMinTrustedUnix) now_unix = 0;
@@ -930,8 +944,10 @@ size_t ReminderManager::MarkDueTasks() {
         ESP_LOGI(TAG, "Reminder %u is due", task.id);
     }
     if (marked > 0 && !SaveLocked()) {
-        ESP_LOGE(TAG, "Failed to persist %u reminder due-state change(s)",
+        tasks_ = original_tasks;
+        ESP_LOGE(TAG, "Failed to persist %u reminder due-state change(s); restored in-memory state",
                  static_cast<unsigned>(marked));
+        return 0;
     }
     return marked;
 }
@@ -964,12 +980,15 @@ void ReminderManager::MarkPlaying(uint32_t id) {
         ESP_LOGW(TAG, "Reminder %u is %s, not starting it", id, StateName(task->state));
         return;
     }
+    const ReminderTask original = *task;
     task->state = ReminderState::kPlaying;
     task->retry_not_before_ms = 0;
     const int64_t now_unix = NowUnixSeconds();
     if (now_unix > kMinTrustedUnix) task->last_fired_unix = now_unix;
     if (!SaveLocked()) {
-        ESP_LOGE(TAG, "Failed to persist playing state for reminder %u", id);
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        ESP_LOGE(TAG, "Failed to persist playing state for reminder %u; restored in-memory state", id);
+        return;
     }
     ESP_LOGI(TAG, "Reminder %u is playing", id);
 }
@@ -985,9 +1004,12 @@ void ReminderManager::MarkPlaybackFailed(uint32_t id) {
         ESP_LOGW(TAG, "Reminder %u is %s, nothing to roll back", id, StateName(task->state));
         return;
     }
+    const ReminderTask original = *task;
     task->state = ReminderState::kDue;
     if (!SaveLocked()) {
-        ESP_LOGE(TAG, "Failed to persist due state after playback failure for reminder %u", id);
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        ESP_LOGE(TAG, "Failed to persist due state after playback failure for reminder %u; restored in-memory state", id);
+        return;
     }
     ESP_LOGW(TAG, "Reminder %u could not be played, it stays due", id);
 }
@@ -1004,6 +1026,7 @@ void ReminderManager::OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error)
                  StateName(task->state));
         return;
     }
+    const ReminderTask original = *task;
     if (error == PcmTtsPlayer::Error::kSuccess) {
         task->state = ReminderState::kAwaitingResponse;
         ESP_LOGI(TAG, "Reminder %u playback finished; awaiting user response", id);
@@ -1021,7 +1044,8 @@ void ReminderManager::OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error)
                  PcmTtsPlayer::GetErrorName(error));
     }
     if (!SaveLocked()) {
-        ESP_LOGE(TAG, "Failed to persist playback result for reminder %u", id);
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        ESP_LOGE(TAG, "Failed to persist playback result for reminder %u; restored in-memory state", id);
     }
 }
 
