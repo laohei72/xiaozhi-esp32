@@ -3,7 +3,7 @@
 - 日期：2026-12-03
 - 开发分支：`feature/music-playback`
 - 基线：v1.0 冻结提交 `5ba14ae1533561369ede7ec3431939cc87e8e5e9`
-- 状态：只读审查完成；架构决策已确定；阶段 B 的独立 PCM 流播放器已提交，尚未接入 Application/MCP，也未进行本地编译或实机验证
+- 状态：阶段 B 已实现独立 PCM 流播放器及异步曲库客户端；代码已提交，等待本地编译验证；尚未接入 Application/MCP，也未进行实机验证
 
 ## 1. 目标与范围
 
@@ -160,7 +160,7 @@ ffmpeg -i "input-song.mp3" -vn -ac 1 -ar 24000 -c:a pcm_s16le -f s16le "output-s
 
 - `main/music/music_player.h`
 - `main/music/music_player.cc`
-- 后续按需要增加 `music_library_client.*`；第一版可以由 MusicPlayer 内部封装列表和流式 HTTP，待接口稳定后再拆分。
+- `main/music/music_library_client.h` / `main/music/music_library_client.cc`：独立异步曲库客户端，与播放器解耦。
 
 ### 4.1 MusicPlayer 职责
 
@@ -322,12 +322,14 @@ Application 至少维护：
 - 固化 PCM 格式、HTTP Range、MusicPlayer 与 Application 仲裁设计。
 - 不修改运行时代码。
 
-### 阶段 B：独立 MusicPlayer
+### 阶段 B：独立 MusicPlayer（代码已实现，待本地编译验证）
 
-- 实现 HTTP 歌曲列表与 PCM Range 流式读取。
-- 实现独立 PCM worker、Play/Pause/Resume/Next/Stop/Status。
-- 先以测试入口验证播放、排空式暂停、Range 续播。
-- 暂不接入提醒与 MCP，先验证播放器本身。
+- `MusicPlayer`：独立 PCM worker，支持 Play/Pause/Resume/Stop；暂停和停止采用排空式结束，恢复通过 HTTP Range 请求已确认播放偏移。
+- `MusicLibraryClient`：独立 FreeRTOS worker 获取 `GET /api/v1/songs`，主任务不执行网络读取或 JSON 解析。
+- 曲库响应限制为 32KB、最多 128 首；严格校验 `version=1`、`pcm_s16le`、24kHz、单声道，以及歌曲 ID、标题、音频 URL、偶数字节长度和时长。
+- 曲库刷新失败时保留上一份有效列表；回调运行在 worker 上下文，调用方必须 Schedule 到 Application 主任务。
+- 曲库客户端输出 `std::vector<MusicPlayer::Track>`，可直接交给播放器；暂不注册 MCP，也不接入 Application 音频仲裁。
+- 下一步先本地编译；编译通过后再完善 Next/队列语义和独立测试入口，并验证 HTTP Range 服务端行为。
 
 ### 阶段 C：Application 仲裁
 
