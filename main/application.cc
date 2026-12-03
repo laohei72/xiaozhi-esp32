@@ -1904,8 +1904,31 @@ void Application::HandleReminderTick() {
         return;
     }
 
+    // A due reminder takes priority over test music. Pause music first and wait for its
+    // drain-confirmed callback before starting the reminder PCM/chime path.
+    if (pending_music_reminder_) {
+        if (music_player_.IsBusy()) {
+            return;
+        }
+        ReminderTask task = std::move(*pending_music_reminder_);
+        pending_music_reminder_.reset();
+        StartReminderPlayback(task);
+        return;
+    }
+
     ReminderTask task;
     if (!reminder_manager_.TakeNextDueTask(task)) {
+        return;
+    }
+    if (music_player_.IsBusy()) {
+        pending_music_reminder_ = task;
+        if (!music_player_.Pause()) {
+            ESP_LOGW(TAG, "Could not pause music for due reminder %lu",
+                     static_cast<unsigned long>(task.id));
+        } else {
+            ESP_LOGI(TAG, "Pausing music before due reminder %lu",
+                     static_cast<unsigned long>(task.id));
+        }
         return;
     }
     StartReminderPlayback(task);
