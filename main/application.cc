@@ -1672,6 +1672,8 @@ void Application::MusicPlayTest(size_t one_based_index) {
             return;
         }
 
+        // Choosing a new track is an explicit user action and cancels any old auto-resume intent.
+        music_resume_after_interruption_ = false;
         const auto& track = music_test_songs_[one_based_index - 1];
         audio_service_.EnableVoiceProcessing(false);
         // Keep the idle wake-word detector enabled so "你好小智" can interrupt music.
