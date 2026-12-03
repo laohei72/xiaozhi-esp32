@@ -217,18 +217,18 @@ int SetConfigValue(const char* key, const char* label) {
 int MusicCommand(int argc, char** argv) {
     if (argc == 1 || (argc == 2 && std::strcmp(argv[1], "help") == 0)) {
         std::printf(
-            "音乐测试命令（服务器：192.168.3.180:8765）：\\r\\n"
-            "  music list       从电脑读取歌曲列表\\r\\n"
-            "  music play N     播放列表中的第 N 首歌曲\\r\\n"
-            "  music pause      暂停并保存已确认的播放位置\\r\\n"
-            "  music resume     从保存的位置继续播放\\r\\n"
-            "  music stop       停止播放\\r\\n"
-            "  music status     查看播放状态和续播位置\\r\\n"
-            "提示：先执行 music list；播放期间唤醒词检测关闭，暂停/停止后恢复。\\r\\n");
+            "音乐测试命令（服务器：192.168.3.180:8765）：\r\n"
+            "  music list       从电脑读取歌曲列表\r\n"
+            "  music play N     播放列表中的第 N 首歌曲\r\n"
+            "  music pause      暂停并保存已确认的播放位置\r\n"
+            "  music resume     从保存的位置继续播放\r\n"
+            "  music stop       停止播放\r\n"
+            "  music status     查看播放状态和续播位置\r\n"
+            "提示：先执行 music list；播放期间唤醒词检测关闭，暂停/停止后恢复。\r\n");
         return 0;
     }
     if (g_application == nullptr) {
-        std::printf("应用尚未初始化，无法执行音乐测试。\\r\\n");
+        std::printf("应用尚未初始化，无法执行音乐测试。\r\n");
         return 1;
     }
     if (argc == 2 && std::strcmp(argv[1], "list") == 0) {
@@ -238,9 +238,9 @@ int MusicCommand(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "play") == 0) {
         char* end = nullptr;
         const unsigned long index = std::strtoul(argv[2], &end, 10);
-        if (argv[2][0] == '\\0' || end == nullptr || *end != '\\0' || index == 0 ||
+        if (argv[2][0] == '\0' || end == nullptr || *end != '\0' || index == 0 ||
             index > 64) {
-            std::printf("歌曲序号必须是 1 到 64 的整数。\\r\\n");
+            std::printf("歌曲序号必须是 1 到 64 的整数。\r\n");
             return 1;
         }
         g_application->MusicPlayTest(static_cast<size_t>(index));
@@ -262,7 +262,7 @@ int MusicCommand(int argc, char** argv) {
         g_application->MusicStatusTest();
         return 0;
     }
-    std::printf("参数不正确。输入 music help 查看命令。\\r\\n");
+    std::printf("参数不正确。输入 music help 查看命令。\r\n");
     return 1;
 }
 
