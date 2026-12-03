@@ -1,6 +1,7 @@
 #include "music_player.h"
 
-#include <array>
+#include <memory>
+#include <new>
 #include <cstdio>
 #include <cstring>
 #include <strings.h>
@@ -315,6 +316,19 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
         return;
     }
 
+    // Keep the worker task stack small: the HTTP and PCM staging buffers are large
+    // enough to live on the heap rather than as local arrays in this task.
+    std::unique_ptr<uint8_t[]> io_buffer(
+        new (std::nothrow) uint8_t[kHttpReadChunkBytes * 2 + 1]);
+    if (!io_buffer) {
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+        FinishSession(session_id, Result::kAudioError, confirmed_offset, false);
+        return;
+    }
+    char* read_buffer = reinterpret_cast<char*>(io_buffer.get());
+    uint8_t* pcm_buffer = io_buffer.get() + kHttpReadChunkBytes;
+
     AudioCodec* codec = Board::GetInstance().GetAudioCodec();
     if (codec == nullptr || codec->output_sample_rate() != kSampleRate ||
         codec->output_channels() != kChannels ||
@@ -334,16 +348,13 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
     ESP_LOGI(TAG, "Playing %s from PCM byte %llu", track.title.c_str(),
              static_cast<unsigned long long>(start_offset));
 
-    std::array<char, kHttpReadChunkBytes> read_buffer{};
-    std::array<uint8_t, kHttpReadChunkBytes + 1> pcm_buffer{};
-
     while (true) {
         if (stop_requested_.load() || pause_requested_.load()) {
             break;
         }
 
         const int bytes_read =
-            esp_http_client_read(client, read_buffer.data(), static_cast<int>(read_buffer.size()));
+            esp_http_client_read(client, read_buffer, static_cast<int>(kHttpReadChunkBytes));
         if (bytes_read < 0) {
             if (stop_requested_.load() || pause_requested_.load()) {
                 break;
@@ -366,13 +377,13 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
         if (has_pending_byte) {
             pcm_buffer[0] = pending_byte;
         }
-        std::memcpy(pcm_buffer.data() + prefix, read_buffer.data(),
+        std::memcpy(pcm_buffer + prefix, read_buffer,
                     static_cast<size_t>(bytes_read));
         const size_t combined_size = prefix + static_cast<size_t>(bytes_read);
         const size_t even_size = combined_size & ~static_cast<size_t>(1);
 
         if (even_size > 0) {
-            if (!audio_service_.WritePcmData(pcm_buffer.data(), even_size, false)) {
+            if (!audio_service_.WritePcmData(pcm_buffer, even_size, false)) {
                 result = Result::kAudioError;
                 break;
             }
