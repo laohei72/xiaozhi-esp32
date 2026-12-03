@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Protocol tests for music_server.py; no FFmpeg installation is required."""
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from music_server import MusicRequestHandler
+
+
+class FakeLibrary:
+    def __init__(self, pcm_path: Path) -> None:
+        self.pcm_path = pcm_path
+
+    def list_json(self) -> bytes:
+        return json.dumps({
+            "version": 1,
+            "format": {"codec": "pcm_s16le", "sample_rate": 24000, "channels": 1},
+            "songs": [{
+                "id": "0123456789abcdef",
+                "title": "test",
+                "duration_ms": 1,
+                "size_bytes": self.pcm_path.stat().st_size,
+                "audio_url": "/api/v1/songs/0123456789abcdef/audio",
+            }],
+        }).encode("utf-8")
+
+    def get_pcm_path(self, song_id: str) -> Path | None:
+        if song_id == "0123456789abcdef":
+            return self.pcm_path
+        return None
+
+
+class MusicServerProtocolTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temp_dir = tempfile.TemporaryDirectory()
+        pcm_path = Path(cls.temp_dir.name) / "test.pcm"
+        cls.pcm_bytes = bytes(range(32))
+        pcm_path.write_bytes(cls.pcm_bytes)
+
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), MusicRequestHandler)
+        cls.server.library = FakeLibrary(pcm_path)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base_url = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=2)
+        cls.temp_dir.cleanup()
+
+    def test_library_contract(self) -> None:
+        with urlopen(self.base_url + "/api/v1/songs", timeout=3) as response:
+            self.assertEqual(response.status, 200)
+            payload = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(payload["version"], 1)
+        self.assertEqual(payload["format"]["codec"], "pcm_s16le")
+        self.assertEqual(payload["format"]["sample_rate"], 24000)
+        self.assertEqual(payload["format"]["channels"], 1)
+        self.assertEqual(payload["songs"][0]["size_bytes"], len(self.pcm_bytes))
+
+    def test_full_audio_response(self) -> None:
+        with urlopen(self.base_url + "/api/v1/songs/0123456789abcdef/audio", timeout=3) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers.get("Accept-Ranges"), "bytes")
+            self.assertEqual(response.read(), self.pcm_bytes)
+
+    def test_open_ended_range_response(self) -> None:
+        request = Request(
+            self.base_url + "/api/v1/songs/0123456789abcdef/audio",
+            headers={"Range": "bytes=8-"},
+        )
+        with urlopen(request, timeout=3) as response:
+            self.assertEqual(response.status, 206)
+            self.assertEqual(response.headers.get("Content-Range"), "bytes 8-31/32")
+            self.assertEqual(int(response.headers["Content-Length"]), 24)
+            self.assertEqual(response.read(), self.pcm_bytes[8:])
+
+    def test_odd_pcm_offset_is_rejected(self) -> None:
+        request = Request(
+            self.base_url + "/api/v1/songs/0123456789abcdef/audio",
+            headers={"Range": "bytes=3-"},
+        )
+        with self.assertRaises(HTTPError) as raised:
+            urlopen(request, timeout=3)
+        self.assertEqual(raised.exception.code, 416)
+
+    def test_unknown_song_is_not_found(self) -> None:
+        with self.assertRaises(HTTPError) as raised:
+            urlopen(self.base_url + "/api/v1/songs/ffffffffffffffff/audio", timeout=3)
+        self.assertEqual(raised.exception.code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
