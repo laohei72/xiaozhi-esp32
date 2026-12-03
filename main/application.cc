@@ -1047,7 +1047,7 @@ void Application::StopListening() { xEventGroupSetBits(event_group_, MAIN_EVENT_
 
 void Application::HandleToggleChatEvent() {
     if (music_player_.IsBusy()) {
-        music_player_.Pause();
+        music_resume_after_interruption_ = music_player_.Pause();
         ESP_LOGI(TAG, "Music pause requested before opening a voice conversation; retry the button after it pauses");
         return;
     }
@@ -1131,7 +1131,7 @@ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
 
 void Application::HandleStartListeningEvent() {
     if (music_player_.IsBusy()) {
-        music_player_.Pause();
+        music_resume_after_interruption_ = music_player_.Pause();
         ESP_LOGI(TAG, "Music pause requested before push-to-talk; retry after it pauses");
         return;
     }
@@ -1321,8 +1321,8 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateUnknown:
         case kDeviceStateIdle:
             // Resume test music only after the reminder response session has fully returned to Idle.
-            if (new_state == kDeviceStateIdle && music_resume_after_reminder_) {
-                music_resume_after_reminder_ = false;
+            if (new_state == kDeviceStateIdle && music_resume_after_interruption_) {
+                music_resume_after_interruption_ = false;
                 if (music_player_.GetState() == MusicPlayer::State::kPaused) {
                     MusicResumeTest();
                 }
@@ -1681,6 +1681,8 @@ void Application::MusicPlayTest(size_t one_based_index) {
 
 void Application::MusicPauseTest() {
     Schedule([this]() {
+        // An explicit user pause overrides any pending automatic-resume request.
+        music_resume_after_interruption_ = false;
         if (!music_player_.Pause()) {
             std::printf("当前没有可暂停的音乐。\r\n");
             return;
@@ -1692,6 +1694,7 @@ void Application::MusicPauseTest() {
 
 void Application::MusicResumeTest() {
     Schedule([this]() {
+        music_resume_after_interruption_ = false;
         if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
             pcm_tts_player_.IsBusy() || music_player_.IsBusy()) {
             std::printf("设备忙碌，不能恢复音乐。\r\n");
@@ -1721,6 +1724,8 @@ void Application::MusicResumeTest() {
 
 void Application::MusicStopTest() {
     Schedule([this]() {
+        // A manual stop must never be undone by an automatic interruption recovery.
+        music_resume_after_interruption_ = false;
         if (!music_player_.Stop()) {
             std::printf("当前没有正在播放的音乐。\r\n");
             return;
@@ -1946,7 +1951,7 @@ void Application::HandleReminderTick() {
             ESP_LOGW(TAG, "Could not pause music for due reminder %lu",
                      static_cast<unsigned long>(task.id));
         } else {
-            music_resume_after_reminder_ = true;
+            music_resume_after_interruption_ = true;
             ESP_LOGI(TAG, "Pausing music before due reminder %lu",
                      static_cast<unsigned long>(task.id));
         }
