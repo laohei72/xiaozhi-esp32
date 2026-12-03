@@ -12,6 +12,7 @@
 #include <memory>
 #include <functional>
 #include <cstdint>
+#include <cstddef>
 #include <atomic>
 #include <vector>
 #include <optional>
