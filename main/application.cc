@@ -1204,6 +1204,10 @@ void Application::HandleWakeWordDetectedEvent() {
     auto state = GetDeviceState();
     auto wake_word = audio_service_.GetLastWakeWord();
 
+    if (!protocol_) {
+        return;
+    }
+
     if (music_player_.IsBusy()) {
         pending_music_wake_word_ = wake_word;
         music_resume_after_interruption_ = true;
@@ -1691,7 +1695,7 @@ void Application::MusicPlayTest(size_t one_based_index) {
             std::printf("无法启动音乐播放。\r\n");
             return;
         }
-        std::printf("开始播放：%s。播放期间唤醒词检测暂时关闭；暂停或停止后恢复。\r\n",
+        std::printf("开始播放：%s。播放期间仍可使用“你好小智”打断。\r\n",
                     track.title.c_str());
     });
 }
