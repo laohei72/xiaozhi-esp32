@@ -172,6 +172,7 @@ private:
     std::vector<MusicPlayer::Track> music_test_songs_;
     std::optional<ReminderTask> pending_music_reminder_;
     bool music_resume_after_interruption_ = false;
+    std::string pending_music_wake_word_;
     NotifyPlayer notify_player_;
     // Reminder tasks. The clock tick settles them and starts their utterance through the PCM
     // player below.
