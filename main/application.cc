@@ -1969,6 +1969,7 @@ void Application::HandleReminderTick() {
     }
     if (music_player_.IsBusy()) {
         pending_music_reminder_ = task;
+        audio_service_.EnableWakeWordDetection(false);
         if (!music_player_.Pause()) {
             ESP_LOGW(TAG, "Could not pause music for due reminder %lu",
                      static_cast<unsigned long>(task.id));
