@@ -1969,6 +1969,8 @@ void Application::HandleReminderTick() {
     }
     if (music_player_.IsBusy()) {
         pending_music_reminder_ = task;
+        // A due reminder takes priority over a wake-word event detected in the same drain window.
+        pending_music_wake_word_.clear();
         audio_service_.EnableWakeWordDetection(false);
         if (!music_player_.Pause()) {
             ESP_LOGW(TAG, "Could not pause music for due reminder %lu",
