@@ -1948,6 +1948,14 @@ void Application::HandleReminderTick() {
         }
     }
 
+    // The response session can be cleared by a timeout/server-close path without another
+    // DeviceState transition. Re-check here so auto-resume is not stranded in that case.
+    if (GetDeviceState() == kDeviceStateIdle && music_resume_after_interruption_ &&
+        !pending_music_reminder_ && !reminder_repeat_task_ && !reminder_response_listening_ &&
+        music_player_.GetState() == MusicPlayer::State::kPaused) {
+        MusicResumeTest();
+    }
+
     // Never talk over a conversation, a notification or another utterance. The task stays due, so
     // nothing is lost by skipping it here.
     if (reminder_repeat_task_ || GetDeviceState() != kDeviceStateIdle ||
