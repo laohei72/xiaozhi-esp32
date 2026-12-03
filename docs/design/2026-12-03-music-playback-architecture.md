@@ -410,3 +410,29 @@ Application 至少维护：
 服务器实现位于 `tools/music_server/`。服务器与 ESP32 曲库客户端采用同一份字段契约：`version`、`format`、`songs[]`，歌曲字段为 `id`、`title`、`duration_ms`、`size_bytes`、`audio_url`。音频端点支持完整 GET 和 `Range: bytes=N-`，对奇数字节偏移返回 416，确保 PCM 16-bit sample 不错位。
 
 源歌曲只保留在电脑音乐目录；转码 PCM 放在电脑缓存目录。ESP32 不保存音乐文件。
+
+
+## 12. UART 曲库与播放实机验证入口（2026-12-03）
+
+当前已在 `feature/music-playback` 增加临时串口命令，复用现有 UART0 stdio REPL，不安装第二套 UART 驱动：
+
+- `music list`：异步 GET `http://192.168.3.180:8765/api/v1/songs`，校验后在串口打印曲目。
+- `music play N`：播放刚才读取的曲库中第 N 首歌曲。
+- `music pause`：请求停止 HTTP 读取，排空已提交 PCM 后保存续播字节偏移。
+- `music resume`：通过 HTTP Range 从最后确认的偶数字节偏移继续。
+- `music stop`：停止当前播放。
+- `music status`：查看播放器状态、曲目及已确认偏移。
+
+Application 持有 MusicPlayer 与 MusicLibraryClient。串口 REPL 只调用 Application 的线程安全入口；所有播放器操作在 Application 主任务执行。曲库和播放器 worker 的完成回调均通过 `Schedule()` 回到主任务。
+
+本阶段的抢占保护：
+
+- 播放期间保持“你好小智”唤醒词可用；检测到唤醒词后先暂停并排空音乐，再继续原有 `BeginWakeWordInvoke()` 流程。
+- 用户通过按键主动开始对话时，第一次按键先请求音乐暂停，待排空后再次按键开始原有监听流程；对话完全回到 Idle 后自动续播。
+- 提醒到期时先暂存提醒任务并暂停音乐；排空完成后才启动原有 Ding、双遍提醒 TTS 和回应监听流程。回应流程真正结束并回到 Idle 后才自动续播。
+- 用户手动执行 `music pause` 或 `music stop` 会清除自动续播意图，不会被提醒/对话结束时的自动恢复覆盖。
+- 通知或本地 PCM TTS 不允许在音乐播放器仍占用输出时启动。
+
+服务器地址当前固定为本轮已验证的家庭局域网地址 `192.168.3.180:8765`。如电脑 DHCP 地址改变，需要同步修改 `kMusicServerBaseUrl` 后重新编译。
+
+当前尚未完成本地 ESP-IDF 编译和 ESP32 实机播放验收。该串口入口用于先验证曲库读取、连续 PCM 播放、暂停排空和 Range 续播；MCP 音乐工具、Next/队列以及更完整的 AudioSource owner 状态机仍属于后续阶段。
