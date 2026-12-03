@@ -338,11 +338,14 @@ Application 至少维护：
 - 提醒回应监听完整结束后恢复音乐。
 - AI 对话、通知对音乐的抢占和恢复按统一规则接入。
 
-### 阶段 D：PC 音乐服务器
+### 阶段 D：PC 音乐服务器（首版代码已提交，待 Windows 实测）
 
-- 提供歌曲扫描/列表、FFmpeg 预转码、HTTP Range 文件服务。
-- 服务绑定局域网地址，不暴露公网。
-- 验证大文件、Range、文件替换和服务器关机行为。
+- 新增 `tools/music_server/music_server.py`：标准库 HTTP 服务，支持歌曲目录扫描、FFmpeg 转码、PCM 缓存和 HTTP Range。
+- 新增 `tools/music_server/README.md`：Windows 启动、防火墙和局域网配置说明。
+- 新增 `tools/music_server/test_music_server.py`：曲库 JSON、完整 PCM、206 Range、416 非法偏移和 404 不存在曲目的协议测试。
+- 服务端统一输出 24kHz mono s16le 裸 PCM；曲库最多 64 首、标题最多 64 字符，以保证 JSON 不超过 ESP32 客户端 32KB 限制。
+- 服务器默认监听 `0.0.0.0:8765` 以供局域网设备访问；没有身份验证，必须只在可信家庭局域网使用，并将 Windows 防火墙规则限制为专用网络。
+- 待在 Windows 电脑上运行协议测试，使用真实歌曲验证首次转码、缓存复用、Range 续读和源文件变更后的缓存刷新。
 
 ### 阶段 E：MCP 与实机验收
 
@@ -400,3 +403,10 @@ Application 至少维护：
 - 本地 ESP-IDF 编译、CI 构建和实机测试。
 
 特别说明：当前代码是阶段 B 的底层 PCM 流播放器，不是可直接交付的完整音乐功能。必须先在用户本地 ESP-IDF 6.1.1 环境编译，修复编译问题后，再继续接入 Application，避免未经验证的播放器代码触碰已稳定的提醒主链路。
+
+
+## 10. PC 音乐服务器首版接口实现
+
+服务器实现位于 `tools/music_server/`。服务器与 ESP32 曲库客户端采用同一份字段契约：`version`、`format`、`songs[]`，歌曲字段为 `id`、`title`、`duration_ms`、`size_bytes`、`audio_url`。音频端点支持完整 GET 和 `Range: bytes=N-`，对奇数字节偏移返回 416，确保 PCM 16-bit sample 不错位。
+
+源歌曲只保留在电脑音乐目录；转码 PCM 放在电脑缓存目录。ESP32 不保存音乐文件。
