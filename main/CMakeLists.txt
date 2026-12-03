@@ -7,6 +7,7 @@ set(SOURCES "audio/audio_codec.cc"
             "reminder/baidu_tts_source.cc"
             "reminder/azure_tts_source.cc"
             "reminder/pcm_tts_player.cc"
+            "music/music_player.cc"
             "reminder/reminder_manager.cc"
             "reminder/reminder_storage.cc"
             "reminder/reminder_tools.cc"
@@ -1230,6 +1231,7 @@ idf_component_register(SRCS ${SOURCES}
                         app_update
                         spi_flash
                         joltwallet__littlefs
+                        esp_http_client
                         mbedtls
                         console
                         efuse
