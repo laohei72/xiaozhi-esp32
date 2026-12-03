@@ -1046,6 +1046,11 @@ void Application::StartListening() { xEventGroupSetBits(event_group_, MAIN_EVENT
 void Application::StopListening() { xEventGroupSetBits(event_group_, MAIN_EVENT_STOP_LISTENING); }
 
 void Application::HandleToggleChatEvent() {
+    if (music_player_.IsBusy()) {
+        music_player_.Pause();
+        ESP_LOGI(TAG, "Music pause requested before opening a voice conversation; retry the button after it pauses");
+        return;
+    }
     auto state = GetDeviceState();
 
     if (state == kDeviceStateNotifying) {
@@ -1125,6 +1130,11 @@ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
 }
 
 void Application::HandleStartListeningEvent() {
+    if (music_player_.IsBusy()) {
+        music_player_.Pause();
+        ESP_LOGI(TAG, "Music pause requested before push-to-talk; retry after it pauses");
+        return;
+    }
     auto state = GetDeviceState();
 
     if (state == kDeviceStateNotifying) {
@@ -1519,7 +1529,8 @@ void Application::StartNotifyPlayerTest() {
 }
 
 void Application::StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles) {
-    if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy()) {
+    if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+        music_player_.IsBusy()) {
         ESP_LOGW(TAG, "Ignoring notify message while device is busy");
         return;
     }
@@ -1645,7 +1656,8 @@ void Application::MusicPlayTest(size_t one_based_index) {
                     std::printf("音乐会话 %lu 结束：%s\r\n",
                                 static_cast<unsigned long>(session_id),
                                 MusicPlayer::GetResultName(result));
-                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
+                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy() &&
+                        !pending_music_reminder_) {
                         audio_service_.EnableWakeWordDetection(true);
                     }
                 });
@@ -1685,7 +1697,8 @@ void Application::MusicResumeTest() {
                     std::printf("音乐会话 %lu 结束：%s\r\n",
                                 static_cast<unsigned long>(session_id),
                                 MusicPlayer::GetResultName(result));
-                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
+                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy() &&
+                        !pending_music_reminder_) {
                         audio_service_.EnableWakeWordDetection(true);
                     }
                 });
@@ -1767,7 +1780,7 @@ bool Application::StartPcmTtsSession(const char* source, int sample_rate, int ch
                                      PcmTtsPlayer::PrepareCallback prepare,
                                      PcmTtsPlayer::CloseCallback close) {
     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
-        pcm_tts_player_.IsBusy()) {
+        pcm_tts_player_.IsBusy() || music_player_.IsBusy()) {
         ESP_LOGW(TAG, "PCM TTS (%s) ignored: device is not idle", source);
         return false;
     }
