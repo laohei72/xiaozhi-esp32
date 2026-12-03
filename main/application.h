@@ -171,6 +171,7 @@ private:
     MusicLibraryClient music_library_client_;
     std::vector<MusicPlayer::Track> music_test_songs_;
     std::optional<ReminderTask> pending_music_reminder_;
+    bool music_resume_after_reminder_ = false;
     NotifyPlayer notify_player_;
     // Reminder tasks. The clock tick settles them and starts their utterance through the PCM
     // player below.
