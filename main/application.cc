@@ -1333,10 +1333,13 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateUnknown:
         case kDeviceStateIdle:
             // Resume test music only after the reminder response session has fully returned to Idle.
-            if (new_state == kDeviceStateIdle && music_resume_after_interruption_) {
-                music_resume_after_interruption_ = false;
+            if (new_state == kDeviceStateIdle && music_resume_after_interruption_ &&
+                !pending_music_reminder_ && !reminder_repeat_task_ &&
+                !reminder_response_listening_) {
                 if (music_player_.GetState() == MusicPlayer::State::kPaused) {
                     MusicResumeTest();
+                } else {
+                    music_resume_after_interruption_ = false;
                 }
             }
             // Keep a just-raised network error visible. SetDeviceState(idle)
@@ -1618,7 +1621,9 @@ void Application::HandleNotificationFinished(uint32_t playback_id, bool success)
 void Application::MusicFetchTest() {
     Schedule([this]() {
         if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
-            pcm_tts_player_.IsBusy() || music_player_.IsBusy()) {
+            pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+            pending_music_reminder_.has_value() || reminder_response_listening_ ||
+            reminder_repeat_task_.has_value()) {
             std::printf("设备忙碌，暂不能读取曲库。请先结束对话或播放。\r\n");
             return;
         }
@@ -1655,7 +1660,9 @@ void Application::MusicFetchTest() {
 void Application::MusicPlayTest(size_t one_based_index) {
     Schedule([this, one_based_index]() {
         if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
-            pcm_tts_player_.IsBusy() || music_player_.IsBusy()) {
+            pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+            pending_music_reminder_.has_value() || reminder_response_listening_ ||
+            reminder_repeat_task_.has_value()) {
             std::printf("设备忙碌，不能开始音乐播放。\r\n");
             return;
         }
