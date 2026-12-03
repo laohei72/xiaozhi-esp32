@@ -1,0 +1,372 @@
+# 音乐播放功能架构设计（ESP32-S3 / v1）
+
+- 日期：2026-12-03
+- 开发分支：`feature/music-playback`
+- 基线：v1.0 冻结提交 `5ba14ae1533561369ede7ec3431939cc87e8e5e9`
+- 状态：只读审查完成；架构决策已确定；尚未修改运行时代码
+
+## 1. 目标与范围
+
+在不破坏现有小智对话、提醒播报、净水器接入和 LittleFS 提醒存储的前提下，让 ESP32-S3 通过家庭局域网 HTTP 播放另一台电脑保存的音乐。
+
+第一版目标：
+
+- 电脑端保存原始歌曲并预先转码，不在 ESP32 上解码 MP3。
+- ESP32 通过 HTTP 流式读取统一 PCM 数据。
+- 支持歌曲列表、播放、暂停、继续、下一首、停止、状态查询。
+- 音乐、提醒、AI 对话及通知共享同一扬声器，Application 负责唯一仲裁。
+- 提醒可以打断音乐；提醒播报、自动监听及用户回应全过程音乐保持暂停；回应流程结束后从精确中断位置恢复。
+- 音乐服务器离线或播放失败不得影响小智主体和提醒系统。
+- 不将歌曲写入 ESP32 Flash、LittleFS 或 NVS。
+
+本阶段不引入 MP3 解码器，不改变提醒 TTS 的实现，不更改净水器固件。
+
+## 2. v1.0 代码审查结果
+
+审查对象为本分支基线中的以下文件：
+
+- `main/application.h` / `main/application.cc`
+- `main/audio/audio_service.h` / `main/audio/audio_service.cc`
+- `main/audio/audio_codec.h`
+- `main/reminder/pcm_tts_player.h` / `main/reminder/pcm_tts_player.cc`
+- `main/reminder/reminder_tools.cc`
+- `main/water/water_tools.cc`
+- `main/CMakeLists.txt` / `main/idf_component.yml`
+- `main/boards/bread-compact-wifi/config.h` / `compact_wifi_board.cc`
+
+### 2.1 音频格式约束已由代码确认
+
+Bread Compact Wi-Fi 板配置：
+
+- `AUDIO_OUTPUT_SAMPLE_RATE = 24000`
+- 音频输出为单声道。
+- `AudioService::BeginPcmPlayback()` 明确拒绝采样率不等于 codec 输出采样率、或非单声道的输入。
+- 该 PCM 路径不做隐式重采样。
+
+因此音乐数据进入 ESP32 播放路径前必须已转换为 **24,000 Hz、单声道、signed 16-bit little-endian PCM**。
+
+### 2.2 现有 PcmTtsPlayer 不适合作为音乐播放器
+
+`PcmTtsPlayer` 的职责是一个有限时长的 TTS PCM 会话：
+
+- 自己创建 FreeRTOS worker。
+- 通过 reader 回调取数据。
+- 调用 `BeginPcmPlayback / WritePcmData / EndPcmPlayback`。
+- 支持取消，但没有暂停、断点续播、曲目队列或媒体元数据。
+- 它与提醒状态回调绑定，不应将音乐塞入这个类，也不应改变其已验证的提醒行为。
+
+结论：新增独立 `MusicPlayer`，与 `PcmTtsPlayer` 平级；两者只共享底层 `AudioService` PCM 输出接口。
+
+### 2.3 AudioService 的队列行为决定了正确的暂停方式
+
+当前 `MAX_PLAYBACK_TASKS_IN_QUEUE = 2`。PCM 写入可能已经进入 AudioService 队列，但尚未真正输出到扬声器。若暂停时直接 Abort 并从“已读取字节数”恢复，会跳过队列中尚未播放的音频。
+
+因此暂停不能简单地“记录 HTTP 已读取偏移，然后 Abort”。
+
+**确定采用排空式暂停：**
+
+1. 主任务向 MusicPlayer 发出 Pause 请求。
+2. MusicPlayer 停止继续读取 HTTP 数据；最多完成当前正在处理的数据块。
+3. 将已接收的 PCM 尾部交给 `EndPcmPlayback()`。
+4. 等待 AudioService 播放队列完全排空。
+5. 只有 End 成功、确认已排空后，才提交新的可恢复字节偏移并报告 Paused。
+6. 随后 Application 才允许提醒或其他高优先级音频源取得扬声器。
+
+这保证已计入恢复偏移的音频确实已经播放，而不是仅仅进入队列。若排空失败，不能谎称位置精确；应将本次暂停报告为错误并按失败策略处理，不能静默跳过音频。
+
+### 2.4 Application 已经是自然的仲裁中心
+
+- MCP 工具调用最终由 `Application::Schedule()` 切回主任务执行。
+- 提醒的到期判定、播报启动、双遍播放和回应监听均在 Application 中调度。
+- `StartPcmTtsSession()` 会重置共享播放解码队列、切换 Speaking 状态；不能与音乐 PCM 会话并行。
+- `reminder_response_listening_` 标识提醒的回应监听阶段；`StartReminderResponseListening()` 在两遍播报结束后打开监听。
+- 提醒回应可以包含多轮用户/助手交互，不能只在提醒 TTS 播报完成时恢复音乐。
+
+因此播放器控制和音频所有权变更全部由 Application 主任务串行执行；MCP 回调不得直接从任意任务操作 AudioService 或播放器状态。
+
+## 3. 音乐数据格式与服务器协议
+
+### 3.1 第一版统一音频格式
+
+建议服务器将原始歌曲转码为无 WAV 头的裸 PCM 文件（扩展名建议 `.pcm`）：
+
+- PCM signed 16-bit little-endian
+- 24,000 samples/second
+- 1 channel / mono
+- 每秒 48,000 bytes
+
+示例 FFmpeg 命令：
+
+```bash
+ffmpeg -i "input-song.mp3" -vn -ac 1 -ar 24000 -c:a pcm_s16le -f s16le "output-song.pcm"
+```
+
+选择裸 PCM 而不是固定假设 44 字节 WAV 头，原因：
+
+- HTTP Range 的偏移量直接等于 PCM 字节偏移量。
+- 不需要在 ESP32 解析 WAV RIFF chunk 或处理可变长度 metadata。
+- 暂停/恢复不必处理 WAV 文件头。
+- 文件长度可直接换算播放时长：`duration_ms = size_bytes * 1000 / 48000`。
+
+源 MP3/WAV/FLAC 等原文件保留在电脑；转码文件只是服务器播放缓存，可随时重新生成。音乐文件不写入 ESP32 存储。
+
+### 3.2 HTTP API 合约
+
+第一版仅需轻量局域网 HTTP 服务，不需要 DLNA、NAS 或公网服务。
+
+歌曲列表：
+
+- `GET /api/v1/songs`
+- 返回版本化 JSON，包含统一 PCM 格式信息和歌曲数组。
+- 每首歌至少包含稳定 `id`、`title`、`duration_ms`、`size_bytes`、音频 URL。
+
+示例：
+
+```json
+{
+  "version": 1,
+  "format": {
+    "codec": "pcm_s16le",
+    "sample_rate": 24000,
+    "channels": 1
+  },
+  "songs": [
+    {
+      "id": "song-001",
+      "title": "示例歌曲",
+      "duration_ms": 185000,
+      "size_bytes": 8880000,
+      "audio_url": "/api/v1/songs/song-001/audio"
+    }
+  ]
+}
+```
+
+音频数据：
+
+- `GET /api/v1/songs/{id}/audio`
+- 必须支持 `Range: bytes=N-`。
+- 支持 Range 时返回 `206 Partial Content`、`Content-Range`、`Content-Length`、`Accept-Ranges: bytes`。
+- 不带 Range 时允许返回 `200 OK` 全文件。
+- ESP32 恢复时以已确认播放的 PCM 字节偏移请求后续内容。
+- 偏移量必须按 2 字节 PCM sample 对齐。
+- 文件在播放期间被服务器替换或长度变化时，客户端应检测响应范围/长度异常并停止该曲，不能拼接不同版本的数据。
+
+服务器仅绑定家庭局域网接口；第一版不做公网映射。服务端具体运行脚本和操作步骤单独成文，避免将 PC 服务与 ESP32 播放器耦合。
+
+## 4. ESP32 模块边界
+
+建议新增目录：
+
+- `main/music/music_player.h`
+- `main/music/music_player.cc`
+- 后续按需要增加 `music_library_client.*`；第一版可以由 MusicPlayer 内部封装列表和流式 HTTP，待接口稳定后再拆分。
+
+### 4.1 MusicPlayer 职责
+
+- 获取并解析歌曲列表。
+- 按歌曲 ID 打开 PCM HTTP 流。
+- 校验 HTTP 状态码、Content-Length、Range/Content-Range 和 PCM 格式元数据。
+- 分块读取并写入 AudioService PCM 会话。
+- 管理曲目、播放状态、播放偏移和错误状态。
+- 支持 Play / Pause / Resume / Next / Stop / Status。
+- Pause 使用排空式暂停；Resume 使用 HTTP Range 从确认偏移重新打开流。
+- 网络错误、HTTP 错误、服务器断线时关闭会话、释放资源并向 Application 报告失败。
+
+MusicPlayer 不负责：
+
+- 修改 DeviceState。
+- 决定提醒是否可以打断。
+- 直接调用 MCP Server。
+- 修改提醒任务状态。
+- 管理百度/Azure TTS 凭据。
+- 保存音乐文件到 ESP32 Flash。
+
+### 4.2 HTTP 实现
+
+优先使用 ESP-IDF 自带 `esp_http_client`，直接连接家庭局域网 HTTP 服务。实现时必须验证所用 ESP-IDF 6.1.1 API 的打开、设置 Range header、读取响应头、分段读取、关闭和取消行为。
+
+HTTP 读取不能在 Application 主循环中执行；必须由 MusicPlayer worker 完成。暂停/停止请求应可中断或尽快结束阻塞读取，关闭 HTTP client 必须由拥有该 client 的 worker 执行，避免跨任务并发操作同一 transport。
+
+在 `main/CMakeLists.txt` 中显式声明所需 ESP-IDF 组件依赖（预计为 `esp_http_client`），不依赖其他组件的传递依赖。
+
+## 5. Application 音频资源仲裁
+
+### 5.1 所有权模型
+
+建议由 Application 主任务独占修改以下枚举：
+
+```cpp
+enum class AudioSource {
+    kNone,
+    kMusic,
+    kReminder,
+    kNotification,
+    kConversation,
+};
+```
+
+这里不仅包括音乐和提醒，也覆盖现有通知与 AI 对话输出；否则仅用 `kNone/kMusic/kReminder` 会漏掉实际共享扬声器的来源。
+
+MCP 工具、定时器回调和播放器 worker 均不得直接修改所有权枚举。worker 通过回调调用 `Application::Schedule()`，由主任务完成状态转换。
+
+### 5.2 优先级
+
+从高到低：
+
+1. 提醒播报及其回应监听会话
+2. 用户主动发起的 AI 对话（唤醒词/手动监听、助手回答）
+3. 系统通知/提示音
+4. 背景音乐
+5. 空闲
+
+实际切换时遵循“先停止/排空低优先级音频，再启动高优先级音频”，禁止两个 PCM 源同时写入 AudioService。
+
+### 5.3 提醒打断音乐的完整流程
+
+提醒到期时：
+
+1. ReminderManager 正常将任务标记为 playing；提醒任务业务逻辑不变。
+2. 若音乐占用音频资源，Application 请求 MusicPlayer 排空式暂停。
+3. 暂停完成回调切回 Application 主任务。
+4. Application 确认音乐已 Paused、音频队列已排空，再播放现有 Ding。
+5. Ding 播放结束后，继续调用原有 `StartReminderTts()`，沿用百度/Azure、两遍播报、原回应监听流程。
+6. 在提醒回应会话期间保持音乐暂停；用户可以有多轮回应与助手答复。
+7. 只有提醒回应会话真正结束、设备重新回到可播放音乐的空闲状态，才恢复原曲。
+8. 恢复使用 Pause 确认的字节偏移发起 HTTP Range 请求。
+
+音乐不得在以下时点恢复：第一遍提醒结束、两遍提醒结束、自动监听刚启动、用户刚说完但模型仍在处理、模型仍在回答、提醒工具已调用但助手确认答复尚未结束。
+
+### 5.4 提醒回应会话结束条件
+
+根据当前代码，`reminder_response_listening_` 会在不同路径结束，包括：
+
+- 提醒任务已由模型工具明确解决，后续回应监听宽限期结束。
+- 服务端关闭音频通道/发送 goodbye。
+- 回应监听因网络或状态异常退出。
+- 监听处理超时，提醒按现有逻辑重试/延期。
+
+音乐恢复必须同时满足：
+
+- 提醒回应监听标志已结束；
+- 没有正在播放的提醒 PCM / Ding；
+- DeviceState 已回到 `kDeviceStateIdle`；
+- 没有正在进行的 AI 会话、通知或其他高优先级音频。
+
+若提醒回应结束后设备仍处于 Listening / Speaking / Connecting，继续保持音乐暂停，直到对话真正关闭。
+
+### 5.5 AI 对话对音乐的抢占
+
+音乐播放时，检测到唤醒词或用户主动开始监听，应暂停并排空音乐，再继续原有连接/监听/对话流程。不得让音乐播放器改变现有小智 DeviceState 或绕开原有 wake-word、protocol、AEC 流程。
+
+助手回答结束后，如果设备仍处于 Listening（等待用户继续说话），音乐继续暂停；当对话真正结束并回到 Idle，且无提醒回应会话时，才恢复音乐。
+
+### 5.6 用户控制与并发请求
+
+所有音乐 MCP 工具调用都转换为 Application 主任务中的命令：
+
+- `self.music.list`
+- `self.music.play`
+- `self.music.pause`
+- `self.music.resume`
+- `self.music.next`
+- `self.music.stop`
+- `self.music.status`
+
+控制语义：
+
+- `play` 在高优先级音频占用期间不能抢占提醒或 AI 对话；可记录待播放请求，或返回“当前忙碌”。
+- 用户主动 `pause/stop` 的意图必须压过自动恢复标志；用户停止后提醒结束不能擅自重新播放。
+- 自动提醒暂停与用户手动暂停必须区分，避免提醒结束时覆盖用户的暂停意图。
+- `next` 在音乐播放时切歌；在音乐因提醒/对话暂停时，更新待恢复曲目并从新曲开头恢复。
+- worker 回调必须带 session/generation ID，过期回调不能修改新曲状态。
+- 服务器离线时，工具返回清晰错误；不重启设备、不改变提醒状态。
+
+## 6. 关键状态与数据
+
+MusicPlayer 至少维护：
+
+- 当前歌曲 ID、标题、PCM 文件总字节数、时长。
+- 当前已确认播放的 PCM 字节偏移（偶数对齐）。
+- 当前 HTTP session / generation ID。
+- worker 状态：Idle / Opening / Playing / PauseRequested / Draining / Paused / Stopping / Error。
+- 用户是否明确要求暂停或停止。
+- 自动暂停原因：Reminder / Conversation / Notification。
+- 是否允许自动恢复。
+
+Application 至少维护：
+
+- AudioSource owner。
+- 待启动的提醒（在音乐排空期间不可丢失）。
+- 当前高优先级占用原因。
+- 音乐是否因自动抢占而暂停。
+- 用户是否在自动暂停后手动改变了音乐意图。
+
+不把这些短期运行态写入 NVS 或 LittleFS；重启后不自动恢复音乐，避免上电后突然播放。
+
+## 7. 失败与恢复策略
+
+- 音乐服务器不可达：音乐功能失败，释放资源；小智/提醒照常运行。
+- 歌曲列表 JSON 错误：不覆盖上一份有效列表；返回列表读取错误。
+- HTTP Range 不被支持或 Content-Range 不匹配：禁止假装断点续播；暂停恢复失败时明确报告，允许用户从头播放。
+- 播放中网络断开：关闭会话，保留最后一个已排空确认的偏移；重试次数有限，不在提醒/对话期间自动重试。
+- AudioService Begin/Write/End 失败：释放音乐所有权；不调用 ResetDecoder 去破坏可能属于其他来源的会话。
+- 设备重启：不保存或恢复播放会话。
+- 提醒优先：提醒播放启动失败时沿用现有提醒重试逻辑，不能因为音乐状态而标记提醒完成。
+
+## 8. 实施阶段
+
+### 阶段 A：架构基线（本提交）
+
+- 完成 v1.0 代码只读审查。
+- 固化 PCM 格式、HTTP Range、MusicPlayer 与 Application 仲裁设计。
+- 不修改运行时代码。
+
+### 阶段 B：独立 MusicPlayer
+
+- 实现 HTTP 歌曲列表与 PCM Range 流式读取。
+- 实现独立 PCM worker、Play/Pause/Resume/Next/Stop/Status。
+- 先以测试入口验证播放、排空式暂停、Range 续播。
+- 暂不接入提醒与 MCP，先验证播放器本身。
+
+### 阶段 C：Application 仲裁
+
+- 加入 AudioSource 所有权与主任务串行命令。
+- 提醒到期时先暂停并排空音乐，再运行原提醒流程。
+- 提醒回应监听完整结束后恢复音乐。
+- AI 对话、通知对音乐的抢占和恢复按统一规则接入。
+
+### 阶段 D：PC 音乐服务器
+
+- 提供歌曲扫描/列表、FFmpeg 预转码、HTTP Range 文件服务。
+- 服务绑定局域网地址，不暴露公网。
+- 验证大文件、Range、文件替换和服务器关机行为。
+
+### 阶段 E：MCP 与实机验收
+
+- 注册 `self.music.*` 工具。
+- 语音控制播放、暂停、继续、下一首、停止、查询。
+- 完成下列测试矩阵后才视为可交付。
+
+## 9. 验收测试矩阵
+
+1. 正常播放一首长歌曲，PCM 连续、无变速、无声道异常。
+2. 手动暂停后继续，位置连续，无重复或跳过。
+3. 播放时提醒到期：音乐先停止并排空，再 Ding、双遍 TTS。
+4. 提醒播报完成后进入自动监听：音乐不恢复。
+5. 用户说话、模型处理、助手答复、多轮回应期间：音乐始终不恢复。
+6. 提醒任务明确完成，回应会话结束并回到 Idle：从精确位置恢复。
+7. 用户在提醒期间手动停止音乐：提醒结束后不得自动恢复。
+8. 连续两个提醒到期：音乐只在所有待处理提醒回应流程结束后恢复。
+9. 播放时唤醒小智：音乐先暂停排空，再进入原有 AI 对话。
+10. AI 对话尚在 Listening 时音乐保持暂停；对话真正结束后才恢复。
+11. 播放时 PC 关机/断网：音乐错误隔离，不影响小智及提醒。
+12. HTTP Range 服务器返回错误范围/不支持 Range：不得错误续播或静默跳过数据。
+13. 提醒 TTS 播放失败、被打断或网络中断：沿用现有提醒状态/重试语义。
+14. 运行期间观察 heap/minimum free heap、任务栈和队列，不出现长期内存增长或任务泄漏。
+
+## 10. 本阶段结论
+
+第一版不使用 MP3 解码器，也不复用 `PcmTtsPlayer` 作为音乐播放器。采用独立 `MusicPlayer` + 裸 PCM HTTP Range + 排空式暂停 + Application 主任务音频仲裁。
+
+**关键正确性条件：只有 AudioService 确认排空后才能保存恢复偏移；只有提醒回应会话和整个 AI 对话真正结束后才能自动恢复音乐。**
