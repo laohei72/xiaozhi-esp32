@@ -1320,6 +1320,13 @@ void Application::HandleStateChangedEvent() {
     switch (new_state) {
         case kDeviceStateUnknown:
         case kDeviceStateIdle:
+            // Resume test music only after the reminder response session has fully returned to Idle.
+            if (new_state == kDeviceStateIdle && music_resume_after_reminder_) {
+                music_resume_after_reminder_ = false;
+                if (music_player_.GetState() == MusicPlayer::State::kPaused) {
+                    MusicResumeTest();
+                }
+            }
             // Keep a just-raised network error visible. SetDeviceState(idle)
             // queues STATE_CHANGED after Alert(), and the idle handler would
             // otherwise wipe the status, emotion, and chat message.
@@ -1939,6 +1946,7 @@ void Application::HandleReminderTick() {
             ESP_LOGW(TAG, "Could not pause music for due reminder %lu",
                      static_cast<unsigned long>(task.id));
         } else {
+            music_resume_after_reminder_ = true;
             ESP_LOGI(TAG, "Pausing music before due reminder %lu",
                      static_cast<unsigned long>(task.id));
         }
