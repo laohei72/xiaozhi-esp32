@@ -291,7 +291,7 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
                          ParseContentRange(response_headers.content_range, range_start,
                                            range_end, range_total) &&
                          range_start == start_offset && range_total == track.size_bytes &&
-                         range_end >= range_start &&
+                         range_end >= range_start && range_end + 1 == track.size_bytes &&
                          static_cast<uint64_t>(content_length) == range_end - range_start + 1;
     }
 
@@ -413,6 +413,13 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
             update_offset = true;
             if (result == Result::kCompleted) {
                 confirmed_offset = track.size_bytes;
+            }
+            // Stop/Pause can arrive while EndPcmPlayback() is draining the final queued frames.
+            // Re-read the flags after the drain so a late user command is not lost.
+            if (stop_requested_.load()) {
+                result = Result::kStopped;
+            } else if (pause_requested_.load() && result != Result::kCompleted) {
+                result = Result::kPaused;
             }
         }
     }
