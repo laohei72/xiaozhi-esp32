@@ -27,6 +27,8 @@
 #include "reminder/pcm_tts_player.h"
 #include "reminder/reminder_manager.h"
 #include "water/water_purifier_client.h"
+#include "music/music_player.h"
+#include "music/music_library_client.h"
 
 // Main event bits
 #define MAIN_EVENT_SCHEDULE             (1 << 0)
@@ -129,6 +131,13 @@ public:
     void PlaySound(const std::string_view& sound);
     void StartNotifyPlayerTest();
     void StartPcmTtsTest(bool use_azure);
+    // Temporary UART-only music playback test controls. All player operations run on the main task.
+    void MusicFetchTest();
+    void MusicPlayTest(size_t one_based_index);
+    void MusicPauseTest();
+    void MusicResumeTest();
+    void MusicStopTest();
+    void MusicStatusTest();
     AudioService& GetAudioService() { return audio_service_; }
     // Reminder tasks (main/reminder/reminder_manager.*). Thread-safe, so the MCP tools call it
     // from wherever they run; the utterances are started by the main task only.
@@ -158,6 +167,9 @@ private:
     std::string last_error_message_;
     std::string startup_wake_word_hint_message_;
     AudioService audio_service_;
+    MusicPlayer music_player_;
+    MusicLibraryClient music_library_client_;
+    std::vector<MusicPlayer::Track> music_test_songs_;
     NotifyPlayer notify_player_;
     // Reminder tasks. The clock tick settles them and starts their utterance through the PCM
     // player below.
