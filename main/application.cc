@@ -1226,10 +1226,6 @@ void Application::HandleWakeWordDetectedEvent() {
         state = kDeviceStateIdle;
     }
 
-    if (!protocol_) {
-        return;
-    }
-
     ESP_LOGI(TAG, "Wake word detected: %s (state: %d)", wake_word.c_str(), (int)state);
 
     if (state == kDeviceStateIdle) {
@@ -1715,12 +1711,12 @@ void Application::MusicPauseTest() {
 
 void Application::MusicResumeTest() {
     Schedule([this]() {
-        music_resume_after_interruption_ = false;
         if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
             pcm_tts_player_.IsBusy() || music_player_.IsBusy()) {
             std::printf("设备忙碌，不能恢复音乐。\r\n");
             return;
         }
+        music_resume_after_interruption_ = false;
         // Keep wake-word detection enabled while resuming music.
         const bool started = music_player_.Resume(
             [this](uint32_t session_id, MusicPlayer::Result result) {
