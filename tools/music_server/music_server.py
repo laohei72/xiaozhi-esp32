@@ -20,7 +20,7 @@ from urllib.parse import unquote, urlsplit
 SAMPLE_RATE = 24000
 CHANNELS = 1
 BYTES_PER_SECOND = SAMPLE_RATE * CHANNELS * 2
-MAX_TRACKS = 128
+MAX_TRACKS = 64
 CHUNK_BYTES = 64 * 1024
 SUPPORTED_EXTENSIONS = {
     ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aiff", ".ape"
@@ -118,7 +118,7 @@ class MusicLibrary:
         duration_ms = round(size_bytes * 1000 / BYTES_PER_SECOND)
         return {
             "id": song_id,
-            "title": source.stem,
+            "title": source.stem[:64],
             "duration_ms": duration_ms,
             "size_bytes": size_bytes,
             "audio_url": f"/api/v1/songs/{song_id}/audio",
