@@ -1204,6 +1204,18 @@ void Application::HandleWakeWordDetectedEvent() {
     auto state = GetDeviceState();
     auto wake_word = audio_service_.GetLastWakeWord();
 
+    if (music_player_.IsBusy()) {
+        pending_music_wake_word_ = wake_word;
+        music_resume_after_interruption_ = true;
+        if (!music_player_.Pause()) {
+            pending_music_wake_word_.clear();
+            music_resume_after_interruption_ = false;
+        } else {
+            ESP_LOGI(TAG, "Wake word detected during music; waiting for PCM drain before opening voice channel");
+        }
+        return;
+    }
+
     if (state == kDeviceStateSpeaking && StopPcmTts("wake word detected")) {
         // A reminder or local reply was cancelled. Handle it before the protocol check so a local
         // utterance can still be interrupted while the device is offline.
@@ -1655,7 +1667,7 @@ void Application::MusicPlayTest(size_t one_based_index) {
 
         const auto& track = music_test_songs_[one_based_index - 1];
         audio_service_.EnableVoiceProcessing(false);
-        audio_service_.EnableWakeWordDetection(false);
+        // Keep the idle wake-word detector enabled so "你好小智" can interrupt music.
         const bool started = music_player_.Play(
             kMusicServerBaseUrl, track,
             [this](uint32_t session_id, MusicPlayer::Result result) {
@@ -1663,9 +1675,14 @@ void Application::MusicPlayTest(size_t one_based_index) {
                     std::printf("音乐会话 %lu 结束：%s\r\n",
                                 static_cast<unsigned long>(session_id),
                                 MusicPlayer::GetResultName(result));
-                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy() &&
-                        !pending_music_reminder_) {
-                        audio_service_.EnableWakeWordDetection(true);
+                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
+                        if (!pending_music_wake_word_.empty() && !pending_music_reminder_) {
+                            std::string wake_word = std::move(pending_music_wake_word_);
+                            pending_music_wake_word_.clear();
+                            BeginWakeWordInvoke(wake_word);
+                        } else if (!pending_music_reminder_) {
+                            audio_service_.EnableWakeWordDetection(true);
+                        }
                     }
                 });
             });
@@ -1700,16 +1717,21 @@ void Application::MusicResumeTest() {
             std::printf("设备忙碌，不能恢复音乐。\r\n");
             return;
         }
-        audio_service_.EnableWakeWordDetection(false);
+        // Keep wake-word detection enabled while resuming music.
         const bool started = music_player_.Resume(
             [this](uint32_t session_id, MusicPlayer::Result result) {
                 Schedule([this, session_id, result]() {
                     std::printf("音乐会话 %lu 结束：%s\r\n",
                                 static_cast<unsigned long>(session_id),
                                 MusicPlayer::GetResultName(result));
-                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy() &&
-                        !pending_music_reminder_) {
-                        audio_service_.EnableWakeWordDetection(true);
+                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
+                        if (!pending_music_wake_word_.empty() && !pending_music_reminder_) {
+                            std::string wake_word = std::move(pending_music_wake_word_);
+                            pending_music_wake_word_.clear();
+                            BeginWakeWordInvoke(wake_word);
+                        } else if (!pending_music_reminder_) {
+                            audio_service_.EnableWakeWordDetection(true);
+                        }
                     }
                 });
             });
