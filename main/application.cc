@@ -1336,10 +1336,16 @@ void Application::HandleStateChangedEvent() {
             if (new_state == kDeviceStateIdle && music_resume_after_interruption_ &&
                 !pending_music_reminder_ && !reminder_repeat_task_ &&
                 !reminder_response_listening_) {
-                if (music_player_.GetState() == MusicPlayer::State::kPaused) {
-                    MusicResumeTest();
-                } else {
-                    music_resume_after_interruption_ = false;
+                ReminderTask due_task;
+                if (reminder_manager_.TakeNextDueTask(due_task)) {
+                    pending_music_reminder_ = due_task;
+                }
+                if (!pending_music_reminder_) {
+                    if (music_player_.GetState() == MusicPlayer::State::kPaused) {
+                        MusicResumeTest();
+                    } else {
+                        music_resume_after_interruption_ = false;
+                    }
                 }
             }
             // Keep a just-raised network error visible. SetDeviceState(idle)
@@ -1950,14 +1956,6 @@ void Application::HandleReminderTick() {
         }
     }
 
-    // The response session can be cleared by a timeout/server-close path without another
-    // DeviceState transition. Re-check here so auto-resume is not stranded in that case.
-    if (GetDeviceState() == kDeviceStateIdle && music_resume_after_interruption_ &&
-        !pending_music_reminder_ && !reminder_repeat_task_ && !reminder_response_listening_ &&
-        music_player_.GetState() == MusicPlayer::State::kPaused) {
-        MusicResumeTest();
-    }
-
     // Never talk over a conversation, a notification or another utterance. The task stays due, so
     // nothing is lost by skipping it here.
     if (reminder_repeat_task_ || GetDeviceState() != kDeviceStateIdle ||
@@ -1982,6 +1980,13 @@ void Application::HandleReminderTick() {
 
     ReminderTask task;
     if (!reminder_manager_.TakeNextDueTask(task)) {
+        // The response session can be cleared by a timeout/server-close path without another
+        // DeviceState transition. Resume only after confirming no due reminder is waiting.
+        if (GetDeviceState() == kDeviceStateIdle && music_resume_after_interruption_ &&
+            !pending_music_reminder_ && !reminder_repeat_task_ && !reminder_response_listening_ &&
+            music_player_.GetState() == MusicPlayer::State::kPaused) {
+            MusicResumeTest();
+        }
         return;
     }
     if (music_player_.IsBusy()) {
