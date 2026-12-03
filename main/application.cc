@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <vector>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 
@@ -40,6 +41,7 @@ constexpr char kPcmTtsSelfTestText[] = "测试一下，这是提醒时间的语�
 // The only format AudioService::BeginPcmPlayback() accepts, and the format the request asks for.
 constexpr int kBaiduTtsSampleRate = BaiduTtsSource::kSampleRate;
 constexpr int kBaiduTtsChannels = BaiduTtsSource::kChannels;
+constexpr char kMusicServerBaseUrl[] = "http://192.168.3.180:8765";
 
 // Credentials are provisioned out of band and only read here: tts_api_key (AK), tts_secret_key
 // (SK) and tts_voice (speaker id, "5003" when unset) in the "reminder" NVS namespace.
@@ -111,7 +113,8 @@ uint64_t NowMonotonicMs() {
 }  // namespace
 
 Application::Application()
-    : notify_player_(audio_service_),
+    : music_player_(audio_service_),
+      notify_player_(audio_service_),
       baidu_tts_source_(&LoadBaiduTtsConfig, &CreateBaiduTtsHttp),
       azure_tts_source_(&LoadAzureTtsConfig, &CreateBaiduTtsHttp),
       pcm_tts_player_(audio_service_) {
@@ -152,6 +155,7 @@ Application::Application()
 }
 
 Application::~Application() {
+    music_player_.Stop();
     pcm_tts_player_.Stop();
     notify_player_.Stop();
     if (clock_timer_handle_ != nullptr) {
@@ -1578,6 +1582,152 @@ void Application::HandleNotificationFinished(uint32_t playback_id, bool success)
     ESP_LOGI(TAG, "Notification playback %lu %s", static_cast<unsigned long>(playback_id),
              success ? "completed" : "failed");
     StopNotification();
+}
+
+
+void Application::MusicFetchTest() {
+    Schedule([this]() {
+        if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+            pcm_tts_player_.IsBusy() || music_player_.IsBusy()) {
+            std::printf("设备忙碌，暂不能读取曲库。请先结束对话或播放。\\r\\n");
+            return;
+        }
+        const bool started = music_library_client_.FetchAsync(
+            kMusicServerBaseUrl,
+            [this](bool success, const std::vector<MusicPlayer::Track>& songs,
+                   const std::string& error) {
+                Schedule([this, success, songs, error]() {
+                    if (!success) {
+                        std::printf("读取曲库失败：%s\\r\\n", error.c_str());
+                        return;
+                    }
+                    music_test_songs_ = songs;
+                    std::printf("曲库读取成功，共 %u 首歌曲：\\r\\n",
+                                static_cast<unsigned>(music_test_songs_.size()));
+                    for (size_t i = 0; i < music_test_songs_.size(); ++i) {
+                        const auto& song = music_test_songs_[i];
+                        const unsigned minutes = song.duration_ms / 60000;
+                        const unsigned seconds = (song.duration_ms / 1000) % 60;
+                        std::printf("  %u. %s (%u:%02u)\\r\\n",
+                                    static_cast<unsigned>(i + 1), song.title.c_str(),
+                                    minutes, seconds);
+                    }
+                });
+            });
+        if (!started) {
+            std::printf("曲库读取任务未能启动（可能已有读取任务正在运行）。\\r\\n");
+        } else {
+            std::printf("正在从 %s 读取曲库……\\r\\n", kMusicServerBaseUrl);
+        }
+    });
+}
+
+void Application::MusicPlayTest(size_t one_based_index) {
+    Schedule([this, one_based_index]() {
+        if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+            pcm_tts_player_.IsBusy() || music_player_.IsBusy()) {
+            std::printf("设备忙碌，不能开始音乐播放。\\r\\n");
+            return;
+        }
+        if (one_based_index == 0 || one_based_index > music_test_songs_.size()) {
+            std::printf("歌曲序号无效。请先执行 music list，再选择 1 到 %u。\\r\\n",
+                        static_cast<unsigned>(music_test_songs_.size()));
+            return;
+        }
+
+        const auto& track = music_test_songs_[one_based_index - 1];
+        audio_service_.EnableVoiceProcessing(false);
+        audio_service_.EnableWakeWordDetection(false);
+        const bool started = music_player_.Play(
+            kMusicServerBaseUrl, track,
+            [this](uint32_t session_id, MusicPlayer::Result result) {
+                Schedule([this, session_id, result]() {
+                    std::printf("音乐会话 %lu 结束：%s\\r\\n",
+                                static_cast<unsigned long>(session_id),
+                                MusicPlayer::GetResultName(result));
+                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
+                        audio_service_.EnableWakeWordDetection(true);
+                    }
+                });
+            });
+        if (!started) {
+            audio_service_.EnableWakeWordDetection(true);
+            std::printf("无法启动音乐播放。\\r\\n");
+            return;
+        }
+        std::printf("开始播放：%s。播放期间唤醒词检测暂时关闭；暂停或停止后恢复。\\r\\n",
+                    track.title.c_str());
+    });
+}
+
+void Application::MusicPauseTest() {
+    Schedule([this]() {
+        if (!music_player_.Pause()) {
+            std::printf("当前没有可暂停的音乐。\\r\\n");
+            return;
+        }
+        std::printf("已请求暂停；等待已提交音频播放完毕后保存续播位置。\\r\\n");
+        // The player callback reports only after EndPcmPlayback() drains the output queue.
+        // Its callback is installed per play/resume session, so use status polling for this
+        // UART test command and restore wake-word detection on the next main-task turn.
+        audio_service_.EnableWakeWordDetection(true);
+    });
+}
+
+void Application::MusicResumeTest() {
+    Schedule([this]() {
+        if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+            pcm_tts_player_.IsBusy() || music_player_.IsBusy()) {
+            std::printf("设备忙碌，不能恢复音乐。\\r\\n");
+            return;
+        }
+        audio_service_.EnableWakeWordDetection(false);
+        const bool started = music_player_.Resume(
+            [this](uint32_t session_id, MusicPlayer::Result result) {
+                Schedule([this, session_id, result]() {
+                    std::printf("音乐会话 %lu 结束：%s\\r\\n",
+                                static_cast<unsigned long>(session_id),
+                                MusicPlayer::GetResultName(result));
+                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
+                        audio_service_.EnableWakeWordDetection(true);
+                    }
+                });
+            });
+        if (!started) {
+            audio_service_.EnableWakeWordDetection(true);
+            std::printf("当前没有可恢复的暂停曲目。\\r\\n");
+        } else {
+            std::printf("正在从已确认的播放位置继续。\\r\\n");
+        }
+    });
+}
+
+void Application::MusicStopTest() {
+    Schedule([this]() {
+        if (!music_player_.Stop()) {
+            std::printf("当前没有正在播放的音乐。\\r\\n");
+            return;
+        }
+        if (!music_player_.IsBusy() && GetDeviceState() == kDeviceStateIdle) {
+            audio_service_.EnableWakeWordDetection(true);
+        }
+        std::printf("已请求停止音乐。\\r\\n");
+    });
+}
+
+void Application::MusicStatusTest() {
+    Schedule([this]() {
+        const auto state = music_player_.GetState();
+        const auto track = music_player_.GetCurrentTrack();
+        const uint64_t offset = music_player_.GetResumeOffsetBytes();
+        std::printf("音乐状态：%s\\r\\n", MusicPlayer::GetStateName(state));
+        if (!track.id.empty()) {
+            std::printf("曲目：%s\\r\\n", track.title.c_str());
+            std::printf("已确认续播位置：%llu / %llu bytes\\r\\n",
+                        static_cast<unsigned long long>(offset),
+                        static_cast<unsigned long long>(track.size_bytes));
+        }
+    });
 }
 
 void Application::StartPcmTtsTest(bool use_azure) {
