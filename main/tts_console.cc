@@ -224,7 +224,7 @@ int MusicCommand(int argc, char** argv) {
             "  music resume     从保存的位置继续播放\r\n"
             "  music stop       停止播放\r\n"
             "  music status     查看播放状态和续播位置\r\n"
-            "提示：先执行 music list；播放时可说“你好小智”打断；提醒结束后自动续播，手动暂停/停止不会自动恢复。\r\n");
+            "提示：先执行 music list；播放时可说“你好小智”打断；提醒/对话结束后自动续播，手动暂停/停止不会自动恢复。\r\n");
         return 0;
     }
     if (g_application == nullptr) {
