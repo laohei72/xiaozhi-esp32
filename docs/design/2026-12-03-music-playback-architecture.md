@@ -3,7 +3,7 @@
 - 日期：2026-12-03
 - 开发分支：`feature/music-playback`
 - 基线：v1.0 冻结提交 `5ba14ae1533561369ede7ec3431939cc87e8e5e9`
-- 状态：只读审查完成；架构决策已确定；尚未修改运行时代码
+- 状态：只读审查完成；架构决策已确定；阶段 B 的独立 PCM 流播放器已提交，尚未接入 Application/MCP，也未进行本地编译或实机验证
 
 ## 1. 目标与范围
 
@@ -370,3 +370,31 @@ Application 至少维护：
 第一版不使用 MP3 解码器，也不复用 `PcmTtsPlayer` 作为音乐播放器。采用独立 `MusicPlayer` + 裸 PCM HTTP Range + 排空式暂停 + Application 主任务音频仲裁。
 
 **关键正确性条件：只有 AudioService 确认排空后才能保存恢复偏移；只有提醒回应会话和整个 AI 对话真正结束后才能自动恢复音乐。**
+
+
+## 11. 阶段 B 当前实现进度（2026-12-03）
+
+已提交的代码：
+
+- `main/music/music_player.h`：独立播放器接口、曲目信息、运行状态和完成结果。
+- `main/music/music_player.cc`：使用 ESP-IDF `esp_http_client` 以 HTTP Range 打开裸 PCM 文件，分块读取并写入 AudioService。
+- `main/CMakeLists.txt`：注册 `music/music_player.cc`，显式添加 `esp_http_client` 组件依赖。
+
+目前实现的行为：
+
+- 校验 24kHz、mono 输出设备条件及歌曲文件字节数。
+- 从头播放时要求完整 200 响应，断点续播时要求 206，并校验 Content-Range 起点、总长度和响应长度。
+- PCM 按 16-bit sample 对齐；暂停时保留未成对字节，恢复 Range 从最后已提交的偶数字节位置重新请求。
+- 暂停/停止均停止继续读取，调用 `EndPcmPlayback()` 并等待队列排空后才回调；排空失败不更新恢复偏移。
+- HTTP client 的创建、读取、关闭和 cleanup 全部由播放器 worker 自己执行。
+- worker 回调带 session ID，调用者必须切回 Application 主任务更新 UI/仲裁状态。
+
+尚未完成：
+
+- 歌曲列表 API 的异步获取与 JSON 解析。
+- Application 音频所有权、提醒打断/恢复和 AI 对话抢占接入。
+- MCP 音乐工具。
+- PC 端转码与 HTTP Range 服务。
+- 本地 ESP-IDF 编译、CI 构建和实机测试。
+
+特别说明：当前代码是阶段 B 的底层 PCM 流播放器，不是可直接交付的完整音乐功能。必须先在用户本地 ESP-IDF 6.1.1 环境编译，修复编译问题后，再继续接入 Application，避免未经验证的播放器代码触碰已稳定的提醒主链路。
