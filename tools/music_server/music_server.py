@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """LAN music server for Xiaozhi ESP32-S3.
 
-Requires Python 3.10+ and FFmpeg on PATH. Source music stays on the PC;
-24 kHz mono s16le PCM files are generated into a separate cache directory.
+Requires Python 3.10+ and FFmpeg on PATH for non-PCM source formats.
+Raw 24 kHz mono s16le .pcm files are served directly; other formats are
+converted into a separate PCM cache directory.
 """
 from __future__ import annotations
 
@@ -23,7 +24,8 @@ BYTES_PER_SECOND = SAMPLE_RATE * CHANNELS * 2
 MAX_TRACKS = 64
 CHUNK_BYTES = 64 * 1024
 SUPPORTED_EXTENSIONS = {
-    ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aiff", ".ape"
+    ".pcm", ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus",
+    ".wma", ".aiff", ".ape"
 }
 
 
@@ -65,6 +67,24 @@ class MusicLibrary:
         relative = source.relative_to(self.music_dir).as_posix()
         song_id = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:16]
         stat = source.stat()
+
+        # The project's .pcm files are already raw 24 kHz, mono, signed
+        # 16-bit little-endian audio. Serve them in place: do not ask FFmpeg
+        # to probe raw PCM and do not create a second cached copy.
+        if source.suffix.lower() == ".pcm":
+            if stat.st_size <= 0 or stat.st_size % 2:
+                raise RuntimeError("PCM 文件长度必须大于 0 且为偶数字节")
+            duration_ms = round(stat.st_size * 1000 / BYTES_PER_SECOND)
+            return {
+                "id": song_id,
+                "title": source.stem[:64],
+                "duration_ms": duration_ms,
+                "size_bytes": stat.st_size,
+                "audio_url": f"/api/v1/songs/{song_id}/audio",
+                "_pcm_path": source,
+                "_source": relative,
+            }
+
         pcm_path = self.cache_dir / f"{song_id}.pcm"
         meta_path = self.cache_dir / f"{song_id}.json"
 
