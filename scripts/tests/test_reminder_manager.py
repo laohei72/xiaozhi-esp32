@@ -982,6 +982,7 @@ void RunPersistAndRestore() {
     Check(next == 3, "persist/ids_continue_after_restore", std::to_string(next));
 
     auto init_from = [](const std::string& raw) {
+        ReminderStorage::ResetForTest();
         Settings::store[kNvsKey] = raw;
         auto manager = std::make_unique<ReminderManager>();
         manager->Init();
