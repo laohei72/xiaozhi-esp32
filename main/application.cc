@@ -2525,6 +2525,14 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
 }
 
 bool Application::StartMusicAlarm(const ReminderTask& task) {
+    const auto current_tasks = reminder_manager_.ListReminders(true);
+    const auto current_task = std::find_if(current_tasks.begin(), current_tasks.end(),
+        [&task](const ReminderTask& candidate) { return candidate.id == task.id; });
+    if (current_task == current_tasks.end() || current_task->state != ReminderState::kPlaying) {
+        ESP_LOGW(TAG, "Music alarm %lu is no longer active; skipping playback",
+                 static_cast<unsigned long>(task.id));
+        return false;
+    }
     if (task.action != ReminderAction::kPlayMusic || task.song_id.empty()) {
         ESP_LOGE(TAG, "Reminder %lu has an invalid music action",
                  static_cast<unsigned long>(task.id));
@@ -2588,27 +2596,23 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
                 }
             });
         },
-        [this, reminder_id = task.id, replacing_paused_track](
+        [this, reminder_id = task.id](
             uint32_t session_id, const MusicPlayer::Track& started_track) {
             const MusicPlayer::Track track_copy = started_track;
             const int64_t started_unix = NowUnixSeconds();
             const uint64_t started_monotonic = NowMonotonicMs();
             Schedule([this, reminder_id, session_id, track_copy, started_unix,
-                      started_monotonic, replacing_paused_track]() {
-                if (replacing_paused_track) {
-                    music_history_manager_.FinalizeActive("replaced", started_unix,
-                                                           started_monotonic);
+                      started_monotonic]() {
+                if (music_alarm_reminder_id_ != reminder_id) {
+                    ESP_LOGW(TAG, "Ignoring stale music alarm start callback for reminder %lu",
+                             static_cast<unsigned long>(reminder_id));
+                    return;
                 }
                 music_history_manager_.OnPlaybackStarted(track_copy, started_unix,
                                                           started_monotonic);
                 ESP_LOGI(TAG, "Music alarm PCM playback started: reminder=%lu session=%lu song=%s",
                          static_cast<unsigned long>(reminder_id),
                          static_cast<unsigned long>(session_id), track_copy.id.c_str());
-                if (music_alarm_reminder_id_ != reminder_id) {
-                    ESP_LOGW(TAG, "Ignoring stale music alarm start callback for reminder %lu",
-                             static_cast<unsigned long>(reminder_id));
-                    return;
-                }
                 music_alarm_started_ = true;
                 std::string completion_error;
                 if (!reminder_manager_.CompleteAutomaticAction(reminder_id, completion_error)) {
