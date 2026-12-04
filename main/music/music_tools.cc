@@ -61,6 +61,10 @@ void RegisterMusicTools() {
     action.SetMaxLength(16);
     Property song_id("song_id", kPropertyTypeString, std::string());
     song_id.SetMaxLength(96);
+    Property song_ids("song_ids", kPropertyTypeString, std::string());
+    song_ids.SetMaxLength(2000);
+    Property repeat_count("repeat_count", kPropertyTypeInteger, 1, 1, 99);
+    Property loop("loop", kPropertyTypeBoolean, false);
 
     mcp_server.AddTool(
         "self.music.control",
@@ -95,13 +99,16 @@ void RegisterMusicTools() {
         "Do not tell the user the request failed merely because playback is waiting for Idle. "
         "A successful result means the operation was accepted, not that playback has completed. "
         "Do not repeatedly call the tool for the same accepted request.",
-        PropertyList({action, song_id}),
+        PropertyList({action, song_id, song_ids, repeat_count, loop}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
             std::string error;
             const bool success = app.MusicMcpControl(
                 properties["action"].value<std::string>(),
-                properties["song_id"].value<std::string>(), result, error);
+                properties["song_id"].value<std::string>(),
+                properties["song_ids"].value<std::string>(),
+                properties["repeat_count"].value<int>(),
+                properties["loop"].value<bool>(), result, error);
             return ParseApplicationResult(success, result, error);
         });
 
