@@ -1808,6 +1808,7 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
             BeginWakeWordInvoke(wake_word);
         } else if (!pending_music_reminder_) {
             audio_service_.EnableWakeWordDetection(true);
+            TryStartPendingMusicAlarm();
             TryStartPendingMusic();
         }
     }
