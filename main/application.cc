@@ -535,6 +535,7 @@ void Application::HandleNetworkConnectedEvent() {
                 Schedule([this, success, songs, error]() {
                     if (success) {
                         music_test_songs_ = songs;
+                        music_library_list_ready_for_mcp_ = true;
                         ESP_LOGI(TAG, "Music library ready: %u song(s)",
                                  static_cast<unsigned>(music_test_songs_.size()));
                     } else {
@@ -1993,49 +1994,66 @@ void Application::MusicStatusTest() {
 
 
 bool Application::MusicMcpList(std::string& result, std::string& error) {
-    if (music_test_songs_.empty()) {
-        if (!music_library_client_.IsFetching()) {
-            const bool started = music_library_client_.FetchAsync(
-                kMusicServerBaseUrl,
-                [this](bool success, const std::vector<MusicPlayer::Track>& songs,
-                       const std::string& fetch_error) {
-                    Schedule([this, success, songs, fetch_error]() {
-                        if (success) {
-                            music_test_songs_ = songs;
-                            ESP_LOGI(TAG, "MCP music library ready: %u song(s)",
-                                     static_cast<unsigned>(music_test_songs_.size()));
-                            if (pending_music_alarm_) {
-                                const uint32_t reminder_id = pending_music_alarm_->id;
-                                if (music_test_songs_.empty()) {
-                                    pending_music_alarm_.reset();
-                                    reminder_manager_.MarkPlaybackFailed(reminder_id);
-                                    reminder_retry_not_before_ms_ =
-                                        NowMonotonicMs() + kReminderRetryDelayMs;
-                                    ESP_LOGW(TAG, "Music library is empty; music alarm %lu remains retryable",
-                                             static_cast<unsigned long>(reminder_id));
-                                } else {
-                                    ReminderTask alarm = std::move(*pending_music_alarm_);
-                                    pending_music_alarm_.reset();
-                                    StartMusicAlarm(alarm);
-                                }
-                            }
-                        } else {
-                            ESP_LOGW(TAG, "MCP music library refresh failed: %s",
-                                     fetch_error.c_str());
-                            if (pending_music_alarm_) {
-                                const uint32_t reminder_id = pending_music_alarm_->id;
+    if (music_library_client_.IsFetching()) {
+        CJsonUniquePtr root(cJSON_CreateObject());
+        if (!root) {
+            error = "无法创建曲库响应。";
+            return false;
+        }
+        cJSON_AddStringToObject(root.get(), "status", "loading");
+        cJSON_AddStringToObject(root.get(), "message",
+                                "曲库正在读取，请稍后再次调用 self.music.list。");
+        CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
+        if (!encoded) {
+            error = "无法编码曲库响应。";
+            return false;
+        }
+        result = encoded.get();
+        return true;
+    }
+
+    if (!music_library_list_ready_for_mcp_) {
+        const bool started = music_library_client_.FetchAsync(
+            kMusicServerBaseUrl,
+            [this](bool success, const std::vector<MusicPlayer::Track>& songs,
+                   const std::string& fetch_error) {
+                Schedule([this, success, songs, fetch_error]() {
+                    if (success) {
+                        music_test_songs_ = songs;
+                        music_library_list_ready_for_mcp_ = true;
+                        ESP_LOGI(TAG, "MCP music library refreshed: %u song(s)",
+                                 static_cast<unsigned>(music_test_songs_.size()));
+                        if (pending_music_alarm_) {
+                            const uint32_t reminder_id = pending_music_alarm_->id;
+                            if (music_test_songs_.empty()) {
                                 pending_music_alarm_.reset();
                                 reminder_manager_.MarkPlaybackFailed(reminder_id);
                                 reminder_retry_not_before_ms_ =
                                     NowMonotonicMs() + kReminderRetryDelayMs;
+                                ESP_LOGW(TAG, "Music library is empty; music alarm %lu remains retryable",
+                                         static_cast<unsigned long>(reminder_id));
+                            } else {
+                                ReminderTask alarm = std::move(*pending_music_alarm_);
+                                pending_music_alarm_.reset();
+                                StartMusicAlarm(alarm);
                             }
                         }
-                    });
+                    } else {
+                        ESP_LOGW(TAG, "MCP music library refresh failed: %s",
+                                 fetch_error.c_str());
+                        if (pending_music_alarm_) {
+                            const uint32_t reminder_id = pending_music_alarm_->id;
+                            pending_music_alarm_.reset();
+                            reminder_manager_.MarkPlaybackFailed(reminder_id);
+                            reminder_retry_not_before_ms_ =
+                                NowMonotonicMs() + kReminderRetryDelayMs;
+                        }
+                    }
                 });
-            if (!started && !music_library_client_.IsFetching()) {
-                error = "无法启动曲库读取任务，请稍后重试。";
-                return false;
-            }
+            });
+        if (!started && !music_library_client_.IsFetching()) {
+            error = "无法启动曲库读取任务，请稍后重试。";
+            return false;
         }
 
         CJsonUniquePtr root(cJSON_CreateObject());
@@ -2054,6 +2072,10 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
         result = encoded.get();
         return true;
     }
+
+    // Consume this fresh snapshot exactly once. The next explicit list request
+    // starts another HTTP fetch, so deleted/added server songs are reflected.
+    music_library_list_ready_for_mcp_ = false;
 
     CJsonUniquePtr root(cJSON_CreateObject());
     CJsonUniquePtr songs(cJSON_CreateArray());
