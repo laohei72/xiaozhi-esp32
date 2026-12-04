@@ -1100,7 +1100,11 @@ void Application::StopListening() { xEventGroupSetBits(event_group_, MAIN_EVENT_
 
 void Application::HandleToggleChatEvent() {
     if (music_player_.IsBusy()) {
+        music_pause_reason_ = MusicHistoryManager::PauseReason::kConversation;
         music_resume_after_interruption_ = music_player_.Pause();
+        if (!music_resume_after_interruption_) {
+            music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
+        }
         ESP_LOGI(TAG, "Music pause requested before opening a voice conversation; retry the button after it pauses");
         return;
     }
@@ -1271,7 +1275,9 @@ void Application::HandleWakeWordDetectedEvent() {
     if (music_player_.IsBusy()) {
         pending_music_wake_word_ = wake_word;
         music_resume_after_interruption_ = true;
+        music_pause_reason_ = MusicHistoryManager::PauseReason::kConversation;
         if (!music_player_.Pause()) {
+            music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
             pending_music_wake_word_.clear();
             music_resume_after_interruption_ = false;
         } else {
@@ -1735,8 +1741,10 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
         music_history_replaced_ = false;
     } else {
         music_history_manager_.OnPlaybackFinished(finished_track, result,
-                                                  finished_unix, finished_monotonic_ms);
+                                                  finished_unix, finished_monotonic_ms,
+                                                  music_pause_reason_);
     }
+    music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
     ESP_LOGI(TAG, "Music session %lu finished: %s", static_cast<unsigned long>(session_id),
              MusicPlayer::GetResultName(result));
     if (result == MusicPlayer::Result::kCompleted && music_plan_active_) {
@@ -1860,7 +1868,9 @@ void Application::MusicPauseTest() {
     Schedule([this]() {
         // An explicit user pause overrides any pending automatic-resume request.
         music_resume_after_interruption_ = false;
+        music_pause_reason_ = MusicHistoryManager::PauseReason::kUser;
         if (!music_player_.Pause()) {
+            music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
             std::printf("当前没有可暂停的音乐。\r\n");
             return;
         }
@@ -2111,7 +2121,12 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         return true;
     }
     if (action == "pause") {
-        if (!music_player_.Pause()) { error = "当前没有正在播放或可暂停的音乐。"; return false; }
+        music_pause_reason_ = MusicHistoryManager::PauseReason::kUser;
+        if (!music_player_.Pause()) {
+            music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
+            error = "当前没有正在播放或可暂停的音乐。";
+            return false;
+        }
         music_resume_after_interruption_ = false;
         result = R"({"accepted":true,"action":"pause","message":"已请求暂停，播放计划会保留。"})";
         return true;
@@ -2454,7 +2469,9 @@ void Application::HandleReminderTick() {
         // A due reminder takes priority over a wake-word event detected in the same drain window.
         pending_music_wake_word_.clear();
         audio_service_.EnableWakeWordDetection(false);
+        music_pause_reason_ = MusicHistoryManager::PauseReason::kReminder;
         if (!music_player_.Pause()) {
+            music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
             ESP_LOGW(TAG, "Could not pause music for due reminder %lu",
                      static_cast<unsigned long>(task.id));
         } else {
