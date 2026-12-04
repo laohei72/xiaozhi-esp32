@@ -60,6 +60,36 @@ class MusicLibrary:
                 except Exception as exc:
                     print(f"[WARN] 跳过 {source.name}: {exc}")
 
+            # Keep converted PCM caches as independent library entries when
+            # their original source (for example an MP3) has been removed.
+            # A source that still exists always wins, preventing duplicates.
+            for pcm_path in sorted(self.cache_dir.glob("*.pcm")):
+                song_id = pcm_path.stem
+                if song_id in updated:
+                    continue
+                try:
+                    stat = pcm_path.stat()
+                    if stat.st_size <= 0 or stat.st_size % 2:
+                        continue
+                    meta_path = self.cache_dir / f"{song_id}.json"
+                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    title = meta.get("title")
+                    if not isinstance(title, str) or not title.strip():
+                        # Older cache metadata did not retain the title. Keep
+                        # the audio available, but make the missing label clear.
+                        title = f"缓存歌曲 {song_id}"
+                    updated[song_id] = {
+                        "id": song_id,
+                        "title": title[:64],
+                        "duration_ms": round(stat.st_size * 1000 / BYTES_PER_SECOND),
+                        "size_bytes": stat.st_size,
+                        "audio_url": f"/api/v1/songs/{song_id}/audio",
+                        "_pcm_path": pcm_path,
+                        "_source": meta.get("source_relative", ""),
+                    }
+                except (OSError, ValueError, TypeError):
+                    continue
+
             self.songs = updated
             return list(updated.values())
 
@@ -128,7 +158,9 @@ class MusicLibrary:
                 temp_meta.write_text(json.dumps({
                     "source_size": stat.st_size,
                     "source_mtime_ns": stat.st_mtime_ns,
-                }), encoding="utf-8")
+                    "source_relative": relative,
+                    "title": source.stem[:64],
+                }, ensure_ascii=False), encoding="utf-8")
                 os.replace(temp_meta, meta_path)
             finally:
                 temp_pcm.unlink(missing_ok=True)
