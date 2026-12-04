@@ -1,6 +1,6 @@
 # 小智局域网音乐服务器
 
-本目录提供 Windows / Linux / macOS 通用的轻量 HTTP 音乐服务器。原始歌曲保存在电脑硬盘，服务器使用 FFmpeg 转码为小智 ESP32 播放器需要的格式：
+本目录提供 Windows / Linux / macOS 通用的轻量 HTTP 音乐服务器。原始歌曲保存在电脑硬盘，服务器向小智 ESP32 提供统一格式的音频流：
 
 - PCM signed 16-bit little-endian
 - 24,000 Hz
@@ -31,9 +31,11 @@ py .\music_server.py --music-dir "D:\Music" --port 8765
 py .\tools\music_server\music_server.py --music-dir "D:\Music" --port 8765
 ```
 
-服务器启动时会扫描歌曲并生成 PCM 缓存。首次转码需要时间；后续启动会复用缓存。源歌曲没有变化时不会重复转码。
+服务器启动时会扫描歌曲。`.pcm` 文件直接加入曲库；其他格式首次扫描时由 FFmpeg 转码并生成 PCM 缓存，后续启动会复用缓存。源歌曲没有变化时不会重复转码。
 
-支持常见格式：MP3、WAV、FLAC、M4A、AAC、OGG、OPUS、WMA、AIFF、APE。
+支持格式：裸 PCM（`.pcm`，必须是 24kHz、单声道、signed 16-bit little-endian）、MP3、WAV、FLAC、M4A、AAC、OGG、OPUS、WMA、AIFF、APE。
+
+注意：`.pcm` 是无文件头的裸 PCM，服务器不会自动识别或转换其采样率、声道数。格式不符合上述要求的 PCM 文件不能直接使用。
 
 默认缓存目录是当前工作目录下的 `.xiaozhi_music_cache`。可通过 `--cache-dir` 指定到容量充足的磁盘：
 
@@ -128,7 +130,8 @@ Range 起点必须是偶数，以保持 16-bit PCM sample 对齐。无效范围�
 
 ## 6. 重要说明
 
-- PCM 缓存与原始歌曲分开保存；删除缓存后服务器会重新转码。
+- 非 PCM 源文件的转换缓存与原始歌曲分开保存；删除缓存后服务器会重新转码。
+- `.pcm` 源文件直接从原始目录读取，不会复制到缓存目录。
 - 修改或替换源文件后，服务器下次扫描会检测文件大小和修改时间并重新转码。
 - 每次请求曲库都会重新扫描目录；已存在且未变化的 PCM 文件使用缓存。
 - 当前最多提供 64 首歌曲；标题最多显示前 64 个字符，避免曲库 JSON 超过 ESP32 端 32KB 上限。
