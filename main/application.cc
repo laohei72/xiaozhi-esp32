@@ -258,7 +258,20 @@ void Application::Initialize() {
     mcp_server.AddUserOnlyTools();
     // The reminder feature keeps its tools in its own translation unit; the manager is a member, so
     // both transports reach the same task list.
-    RegisterReminderTools(reminder_manager_);
+    RegisterReminderTools(reminder_manager_,
+        [this](const std::string& song_id, std::string& error) {
+            if (music_test_songs_.empty()) {
+                error = "Music library is not loaded. Call self.music.list, wait until status=ready, then retry.";
+                return false;
+            }
+            const auto it = std::find_if(music_test_songs_.begin(), music_test_songs_.end(),
+                [&song_id](const MusicPlayer::Track& track) { return track.id == song_id; });
+            if (it == music_test_songs_.end()) {
+                error = "song_id is not in the current music library. Call self.music.list and use an exact returned id.";
+                return false;
+            }
+            return true;
+        });
     RegisterWaterTools(water_purifier_client_);
     RegisterMusicTools();
     // Registration is complete here, so this is the only place the whole inventory exists.
