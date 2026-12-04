@@ -2195,8 +2195,8 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         }
         if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
             pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
-            pending_music_reminder_.has_value() || reminder_response_listening_ ||
-            reminder_repeat_task_.has_value()) {
+            pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
+            reminder_response_listening_ || reminder_repeat_task_.has_value()) {
             error = "设备当前忙碌，不能恢复音乐。请等对话或提醒结束后重试。"; return false;
         }
         music_resume_after_interruption_ = false;
