@@ -119,6 +119,7 @@ bool MusicPlayer::Play(const std::string& server_base_url, const Track& track,
     if (!StartWorkerLocked()) {
         state_ = State::kError;
         finished_callback_ = nullptr;
+        started_callback_ = nullptr;
         return false;
     }
     return true;
