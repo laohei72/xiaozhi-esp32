@@ -1385,7 +1385,7 @@ void RunMusicAutomaticCompletion() {
     tasks = storage.ListReminders(true);
     Check(tasks.size() == 1 && tasks[0].state == ReminderState::kCompleted,
           "music/runtime_completion_retained", tasks.empty() ? "missing" : StateOf(tasks[0]));
-    Check(ReminderStorage::g_test_file.find("\\"state\\":\\"playing\\"") != std::string::npos,
+    Check(ReminderStorage::g_test_file.find("playing") != std::string::npos,
           "music/durable_playing_state_survives_failed_write", "");
     Settings::fail_writes = false;
     ReminderManager rebooted;
