@@ -1917,6 +1917,9 @@ void Application::MusicStopTest() {
             std::printf("当前没有正在播放的音乐。\r\n");
             return;
         }
+        if (!music_was_busy) {
+            music_history_manager_.FinalizeActive("stopped", NowUnixSeconds(), NowMonotonicMs());
+        }
         if (!music_player_.IsBusy() && GetDeviceState() == kDeviceStateIdle) {
             audio_service_.EnableWakeWordDetection(true);
         }
