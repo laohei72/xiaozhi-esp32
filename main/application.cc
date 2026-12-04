@@ -1242,6 +1242,13 @@ void Application::HandleStopListeningEvent() {
 }
 
 void Application::HandleWakeWordDetectedEvent() {
+    // A barge-in means the user chose to continue talking instead of accepting the
+    // music handoff. Keep the queued song, but do not close a later unrelated reply.
+    if (music_exit_after_tts_) {
+        music_exit_after_tts_ = false;
+        music_exit_tts_started_ = false;
+        ESP_LOGI(TAG, "Music handoff cancelled by wake-word interruption");
+    }
     auto state = GetDeviceState();
     auto wake_word = audio_service_.GetLastWakeWord();
 
