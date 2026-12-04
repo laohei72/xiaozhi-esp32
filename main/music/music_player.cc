@@ -325,6 +325,7 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
     std::unique_ptr<uint8_t[]> io_buffer(
         new (std::nothrow) uint8_t[kHttpReadChunkBytes * 2 + 1]);
     if (!io_buffer) {
+        ESP_LOGE(TAG, "Audio error: PCM staging buffer allocation failed");
         esp_http_client_close(client);
         esp_http_client_cleanup(client);
         FinishSession(session_id, Result::kAudioError, confirmed_offset, false);
@@ -334,9 +335,24 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
     uint8_t* pcm_buffer = io_buffer.get() + kHttpReadChunkBytes;
 
     AudioCodec* codec = Board::GetInstance().GetAudioCodec();
-    if (codec == nullptr || codec->output_sample_rate() != kSampleRate ||
-        codec->output_channels() != kChannels ||
-        !audio_service_.BeginPcmPlayback(kSampleRate, kChannels, session_id)) {
+    if (codec == nullptr) {
+        ESP_LOGE(TAG, "Audio error: board audio codec is null");
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+        FinishSession(session_id, Result::kAudioError, confirmed_offset, false);
+        return;
+    }
+    if (codec->output_sample_rate() != kSampleRate || codec->output_channels() != kChannels) {
+        ESP_LOGE(TAG, "Audio error: output format mismatch, got %d Hz / %d channels, need %d Hz / %d channel",
+                 codec->output_sample_rate(), codec->output_channels(), kSampleRate, kChannels);
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+        FinishSession(session_id, Result::kAudioError, confirmed_offset, false);
+        return;
+    }
+    if (!audio_service_.BeginPcmPlayback(kSampleRate, kChannels, session_id)) {
+        ESP_LOGE(TAG, "Audio error: BeginPcmPlayback rejected session %lu",
+                 static_cast<unsigned long>(session_id));
         esp_http_client_close(client);
         esp_http_client_cleanup(client);
         FinishSession(session_id, Result::kAudioError, confirmed_offset, false);
@@ -392,6 +408,12 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
 
         if (even_size > 0) {
             if (!audio_service_.WritePcmData(pcm_buffer, even_size, false)) {
+                ESP_LOGE(TAG, "Audio error: WritePcmData failed, session=%lu offset=%llu body_read=%llu submitted=%llu chunk=%u",
+                         static_cast<unsigned long>(session_id),
+                         static_cast<unsigned long long>(start_offset),
+                         static_cast<unsigned long long>(body_bytes_read),
+                         static_cast<unsigned long long>(pcm_bytes_submitted),
+                         static_cast<unsigned>(even_size));
                 result = Result::kAudioError;
                 break;
             }
@@ -422,6 +444,11 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
         }
         const bool drained = audio_service_.EndPcmPlayback();
         if (!drained) {
+            ESP_LOGE(TAG, "Audio error: EndPcmPlayback failed, session=%lu result_before_drain=%s offset=%llu body_read=%llu submitted=%llu eof=%d",
+                     static_cast<unsigned long>(session_id), GetResultName(result),
+                     static_cast<unsigned long long>(start_offset),
+                     static_cast<unsigned long long>(body_bytes_read),
+                     static_cast<unsigned long long>(pcm_bytes_submitted), reached_eof ? 1 : 0);
             result = Result::kAudioError;
             update_offset = false;
         } else {
