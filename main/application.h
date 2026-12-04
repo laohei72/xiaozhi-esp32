@@ -139,6 +139,11 @@ public:
     void MusicResumeTest();
     void MusicStopTest();
     void MusicStatusTest();
+    // MCP music operations are invoked on the Application main task by McpServer.
+    bool MusicMcpList(std::string& result, std::string& error);
+    bool MusicMcpControl(const std::string& action, const std::string& song_id,
+                         std::string& result, std::string& error);
+    bool MusicMcpStatus(std::string& result, std::string& error) const;
     AudioService& GetAudioService() { return audio_service_; }
     // Reminder tasks (main/reminder/reminder_manager.*). Thread-safe, so the MCP tools call it
     // from wherever they run; the utterances are started by the main task only.
