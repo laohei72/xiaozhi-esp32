@@ -899,6 +899,12 @@ void Application::InitializeProtocol() {
                         return;
                     }
                     if (reminder_response_listening_) reminder_response_deadline_ms_ = 0;
+                    // Arm the music handoff only when the assistant actually starts its
+                    // post-tool confirmation. Earlier TTS segments must not close the session.
+                    if (music_exit_after_tts_) {
+                        music_exit_tts_started_ = true;
+                        ESP_LOGI(TAG, "Music request: waiting for assistant confirmation to finish");
+                    }
                     aborted_ = false;
                     SetDeviceState(kDeviceStateSpeaking);
                 });
