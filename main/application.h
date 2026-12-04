@@ -287,6 +287,7 @@ private:
     void HandleReminderTick();
     // Starts a queued user-selected track only when idle and all higher-priority audio work is clear.
     void TryStartPendingMusic();
+    void TryStartPendingMusicAlarm();
     void HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result,
                                     const MusicPlayer::Track& finished_track,
                                     int64_t finished_unix, uint64_t finished_monotonic_ms);
