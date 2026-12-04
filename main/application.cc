@@ -1840,7 +1840,6 @@ void Application::MusicResumeTest() {
                 Schedule([this, session_id, result]() {
                     HandleMusicSessionFinished(session_id, result);
                 });
-            }
             });
         if (!started) {
             audio_service_.EnableWakeWordDetection(true);
