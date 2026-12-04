@@ -371,7 +371,7 @@ void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator valid
         "Never claim success. Call "
         "`self.reminders.list` first when needed and check for duplicates.",
         CreateProperties(),
-        [&manager](const PropertyList& properties) -> ToolResult {
+        [&manager, validate_song](const PropertyList& properties) -> ToolResult {
             ESP_LOGI(TAG,
                      "create args: type=%s trigger_unix=%d delay_seconds=%d hour=%d minute=%d "
                      "day_offset=%d date=%04d-%02d-%02d weekday=%d text=%s",
