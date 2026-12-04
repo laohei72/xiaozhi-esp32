@@ -85,7 +85,7 @@ public:
     void Init();
 
     // Creates a task and returns its id (> 0), or 0 with out_error set to one of:
-    // empty-text, text-too-long, task-limit-reached, time-not-synced, invalid-time.
+    // empty-text, text-too-long, task-limit-reached, time-not-synced, invalid-time, invalid-action.
     uint32_t CreateReminder(const std::string& text, ReminderType type, uint64_t delay_ms,
                             int64_t trigger_unix, int hour, int minute,
                             int day_offset, int year, int month, int day,
