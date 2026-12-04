@@ -28,11 +28,18 @@ enum class ReminderState {
     kPaused,     // 自动重播次数耗尽，等待用户主动处理
 };
 
+enum class ReminderAction {
+    kSpeak,      // 普通语音提醒
+    kPlayMusic,  // 播报后播放指定曲库歌曲
+};
+
 struct ReminderTask {
     uint32_t id = 0;                 // 1 起单调递增，0 无效
     std::string text;                // UTF-8，≤120 字节
     ReminderType type = ReminderType::kRelative;
     ReminderState state = ReminderState::kPending;
+    ReminderAction action = ReminderAction::kSpeak;
+    std::string song_id;              // kPlayMusic 时必填，使用音乐服务器曲库 ID
     bool recurring_active = false;   // 周期任务本身是否仍有效；一次性任务恒为 false
     uint64_t trigger_ms = 0;         // 相对时间任务：esp_timer_get_time()/1000 + delay_ms
     int64_t trigger_unix = 0;        // 绝对/每天/每周：下次触发的 Unix 秒
@@ -83,7 +90,8 @@ public:
                             int day_offset, int year, int month, int day,
                             int daily_hour, int daily_minute,
                             int weekly_weekday, int weekly_hour, int weekly_minute,
-                            std::string& out_error);
+                            std::string& out_error, ReminderAction action = ReminderAction::kSpeak,
+                            std::string song_id = {});
 
     // Updates only supplied fields, preserves the task type, and returns it to kPending.
     // Schedule fields must match the existing type; daily/weekly schedule changes are unsupported.
@@ -115,6 +123,9 @@ public:
 
     // A successful utterance starts a response window; it does not complete the reminder.
     void OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error);
+    // Completes a non-interactive action only after its external action has actually started.
+    // Recurring tasks advance to their next scheduled occurrence.
+    bool CompleteAutomaticAction(uint32_t id, std::string& out_error);
     bool GetAwaitingResponseTask(ReminderTask& out) const;
     // Resolves the specified awaiting/paused reminder. Snooze returns it to due after delay_ms.
     bool ResolveReminderResponse(uint32_t id, bool completed, uint64_t delay_ms,
@@ -131,6 +142,7 @@ public:
     static const char* StateName(ReminderState state);
     // "relative"/"absolute"/"daily"/"weekly".
     static const char* TypeName(ReminderType type);
+    static const char* ActionName(ReminderAction action);
 
 private:
     static uint64_t NowMonotonicMs();
