@@ -1332,21 +1332,23 @@ void RunMusicAutomaticCompletion() {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, error,
         ReminderAction::kPlayMusic, "canon");
     Check(id == 1, "music/create", error);
-    auto tasks = one_shot.ListReminders(true);
+    ReminderManager restored;
+    restored.Init();
+    auto tasks = restored.ListReminders(true);
     Check(tasks.size() == 1 && tasks[0].action == ReminderAction::kPlayMusic &&
               tasks[0].song_id == "canon",
-          "music/action_and_song_persisted", tasks.empty() ? "missing" : tasks[0].song_id);
+          "music/action_and_song_survive_restart", tasks.empty() ? "missing" : tasks[0].song_id);
     g_fake_time_us = 2000ULL * 1000;
-    Check(one_shot.MarkDueTasks() == 1, "music/one_shot_due", "");
-    one_shot.MarkPlaying(id);
-    tasks = one_shot.ListReminders(true);
+    Check(restored.MarkDueTasks() == 1, "music/one_shot_due", "");
+    restored.MarkPlaying(id);
+    tasks = restored.ListReminders(true);
     Check(tasks.size() == 1 && tasks[0].state == ReminderState::kPlaying,
           "music/not_completed_before_player_started", tasks.empty() ? "missing" : StateOf(tasks[0]));
-    Check(one_shot.CompleteAutomaticAction(id, error), "music/completes_after_start", error);
-    tasks = one_shot.ListReminders(true);
+    Check(restored.CompleteAutomaticAction(id, error), "music/completes_after_start", error);
+    tasks = restored.ListReminders(true);
     Check(tasks.size() == 1 && tasks[0].state == ReminderState::kCompleted,
           "music/one_shot_completed", tasks.empty() ? "missing" : StateOf(tasks[0]));
-    Check(!one_shot.CompleteAutomaticAction(id, error) && error == "invalid-state",
+    Check(!restored.CompleteAutomaticAction(id, error) && error == "invalid-state",
           "music/duplicate_completion_rejected", error);
 
     ResetState();
