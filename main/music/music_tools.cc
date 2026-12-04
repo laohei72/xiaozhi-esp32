@@ -84,7 +84,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.status",
-        "Get the current music playback state, current song, confirmed resume offset, and playback-plan progress. Use this when the user asks whether music is playing, paused, or stopped, or asks about the active playlist/repeat count. The resume offset is a confirmed byte position saved after the audio output queue drains, not a live elapsed-time counter. Status includes plan_active, playlist_size, current_track_index, completed_rounds, repeat_count, and loop. Use self.music.history for completed and interrupted playback records.",
+        "Get the current music playback state, current song, confirmed resume offset, and playback-plan progress. Use this when the user asks whether music is playing, paused, or stopped, or asks about the active playlist/repeat count. The resume offset is a confirmed byte position saved after the audio output queue drains, not a live elapsed-time counter. Status includes plan_active, playlist_size, current_track_index, completed_rounds, repeat_count, and loop. Use self.music.history for recent playback records, including completed, stopped, failed, and interrupted tracks.",
         PropertyList(),
         [&app](const PropertyList&) -> ToolResult {
             std::string result;
