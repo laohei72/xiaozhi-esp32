@@ -2192,6 +2192,10 @@ bool Application::MusicMcpHistory(int limit, std::string& result, std::string& e
         error = "limit 必须为 1 到 100。";
         return false;
     }
+    if (!music_history_manager_.IsReady()) {
+        error = "音乐历史存储不可用，提醒数据未受影响。";
+        return false;
+    }
     CJsonUniquePtr root(cJSON_CreateObject());
     cJSON* records = cJSON_CreateArray();
     if (!root || records == nullptr) {
