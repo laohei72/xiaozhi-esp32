@@ -47,6 +47,7 @@ public:
 
     std::vector<Record> GetLatest(size_t limit) const;
     size_t Size() const { return records_.size(); }
+    bool IsReady() const { return storage_ready_; }
 
 private:
     bool Load();
