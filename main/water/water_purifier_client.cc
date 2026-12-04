@@ -4,6 +4,7 @@
 #include <esp_timer.h>
 #include <cJSON.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
@@ -21,6 +22,8 @@ constexpr size_t kMaxCommandBytes = 256;
 constexpr size_t kMaxQueuedCommands = 5;
 constexpr int64_t kSnapshotFreshnessUs = 3500000;
 constexpr int64_t kNoDataReconnectUs = 5000000;
+constexpr uint32_t kInitialReconnectDelayMs = 5000;
+constexpr uint32_t kMaxReconnectDelayMs = 60000;
 constexpr EventBits_t kDisconnectedBit = (1U << 0);
 constexpr TickType_t kCommandPollTicks = pdMS_TO_TICKS(100);
 
@@ -66,11 +69,13 @@ void WaterPurifierClient::TaskEntry(void* arg) {
 }
 
 void WaterPurifierClient::Run() {
+    uint32_t reconnect_delay_ms = kInitialReconnectDelayMs;
     for (;;) {
         auto* network = Board::GetInstance().GetNetwork();
         if (network == nullptr) {
             connected_.store(false);
-            vTaskDelay(pdMS_TO_TICKS(3000));
+            vTaskDelay(pdMS_TO_TICKS(reconnect_delay_ms));
+            reconnect_delay_ms = std::min(reconnect_delay_ms * 2, kMaxReconnectDelayMs);
             continue;
         }
 
@@ -78,7 +83,8 @@ void WaterPurifierClient::Run() {
         if (websocket == nullptr) {
             ESP_LOGW(TAG, "Unable to create WebSocket; retrying");
             connected_.store(false);
-            vTaskDelay(pdMS_TO_TICKS(3000));
+            vTaskDelay(pdMS_TO_TICKS(reconnect_delay_ms));
+            reconnect_delay_ms = std::min(reconnect_delay_ms * 2, kMaxReconnectDelayMs);
             continue;
         }
 
@@ -86,11 +92,13 @@ void WaterPurifierClient::Run() {
         if (events == nullptr) {
             ESP_LOGE(TAG, "Unable to create WebSocket event group");
             connected_.store(false);
-            vTaskDelay(pdMS_TO_TICKS(3000));
+            vTaskDelay(pdMS_TO_TICKS(reconnect_delay_ms));
+            reconnect_delay_ms = std::min(reconnect_delay_ms * 2, kMaxReconnectDelayMs);
             continue;
         }
 
         websocket->SetReceiveBufferSize(kMaxSnapshotBytes);
+        snapshot_received_.store(false);
         websocket->OnData([this](const char* data, size_t length, bool binary) {
             if (binary || !IsWaterPurifierSnapshot(data, length)) {
                 return;
@@ -99,6 +107,7 @@ void WaterPurifierClient::Run() {
             std::lock_guard<std::mutex> lock(mutex_);
             latest_json_.assign(data, length);
             last_update_us_ = esp_timer_get_time();
+            snapshot_received_.store(true);
         });
         websocket->OnDisconnected([this, events]() {
             connected_.store(false);
@@ -195,7 +204,16 @@ void WaterPurifierClient::Run() {
             command_in_flight_ = false;
         }
         vEventGroupDelete(events);
-        vTaskDelay(pdMS_TO_TICKS(3000));
+        if (snapshot_received_.load()) {
+            // A previously healthy connection recovered; start the next outage at the
+            // short retry interval instead of carrying forward an old failure backoff.
+            reconnect_delay_ms = kInitialReconnectDelayMs;
+        } else {
+            reconnect_delay_ms = std::min(reconnect_delay_ms * 2, kMaxReconnectDelayMs);
+        }
+        ESP_LOGI(TAG, "Next purifier reconnect attempt in %lu ms",
+                 static_cast<unsigned long>(reconnect_delay_ms));
+        vTaskDelay(pdMS_TO_TICKS(reconnect_delay_ms));
     }
 }
 

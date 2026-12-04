@@ -513,8 +513,7 @@ void Application::Run() {
 
 void Application::HandleNetworkConnectedEvent() {
     ESP_LOGI(TAG, "Network connected");
-    // Keep purifier and music-library I/O on their own workers; never block the Application task.
-    water_purifier_client_.Start();
+    // Keep optional peripheral I/O on independent workers; never block the Application task.
     if (!music_library_client_.IsFetching()) {
         const bool started = music_library_client_.FetchAsync(
             kMusicServerBaseUrl,
@@ -582,6 +581,11 @@ void Application::HandleActivationDoneEvent() {
 
     SystemInfo::PrintHeapStats();
     SetDeviceState(kDeviceStateIdle);
+
+    // The purifier is optional. Start its background connection only after core startup
+    // and cloud activation have completed, so an unavailable purifier cannot compete
+    // with the initial activation path.
+    water_purifier_client_.Start();
 
     has_server_time_ = ota_->HasServerTime();
 

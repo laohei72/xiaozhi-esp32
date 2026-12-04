@@ -41,6 +41,7 @@ private:
     bool command_in_flight_ = false;
     std::atomic<bool> started_{false};
     std::atomic<bool> connected_{false};
+    std::atomic<bool> snapshot_received_{false};
 };
 
 #endif  // WATER_PURIFIER_CLIENT_H_
