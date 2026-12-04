@@ -31,6 +31,7 @@ enum class ReminderState {
 enum class ReminderAction {
     kSpeak,      // 普通语音提醒
     kPlayMusic,  // 播报后播放指定曲库歌曲
+    kUnsupported, // Future/invalid action retained but never executed
 };
 
 struct ReminderTask {
