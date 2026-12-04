@@ -93,3 +93,16 @@ void RegisterMusicTools() {
             return ParseApplicationResult(success, result, error);
         });
 }
+    Property history_limit("limit", kPropertyTypeInteger, 20, 1, 100);
+    mcp_server.AddTool(
+        "self.music.history",
+        "Read recent local music playback history, newest first. Returns up to 100 records with song title, start/end Unix timestamps, actual played duration in milliseconds, and result. Pause/resume, wake-word conversations, and reminder interruptions remain one logical record; paused time is excluded. Use this tool when the user asks what songs were played or requests playback history. This is historical data, not the current playback state; use self.music.status for current state.",
+        PropertyList({history_limit}),
+        [&app](const PropertyList& properties) -> ToolResult {
+            std::string result;
+            std::string error;
+            const bool success = app.MusicMcpHistory(
+                properties["limit"].value<int>(), result, error);
+            return ParseApplicationResult(success, result, error);
+        });
+
