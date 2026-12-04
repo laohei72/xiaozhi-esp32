@@ -2560,9 +2560,8 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
     music_plan_completed_rounds_ = 0;
     music_plan_loop_ = false;
     music_plan_active_ = false;
-    if (music_player_.GetState() == MusicPlayer::State::kPaused) {
-        music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
-    }
+    const bool replacing_paused_track =
+        music_player_.GetState() == MusicPlayer::State::kPaused;
 
     music_alarm_reminder_id_ = task.id;
     music_alarm_started_ = false;
@@ -2589,13 +2588,17 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
                 }
             });
         },
-        [this, reminder_id = task.id](uint32_t session_id,
-                                      const MusicPlayer::Track& started_track) {
+        [this, reminder_id = task.id, replacing_paused_track](
+            uint32_t session_id, const MusicPlayer::Track& started_track) {
             const MusicPlayer::Track track_copy = started_track;
             const int64_t started_unix = NowUnixSeconds();
             const uint64_t started_monotonic = NowMonotonicMs();
             Schedule([this, reminder_id, session_id, track_copy, started_unix,
                       started_monotonic]() {
+                if (replacing_paused_track) {
+                    music_history_manager_.FinalizeActive("replaced", started_unix,
+                                                           started_monotonic);
+                }
                 music_history_manager_.OnPlaybackStarted(track_copy, started_unix,
                                                           started_monotonic);
                 ESP_LOGI(TAG, "Music alarm PCM playback started: reminder=%lu session=%lu song=%s",
@@ -2611,9 +2614,9 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
                 if (!reminder_manager_.CompleteAutomaticAction(reminder_id, completion_error)) {
                     ESP_LOGE(TAG, "Music alarm %lu started but reminder completion was not persisted: %s",
                              static_cast<unsigned long>(reminder_id), completion_error.c_str());
-                    // The manager rolls back to kPlaying on a storage failure. Make it retryable
-                    // in this boot too; if the second write also fails, restart recovery remains.
-                    reminder_manager_.MarkPlaybackFailed(reminder_id);
+                    // The manager rolls back to kPlaying on a storage failure. Keep it
+                    // claimed for this boot to avoid interrupting an already-started song
+                    // with an immediate duplicate attempt. Boot recovery rearms kPlaying.
                     reminder_retry_not_before_ms_ =
                         NowMonotonicMs() + kReminderRetryDelayMs;
                 }
@@ -2629,6 +2632,9 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
         return false;
     }
 
+    if (replacing_paused_track) {
+        music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
+    }
     ESP_LOGI(TAG, "Accepted music alarm %lu: %s (%s)",
              static_cast<unsigned long>(task.id), track.title.c_str(), track.id.c_str());
     return true;
@@ -2699,6 +2705,7 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
                      static_cast<unsigned long>(session_id), PcmTtsPlayer::GetErrorName(error));
         }
         bool waiting_for_second_pass = false;
+        bool repeat_timer_failed = false;
         if (reminder_id != 0 && error == PcmTtsPlayer::Error::kSuccess &&
             !reminder_second_pass_ && reminder_repeat_task_) {
             const esp_err_t timer_err = esp_timer_start_once(reminder_repeat_timer_handle_, 2000000);
@@ -2707,18 +2714,24 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
                 waiting_for_second_pass = true;
                 ESP_LOGI(TAG, "First reminder announcement finished; repeating in 2 seconds");
             } else {
+                repeat_timer_failed = true;
                 ESP_LOGE(TAG, "Could not schedule reminder repeat: %s", esp_err_to_name(timer_err));
             }
         }
         std::optional<ReminderTask> finished_reminder;
+        const bool is_music_reminder = reminder_id != 0 && reminder_repeat_task_ &&
+            reminder_repeat_task_->action == ReminderAction::kPlayMusic;
         const bool start_music_alarm = reminder_id != 0 &&
             error == PcmTtsPlayer::Error::kSuccess && !waiting_for_second_pass &&
-            reminder_repeat_task_ &&
-            reminder_repeat_task_->action == ReminderAction::kPlayMusic;
+            reminder_second_pass_ && is_music_reminder;
+        const bool music_alarm_repeat_failed = repeat_timer_failed && is_music_reminder;
         if (start_music_alarm) {
             finished_reminder = *reminder_repeat_task_;
         }
-        if (reminder_id != 0 && !waiting_for_second_pass && !start_music_alarm) {
+        if (music_alarm_repeat_failed) {
+            reminder_manager_.MarkPlaybackFailed(reminder_id);
+            reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
+        } else if (reminder_id != 0 && !waiting_for_second_pass && !start_music_alarm) {
             reminder_manager_.OnPlaybackFinished(reminder_id, error);
         }
         if (reminder_id != 0 && !waiting_for_second_pass) {
@@ -2735,7 +2748,15 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
         if (start_music_alarm && finished_reminder) {
             // Music alarms do not enter the ordinary response-listening flow. The music
             // player's StartedCallback completes the task only after PCM playback begins.
-            StartMusicAlarm(*finished_reminder);
+            if (!StartMusicAlarm(*finished_reminder)) {
+                Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+            }
+            return;
+        }
+        if (music_alarm_repeat_failed) {
+            ESP_LOGW(TAG, "Music alarm %lu will retry because its second announcement could not be scheduled",
+                     static_cast<unsigned long>(reminder_id));
+            Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
             return;
         }
         if (reminder_id != 0 && error == PcmTtsPlayer::Error::kSuccess &&
