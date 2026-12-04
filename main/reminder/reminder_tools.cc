@@ -195,7 +195,9 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
             state_description = "The trigger time has passed, but the reminder has NOT been spoken yet; it is waiting for the device to become idle so playback can start.";
             break;
         case ReminderState::kPlaying:
-            state_description = "The reminder is currently being spoken.";
+            state_description = task.action == ReminderAction::kPlayMusic
+                ? "The reminder is being announced; its selected music track will start after the second announcement."
+                : "The reminder is currently being spoken.";
             break;
         case ReminderState::kAwaitingResponse:
             state_description = "The reminder has been spoken and is waiting for the user's response.";
@@ -222,7 +224,9 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
             state_text = "已到期，但尚未播报，等待设备空闲后播放";
             break;
         case ReminderState::kPlaying:
-            state_text = "正在播报";
+            state_text = task.action == ReminderAction::kPlayMusic
+                ? "正在播报，随后启动指定音乐"
+                : "正在播报";
             break;
         case ReminderState::kAwaitingResponse:
             state_text = "已经播报，正在等待用户回应确认";
