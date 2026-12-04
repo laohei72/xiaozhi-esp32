@@ -176,6 +176,9 @@ private:
     MusicPlayer music_player_;
     MusicLibraryClient music_library_client_;
     std::vector<MusicPlayer::Track> music_test_songs_;
+    // One explicit MCP/UART play request waits here until the device is truly idle.
+    // A newer play request replaces the previous pending selection.
+    std::optional<MusicPlayer::Track> pending_music_play_;
     std::optional<ReminderTask> pending_music_reminder_;
     bool music_resume_after_interruption_ = false;
     std::string pending_music_wake_word_;
@@ -263,6 +266,8 @@ private:
     void HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error error);
     // Clock tick: settles due reminders and starts the next utterance when the device is idle.
     void HandleReminderTick();
+    // Starts a queued user-selected track only when idle and all higher-priority audio work is clear.
+    void TryStartPendingMusic();
     // Starts the PCM utterance that speaks |task|; returns false when it could not be started.
     bool StartReminderPlayback(const ReminderTask& task);
     bool StartReminderTts(const ReminderTask& task);
