@@ -20,6 +20,8 @@ constexpr char kPartitionLabel[] = "reminders";
 constexpr char kMountPath[] = "/reminders";
 constexpr char kDataPath[] = "/reminders/tasks.json";
 constexpr char kTempPath[] = "/reminders/tasks.tmp";
+constexpr char kMusicHistoryPath[] = "/reminders/music_history.json";
+constexpr char kMusicHistoryTempPath[] = "/reminders/music_history.tmp";
 constexpr size_t kMaxFileBytes = 64 * 1024;
 
 bool g_ready = false;
@@ -148,6 +150,61 @@ bool Read(std::string& data, bool& not_found) {
     // In either case, never report an empty store unless both paths are absent.
     not_found = primary_missing && temp_not_found;
     return false;
+}
+
+bool ReadMusicHistory(std::string& data, bool& not_found) {
+    if (!g_ready) {
+        not_found = false;
+        return false;
+    }
+    if (ReadPath(kMusicHistoryPath, data, not_found)) return true;
+
+    const bool primary_missing = not_found;
+    bool temp_not_found = false;
+    if (ReadPath(kMusicHistoryTempPath, data, temp_not_found)) {
+        not_found = true;
+        ESP_LOGW(kTag, "Found a pending music history file; attempting validated recovery");
+        return true;
+    }
+    not_found = primary_missing && temp_not_found;
+    return false;
+}
+
+bool WriteMusicHistoryAtomically(const std::string& data) {
+    if (!g_ready || data.size() > kMaxFileBytes) {
+        ESP_LOGE(kTag, "Storage unavailable or music history JSON exceeds %u bytes",
+                 static_cast<unsigned>(kMaxFileBytes));
+        return false;
+    }
+
+    FILE* file = std::fopen(kMusicHistoryTempPath, "wb");
+    if (file == nullptr) {
+        ESP_LOGE(kTag, "Cannot open temporary music history file: errno=%d", errno);
+        return false;
+    }
+    const size_t written = data.empty() ? 0 : std::fwrite(data.data(), 1, data.size(), file);
+    bool ok = written == data.size() && std::fflush(file) == 0;
+    if (ok && fsync(fileno(file)) != 0) ok = false;
+    if (std::fclose(file) != 0) ok = false;
+    if (!ok) {
+        ESP_LOGE(kTag, "Failed writing temporary music history file");
+        std::remove(kMusicHistoryTempPath);
+        return false;
+    }
+
+    std::string verified;
+    bool temp_missing = false;
+    if (!ReadPath(kMusicHistoryTempPath, verified, temp_missing) || verified != data) {
+        ESP_LOGE(kTag, "Temporary music history file failed read-back verification");
+        std::remove(kMusicHistoryTempPath);
+        return false;
+    }
+    if (std::rename(kMusicHistoryTempPath, kMusicHistoryPath) != 0) {
+        ESP_LOGE(kTag, "Failed to promote music history file: errno=%d", errno);
+        std::remove(kMusicHistoryTempPath);
+        return false;
+    }
+    return true;
 }
 
 bool WriteAtomically(const std::string& data) {
