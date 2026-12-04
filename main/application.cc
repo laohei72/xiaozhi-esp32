@@ -1802,7 +1802,8 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
         pending_music_play_.reset();
     }
     if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
-        if (!pending_music_wake_word_.empty() && !pending_music_reminder_) {
+        if (!pending_music_wake_word_.empty() && !pending_music_reminder_ &&
+            !pending_music_alarm_) {
             std::string wake_word = std::move(pending_music_wake_word_);
             pending_music_wake_word_.clear();
             BeginWakeWordInvoke(wake_word);
