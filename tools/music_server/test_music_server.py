@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from music_server import MusicRequestHandler
+from music_server import MusicLibrary, MusicRequestHandler
 
 
 class FakeLibrary:
@@ -95,6 +95,41 @@ class MusicServerProtocolTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as raised:
             urlopen(request, timeout=3)
         self.assertEqual(raised.exception.code, 416)
+
+    def test_raw_pcm_source_is_listed_without_transcoding(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            music_dir = root / "music"
+            cache_dir = root / "cache"
+            music_dir.mkdir()
+            source = music_dir / "原始PCM.pcm"
+            pcm_bytes = bytes(range(256)) * 100
+            source.write_bytes(pcm_bytes)
+
+            # A nonexistent FFmpeg executable proves raw PCM is passed through.
+            library = MusicLibrary(music_dir, cache_dir, "ffmpeg-must-not-run")
+            songs = library.refresh()
+
+            self.assertEqual(len(songs), 1)
+            song = songs[0]
+            self.assertEqual(song["title"], "原始PCM")
+            self.assertEqual(song["size_bytes"], len(pcm_bytes))
+            self.assertEqual(song["duration_ms"], round(len(pcm_bytes) * 1000 / 48000))
+            self.assertEqual(library.get_pcm_path(song["id"]), source)
+            self.assertEqual(list(cache_dir.iterdir()), [])
+
+            payload = json.loads(library.list_json().decode("utf-8"))
+            self.assertEqual(len(payload["songs"]), 1)
+            self.assertEqual(payload["songs"][0]["id"], song["id"])
+
+    def test_invalid_odd_length_pcm_is_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            music_dir = root / "music"
+            music_dir.mkdir()
+            (music_dir / "invalid.pcm").write_bytes(b"odd")
+            library = MusicLibrary(music_dir, root / "cache", "ffmpeg-must-not-run")
+            self.assertEqual(library.refresh(), [])
 
     def test_unknown_song_is_not_found(self) -> None:
         with self.assertRaises(HTTPError) as raised:
