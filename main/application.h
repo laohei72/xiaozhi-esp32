@@ -179,6 +179,10 @@ private:
     // One explicit MCP/UART play request waits here until the device is truly idle.
     // A newer play request replaces the previous pending selection.
     std::optional<MusicPlayer::Track> pending_music_play_;
+    // A user-requested music play ends the current server conversation after the
+    // assistant's next confirmation utterance has completed.
+    bool music_exit_after_tts_ = false;
+    bool music_exit_tts_started_ = false;
     std::optional<ReminderTask> pending_music_reminder_;
     bool music_resume_after_interruption_ = false;
     std::string pending_music_wake_word_;
