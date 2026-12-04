@@ -40,11 +40,12 @@ public:
     // Called after PCM playback has actually started, on the Application main task.
     // A resumed track reopens its existing logical record rather than adding a new one.
     void OnPlaybackStarted(const MusicPlayer::Track& track, int64_t now_unix,
-                           uint64_t now_monotonic_ms, PauseReason pause_reason = PauseReason::kNone);
+                           uint64_t now_monotonic_ms);
 
     // kPaused closes only the current audible segment. Terminal results close the record.
     void OnPlaybackFinished(const MusicPlayer::Track& track, MusicPlayer::Result result,
-                            int64_t now_unix, uint64_t now_monotonic_ms);
+                            int64_t now_unix, uint64_t now_monotonic_ms,
+                            PauseReason pause_reason = PauseReason::kNone);
 
     // Used when a track is stopped/replaced while already paused and no worker callback remains.
     void FinalizeActive(const char* result, int64_t now_unix, uint64_t now_monotonic_ms);
