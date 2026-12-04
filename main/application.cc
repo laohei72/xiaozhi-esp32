@@ -1727,8 +1727,8 @@ void Application::MusicFetchTest() {
     });
 }
 
-void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result) {
-    const MusicPlayer::Track finished_track = music_player_.GetCurrentTrack();
+void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result,
+                                              const MusicPlayer::Track& finished_track) {
     if (result == MusicPlayer::Result::kStopped && music_history_replaced_) {
         music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
         music_history_replaced_ = false;
@@ -1797,8 +1797,10 @@ void Application::TryStartPendingMusic() {
     const MusicPlayer::Track track = *pending_music_play_;
     audio_service_.EnableVoiceProcessing(false);
     const bool started = music_player_.Play(kMusicServerBaseUrl, track,
-        [this](uint32_t id, MusicPlayer::Result playback_result) {
-            Schedule([this, id, playback_result]() { HandleMusicSessionFinished(id, playback_result); });
+        [this, track](uint32_t id, MusicPlayer::Result playback_result) {
+            Schedule([this, id, playback_result, track]() {
+                HandleMusicSessionFinished(id, playback_result, track);
+            });
         },
         [this](uint32_t id, const MusicPlayer::Track& started_track) {
             const MusicPlayer::Track track_copy = started_track;
@@ -1871,9 +1873,9 @@ void Application::MusicResumeTest() {
         music_resume_after_interruption_ = false;
         // Keep wake-word detection enabled while resuming music.
         const bool started = music_player_.Resume(
-            [this](uint32_t session_id, MusicPlayer::Result result) {
-                Schedule([this, session_id, result]() {
-                    HandleMusicSessionFinished(session_id, result);
+            [this, resume_track = music_player_.GetCurrentTrack()](uint32_t session_id, MusicPlayer::Result result) {
+                Schedule([this, session_id, result, resume_track]() {
+                    HandleMusicSessionFinished(session_id, result, resume_track);
                 });
             },
             [this](uint32_t id, const MusicPlayer::Track& started_track) {
@@ -1902,6 +1904,7 @@ void Application::MusicStopTest() {
         music_plan_active_ = false;
         music_plan_tracks_.clear();
         pending_music_play_.reset();
+        music_history_replaced_ = false;
         const bool music_was_busy = music_player_.IsBusy();
         if (!music_player_.Stop()) {
             std::printf("当前没有正在播放的音乐。\r\n");
