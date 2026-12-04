@@ -58,10 +58,14 @@ void RegisterMusicTools() {
         "the exact song_id for the requested title. Never guess a song ID or play a different "
         "song when the requested title is ambiguous; ask the user to clarify. For pause, resume, "
         "and stop, song_id is not needed. Music shares the speaker with Xiaozhi and reminders: "
-        "the firmware arbitrates audio ownership. A reminder or voice conversation may pause "
-        "music and automatically resume it only after the existing interruption workflow ends. "
+        "the firmware arbitrates audio ownership. For action=play, the firmware accepts one "
+        "pending song request even during a voice conversation, notification, or reminder; it "
+        "starts only after the device has fully returned to Idle and all higher-priority reminder "
+        "and audio work has finished. A newer play request replaces the older pending selection. "
+        "For action=stop, any pending play request is cancelled as well as stopping active music. "
+        "Do not tell the user the request failed merely because playback is waiting for Idle. "
         "A successful result means the operation was accepted, not that playback has completed. "
-        "If the device is busy, report that and do not retry repeatedly.",
+        "Do not repeatedly call the tool for the same accepted request.",
         PropertyList({action, song_id}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
