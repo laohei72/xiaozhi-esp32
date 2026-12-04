@@ -29,6 +29,7 @@
 #include "reminder/reminder_manager.h"
 #include "water/water_purifier_client.h"
 #include "music/music_player.h"
+#include "music/music_history_manager.h"
 #include "music/music_library_client.h"
 
 // Main event bits
@@ -145,6 +146,7 @@ public:
                          const std::string& song_ids, int repeat_count, bool loop,
                          std::string& result, std::string& error);
     bool MusicMcpStatus(std::string& result, std::string& error) const;
+    bool MusicMcpHistory(int limit, std::string& result, std::string& error) const;
     AudioService& GetAudioService() { return audio_service_; }
     // Reminder tasks (main/reminder/reminder_manager.*). Thread-safe, so the MCP tools call it
     // from wherever they run; the utterances are started by the main task only.
@@ -175,6 +177,7 @@ private:
     std::string startup_wake_word_hint_message_;
     AudioService audio_service_;
     MusicPlayer music_player_;
+    MusicHistoryManager music_history_manager_;
     MusicLibraryClient music_library_client_;
     std::vector<MusicPlayer::Track> music_test_songs_;
     // One explicit MCP/UART play request waits here until the device is truly idle.
@@ -186,6 +189,7 @@ private:
     int music_plan_completed_rounds_ = 0;
     bool music_plan_loop_ = false;
     bool music_plan_active_ = false;
+    bool music_history_replaced_ = false;
     // A user-requested music play ends the current server conversation after the
     // assistant's next confirmation utterance has completed.
     bool music_exit_after_tts_ = false;
