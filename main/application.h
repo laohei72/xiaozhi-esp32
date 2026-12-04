@@ -196,6 +196,7 @@ private:
     bool music_exit_after_tts_ = false;
     bool music_exit_tts_started_ = false;
     std::optional<ReminderTask> pending_music_reminder_;
+    std::optional<ReminderTask> pending_music_alarm_;
     bool music_resume_after_interruption_ = false;
     uint32_t music_alarm_reminder_id_ = 0;
     bool music_alarm_started_ = false;
