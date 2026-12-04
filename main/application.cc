@@ -1369,6 +1369,10 @@ void Application::HandleStateChangedEvent() {
                     }
                 }
             }
+            // New user-selected music is lower priority than reminders and only starts in Idle.
+            if (new_state == kDeviceStateIdle) {
+                TryStartPendingMusic();
+            }
             // Keep a just-raised network error visible. SetDeviceState(idle)
             // queues STATE_CHANGED after Alert(), and the idle handler would
             // otherwise wipe the status, emotion, and chat message.
@@ -1684,51 +1688,75 @@ void Application::MusicFetchTest() {
     });
 }
 
+void Application::TryStartPendingMusic() {
+    if (!pending_music_play_) {
+        return;
+    }
+
+    // Music never starts in Listening/Speaking. Reminders, notifications and response
+    // sessions retain priority even when a state transition briefly passes through Idle.
+    if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+        pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+        pending_music_reminder_.has_value() || pending_reminder_after_chime_.has_value() ||
+        reminder_response_listening_ || reminder_repeat_task_.has_value()) {
+        return;
+    }
+
+    // A due reminder must be claimed before starting lower-priority music.
+    ReminderTask due_task;
+    if (reminder_manager_.TakeNextDueTask(due_task)) {
+        pending_music_reminder_ = due_task;
+        ESP_LOGI(TAG, "Deferring pending music for due reminder %lu",
+                 static_cast<unsigned long>(due_task.id));
+        return;
+    }
+
+    const MusicPlayer::Track track = *pending_music_play_;
+    audio_service_.EnableVoiceProcessing(false);
+    // Keep the idle wake-word detector enabled so "你好小智" can interrupt music.
+    const bool started = music_player_.Play(
+        kMusicServerBaseUrl, track,
+        [this](uint32_t session_id, MusicPlayer::Result result) {
+            Schedule([this, session_id, result]() {
+                ESP_LOGI(TAG, "Music session %lu finished: %s",
+                         static_cast<unsigned long>(session_id),
+                         MusicPlayer::GetResultName(result));
+                if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
+                    if (!pending_music_wake_word_.empty() && !pending_music_reminder_) {
+                        std::string wake_word = std::move(pending_music_wake_word_);
+                        pending_music_wake_word_.clear();
+                        BeginWakeWordInvoke(wake_word);
+                    } else if (!pending_music_reminder_) {
+                        audio_service_.EnableWakeWordDetection(true);
+                    }
+                }
+            });
+        });
+    if (!started) {
+        ESP_LOGW(TAG, "Could not start pending music track %s; it remains queued",
+                 track.id.c_str());
+        return;
+    }
+
+    pending_music_play_.reset();
+    ESP_LOGI(TAG, "Started queued music track: %s", track.title.c_str());
+}
+
 void Application::MusicPlayTest(size_t one_based_index) {
     Schedule([this, one_based_index]() {
-        if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
-            pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
-            pending_music_reminder_.has_value() || reminder_response_listening_ ||
-            reminder_repeat_task_.has_value()) {
-            std::printf("设备忙碌，不能开始音乐播放。\r\n");
-            return;
-        }
         if (one_based_index == 0 || one_based_index > music_test_songs_.size()) {
             std::printf("歌曲序号无效。请先执行 music list，再选择 1 到 %u。\r\n",
                         static_cast<unsigned>(music_test_songs_.size()));
             return;
         }
-
-        // Choosing a new track is an explicit user action and cancels any old auto-resume intent.
+        // Keep only the newest explicit selection while the device is busy.
+        pending_music_play_ = music_test_songs_[one_based_index - 1];
         music_resume_after_interruption_ = false;
-        const auto& track = music_test_songs_[one_based_index - 1];
-        audio_service_.EnableVoiceProcessing(false);
-        // Keep the idle wake-word detector enabled so "你好小智" can interrupt music.
-        const bool started = music_player_.Play(
-            kMusicServerBaseUrl, track,
-            [this](uint32_t session_id, MusicPlayer::Result result) {
-                Schedule([this, session_id, result]() {
-                    std::printf("音乐会话 %lu 结束：%s\r\n",
-                                static_cast<unsigned long>(session_id),
-                                MusicPlayer::GetResultName(result));
-                    if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
-                        if (!pending_music_wake_word_.empty() && !pending_music_reminder_) {
-                            std::string wake_word = std::move(pending_music_wake_word_);
-                            pending_music_wake_word_.clear();
-                            BeginWakeWordInvoke(wake_word);
-                        } else if (!pending_music_reminder_) {
-                            audio_service_.EnableWakeWordDetection(true);
-                        }
-                    }
-                });
-            });
-        if (!started) {
-            audio_service_.EnableWakeWordDetection(true);
-            std::printf("无法启动音乐播放。\r\n");
-            return;
+        TryStartPendingMusic();
+        if (pending_music_play_) {
+            std::printf("已加入待播放请求：%s；设备回到空闲状态后播放。\r\n",
+                        pending_music_play_->title.c_str());
         }
-        std::printf("开始播放：%s。播放期间仍可使用“你好小智”打断。\r\n",
-                    track.title.c_str());
     });
 }
 
@@ -1886,11 +1914,10 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
 bool Application::MusicMcpControl(const std::string& action, const std::string& song_id,
                                  std::string& result, std::string& error) {
     if (action == "play") {
-        if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
-            pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
-            pending_music_reminder_.has_value() || reminder_response_listening_ ||
-            reminder_repeat_task_.has_value()) {
-            error = "设备当前忙碌，不能开始新歌曲。请等对话或提醒结束后重试。";
+        // A currently playing track is not silently replaced; queued selections, however,
+        // are replaceable and the newest explicit request wins.
+        if (music_player_.IsBusy()) {
+            error = "当前已有音乐正在播放，请先暂停或停止，再选择另一首歌曲。";
             return false;
         }
         if (music_test_songs_.empty()) {
@@ -1908,9 +1935,27 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
             error = "song_id 不在当前曲库中。请先调用 self.music.list 获取有效歌曲 ID。";
             return false;
         }
-        const size_t index = static_cast<size_t>(it - music_test_songs_.begin()) + 1;
-        MusicPlayTest(index);
-        result = R"({"accepted":true,"action":"play","message":"已接受播放请求。"})";
+        pending_music_play_ = *it;
+        music_resume_after_interruption_ = false;
+        TryStartPendingMusic();
+        CJsonUniquePtr response(cJSON_CreateObject());
+        if (!response) {
+            error = "无法创建播放请求响应。";
+            return false;
+        }
+        cJSON_AddBoolToObject(response.get(), "accepted", true);
+        cJSON_AddStringToObject(response.get(), "action", "play");
+        cJSON_AddBoolToObject(response.get(), "queued", pending_music_play_.has_value());
+        cJSON_AddStringToObject(
+            response.get(), "message",
+            pending_music_play_ ? "已接受播放请求，将在对话和提醒结束、设备空闲后播放。"
+                                : "已接受播放请求，正在启动播放。");
+        CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(response.get()));
+        if (!encoded) {
+            error = "无法编码播放请求响应。";
+            return false;
+        }
+        result = encoded.get();
         return true;
     }
     if (action == "pause") {
@@ -1940,18 +1985,28 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         return true;
     }
     if (action == "stop") {
+        const bool cancelled_pending = pending_music_play_.has_value();
+        pending_music_play_.reset();
+        music_resume_after_interruption_ = false;
         const auto state = music_player_.GetState();
         if (state == MusicPlayer::State::kIdle || state == MusicPlayer::State::kStopped ||
             state == MusicPlayer::State::kCompleted) {
-            error = "当前没有正在播放或暂停的歌曲。";
-            return false;
+            if (!cancelled_pending) {
+                error = "当前没有正在播放、暂停或等待播放的歌曲。";
+                return false;
+            }
+            result = R"({"accepted":true,"action":"stop","message":"已取消等待中的播放请求。"})";
+            return true;
         }
         if (!music_player_.Stop()) {
-            error = "当前没有正在播放的音乐。";
-            return false;
+            if (!cancelled_pending) {
+                error = "当前没有正在播放的音乐。";
+                return false;
+            }
         }
-        music_resume_after_interruption_ = false;
-        result = R"({"accepted":true,"action":"stop","message":"已请求停止音乐。"})";
+        result = cancelled_pending
+                     ? R"({"accepted":true,"action":"stop","message":"已停止音乐并取消等待中的播放请求。"})"
+                     : R"({"accepted":true,"action":"stop","message":"已请求停止音乐。"})";
         return true;
     }
     error = "不支持的 action。当前支持 play、pause、resume、stop。";
@@ -1970,6 +2025,11 @@ bool Application::MusicMcpStatus(std::string& result, std::string& error) const 
     cJSON_AddBoolToObject(root.get(), "busy", music_player_.IsBusy());
     cJSON_AddNumberToObject(root.get(), "resume_offset_bytes",
                             static_cast<double>(music_player_.GetResumeOffsetBytes()));
+    cJSON_AddBoolToObject(root.get(), "play_request_pending", pending_music_play_.has_value());
+    if (pending_music_play_) {
+        cJSON_AddStringToObject(root.get(), "pending_song_id", pending_music_play_->id.c_str());
+        cJSON_AddStringToObject(root.get(), "pending_title", pending_music_play_->title.c_str());
+    }
     if (!track.id.empty()) {
         cJSON_AddStringToObject(root.get(), "song_id", track.id.c_str());
         cJSON_AddStringToObject(root.get(), "title", track.title.c_str());
@@ -2185,6 +2245,8 @@ void Application::HandleReminderTick() {
             music_player_.GetState() == MusicPlayer::State::kPaused) {
             MusicResumeTest();
         }
+        // Retry a queued new-track request after any transient startup failure.
+        TryStartPendingMusic();
         return;
     }
     if (music_player_.IsBusy()) {
