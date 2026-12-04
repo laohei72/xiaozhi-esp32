@@ -1421,8 +1421,8 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateIdle:
             // Resume test music only after the reminder response session has fully returned to Idle.
             if (new_state == kDeviceStateIdle && music_resume_after_interruption_ &&
-                !pending_music_reminder_ && !reminder_repeat_task_ &&
-                !reminder_response_listening_) {
+                !pending_music_reminder_ && !pending_music_alarm_ &&
+                !reminder_repeat_task_ && !reminder_response_listening_) {
                 ReminderTask due_task;
                 if (reminder_manager_.TakeNextDueTask(due_task)) {
                     pending_music_reminder_ = due_task;
@@ -1437,6 +1437,7 @@ void Application::HandleStateChangedEvent() {
             }
             // New user-selected music is lower priority than reminders and only starts in Idle.
             if (new_state == kDeviceStateIdle) {
+                TryStartPendingMusicAlarm();
                 TryStartPendingMusic();
             }
             // Keep a just-raised network error visible. SetDeviceState(idle)
@@ -1810,6 +1811,18 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
             TryStartPendingMusic();
         }
     }
+}
+
+void Application::TryStartPendingMusicAlarm() {
+    if (!pending_music_alarm_ || GetDeviceState() != kDeviceStateIdle ||
+        notify_player_.IsBusy() || pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+        pending_reminder_after_chime_.has_value() || reminder_repeat_task_.has_value() ||
+        reminder_response_listening_) {
+        return;
+    }
+    ReminderTask task = std::move(*pending_music_alarm_);
+    pending_music_alarm_.reset();
+    StartMusicAlarm(task);
 }
 
 void Application::TryStartPendingMusic() {
@@ -2486,6 +2499,10 @@ void Application::HandleReminderTick() {
     if (NowMonotonicMs() < reminder_retry_not_before_ms_) {
         return;
     }
+    if (pending_music_alarm_) {
+        TryStartPendingMusicAlarm();
+        return;
+    }
 
     // A due reminder takes priority over test music. Pause music first and wait for its
     // drain-confirmed callback before starting the reminder PCM/chime path.
@@ -2562,6 +2579,15 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
                  static_cast<unsigned long>(task.id));
         reminder_manager_.MarkPlaybackFailed(task.id);
         return false;
+    }
+    if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+        pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+        pending_reminder_after_chime_.has_value() || reminder_repeat_task_.has_value() ||
+        reminder_response_listening_) {
+        pending_music_alarm_ = task;
+        ESP_LOGI(TAG, "Music alarm %lu deferred until the shared audio channel is idle",
+                 static_cast<unsigned long>(task.id));
+        return true;
     }
     if (music_test_songs_.empty()) {
         pending_music_alarm_ = task;
