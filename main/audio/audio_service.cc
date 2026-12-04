@@ -973,6 +973,7 @@ bool AudioService::EndPcmPlayback(uint32_t timeout_ms) {
     }
     if (!flush_ok) {
         // The tail push already saw a stale token (Abort/Stop/ResetDecoder): do not wait.
+        ESP_LOGE(TAG, "PCM drain failed while flushing tail frame");
         return false;
     }
 
@@ -990,19 +991,28 @@ bool AudioService::EndPcmPlayback(uint32_t timeout_ms) {
     // Cancellation wins over drain, drain wins over timeout; all three are read inside this one
     // critical section, consistent with the predicate (§9.1).
     if (service_stopped_.load()) {
+        ESP_LOGE(TAG, "PCM drain cancelled: audio service stopped");
         return false;
     }
     if (pcm_gen != pcm_stream_generation_.load()) {
+        ESP_LOGE(TAG, "PCM drain cancelled: stream generation changed (session=%lu current=%lu)",
+                 (unsigned long)pcm_gen, (unsigned long)pcm_stream_generation_.load());
         return false;
     }
     if (playback_gen != playback_generation_) {
+        ESP_LOGE(TAG, "PCM drain cancelled: playback generation changed (session=%lu current=%lu)",
+                 (unsigned long)playback_gen, (unsigned long)playback_generation_);
         return false;
     }
 
     const bool drained = IsPlaybackDrainedLocked();
     if (!drained) {
         // Timeout path: the queue is left untouched so already queued PCM keeps playing.
-        ESP_LOGW(TAG, "PCM playback drain timed out after %u ms", (unsigned)timeout_ms);
+        ESP_LOGE(TAG, "PCM drain timed out after %u ms: decode_q=%u playback_q=%u decode_in_flight=%d output_in_flight=%d",
+                 (unsigned)timeout_ms,
+                 (unsigned)audio_decode_queue_.size(),
+                 (unsigned)audio_playback_queue_.size(),
+                 decode_in_flight_ ? 1 : 0, output_in_flight_ ? 1 : 0);
     }
     return drained;
 }
@@ -1054,12 +1064,17 @@ bool AudioService::PushPcmTaskToPlaybackQueue(std::vector<int16_t>&& pcm, uint32
     // by this same mutex (no window); pcm_stream_generation_ can still be bumped by
     // AbortPcmPlayback() without it (accepted soft-cancel window, §6.4.1/§6.4.2).
     if (service_stopped_.load()) {
+        ESP_LOGE(TAG, "PCM enqueue cancelled: audio service stopped");
         return false;
     }
     if (pcm_gen != pcm_stream_generation_.load()) {
+        ESP_LOGE(TAG, "PCM enqueue cancelled: stream generation changed (session=%lu current=%lu)",
+                 (unsigned long)pcm_gen, (unsigned long)pcm_stream_generation_.load());
         return false;
     }
     if (playback_gen != playback_generation_) {
+        ESP_LOGE(TAG, "PCM enqueue cancelled: playback generation changed (session=%lu current=%lu)",
+                 (unsigned long)playback_gen, (unsigned long)playback_generation_);
         return false;
     }
 
