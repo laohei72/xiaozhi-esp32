@@ -180,6 +180,9 @@ private:
     MusicHistoryManager music_history_manager_;
     MusicLibraryClient music_library_client_;
     std::vector<MusicPlayer::Track> music_test_songs_;
+    // A successful background/explicit fetch is consumed by one MCP list reply.
+    // The next list request starts a fresh server scan instead of returning stale data.
+    bool music_library_list_ready_for_mcp_ = false;
     // One explicit MCP/UART play request waits here until the device is truly idle.
     // A newer play request replaces the previous pending selection.
     std::optional<MusicPlayer::Track> pending_music_play_;
