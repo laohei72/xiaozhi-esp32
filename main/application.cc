@@ -1815,7 +1815,7 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
 
 void Application::TryStartPendingMusicAlarm() {
     if (!pending_music_alarm_ || GetDeviceState() != kDeviceStateIdle ||
-        notify_player_.IsBusy() || pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+        notify_player_.IsBusy() || pcm_tts_player_.IsBusy() ||
         pending_reminder_after_chime_.has_value() || reminder_repeat_task_.has_value() ||
         reminder_response_listening_) {
         return;
@@ -2581,11 +2581,21 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
         return false;
     }
     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
-        pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
-        pending_reminder_after_chime_.has_value() || reminder_repeat_task_.has_value() ||
-        reminder_response_listening_) {
+        pcm_tts_player_.IsBusy() || pending_reminder_after_chime_.has_value() ||
+        reminder_repeat_task_.has_value() || reminder_response_listening_) {
         pending_music_alarm_ = task;
         ESP_LOGI(TAG, "Music alarm %lu deferred until the shared audio channel is idle",
+                 static_cast<unsigned long>(task.id));
+        return true;
+    }
+    if (music_player_.IsBusy()) {
+        pending_music_alarm_ = task;
+        music_pause_reason_ = MusicHistoryManager::PauseReason::kReminder;
+        music_resume_after_interruption_ = false;
+        if (!music_player_.Pause()) {
+            music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
+        }
+        ESP_LOGI(TAG, "Music alarm %lu is pausing the current track before taking over",
                  static_cast<unsigned long>(task.id));
         return true;
     }
