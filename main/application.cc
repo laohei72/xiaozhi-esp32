@@ -1816,7 +1816,8 @@ void Application::TryStartPendingMusic() {
     if (!pending_music_play_) return;
     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
         pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
-        pending_music_reminder_.has_value() || pending_reminder_after_chime_.has_value() ||
+        pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
+        pending_reminder_after_chime_.has_value() ||
         reminder_response_listening_ || reminder_repeat_task_.has_value()) return;
     ReminderTask due_task;
     if (reminder_manager_.TakeNextDueTask(due_task)) {
@@ -1988,9 +1989,21 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
                             music_test_songs_ = songs;
                             ESP_LOGI(TAG, "MCP music library ready: %u song(s)",
                                      static_cast<unsigned>(music_test_songs_.size()));
+                            if (pending_music_alarm_) {
+                                ReminderTask alarm = std::move(*pending_music_alarm_);
+                                pending_music_alarm_.reset();
+                                StartMusicAlarm(alarm);
+                            }
                         } else {
                             ESP_LOGW(TAG, "MCP music library refresh failed: %s",
                                      fetch_error.c_str());
+                            if (pending_music_alarm_) {
+                                const uint32_t reminder_id = pending_music_alarm_->id;
+                                pending_music_alarm_.reset();
+                                reminder_manager_.MarkPlaybackFailed(reminder_id);
+                                reminder_retry_not_before_ms_ =
+                                    NowMonotonicMs() + kReminderRetryDelayMs;
+                            }
                         }
                     });
                 });
@@ -2455,8 +2468,9 @@ void Application::HandleReminderTick() {
 
     // Never talk over a conversation, a notification or another utterance. The task stays due, so
     // nothing is lost by skipping it here.
-    if (reminder_repeat_task_ || GetDeviceState() != kDeviceStateIdle ||
-        notify_player_.IsBusy() || pcm_tts_player_.IsBusy()) {
+    if (reminder_repeat_task_ || pending_music_alarm_ ||
+        GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+        pcm_tts_player_.IsBusy()) {
         return;
     }
     if (NowMonotonicMs() < reminder_retry_not_before_ms_) {
@@ -2537,6 +2551,51 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
         ESP_LOGE(TAG, "Reminder %lu has an invalid music action",
                  static_cast<unsigned long>(task.id));
         reminder_manager_.MarkPlaybackFailed(task.id);
+        return false;
+    }
+    if (music_test_songs_.empty()) {
+        pending_music_alarm_ = task;
+        if (music_library_client_.IsFetching()) {
+            ESP_LOGI(TAG, "Music alarm %lu is waiting for the in-flight library request",
+                     static_cast<unsigned long>(task.id));
+            return true;
+        }
+        const bool fetch_started = music_library_client_.FetchAsync(
+            kMusicServerBaseUrl,
+            [this](bool success, const std::vector<MusicPlayer::Track>& songs,
+                   const std::string& fetch_error) {
+                Schedule([this, success, songs, fetch_error]() {
+                    if (success) {
+                        music_test_songs_ = songs;
+                        ESP_LOGI(TAG, "Music alarm library loaded: %u song(s)",
+                                 static_cast<unsigned>(music_test_songs_.size()));
+                        if (pending_music_alarm_) {
+                            ReminderTask alarm = std::move(*pending_music_alarm_);
+                            pending_music_alarm_.reset();
+                            StartMusicAlarm(alarm);
+                        }
+                    } else {
+                        ESP_LOGW(TAG, "Music alarm library load failed: %s", fetch_error.c_str());
+                        if (pending_music_alarm_) {
+                            const uint32_t reminder_id = pending_music_alarm_->id;
+                            pending_music_alarm_.reset();
+                            reminder_manager_.MarkPlaybackFailed(reminder_id);
+                            reminder_retry_not_before_ms_ =
+                                NowMonotonicMs() + kReminderRetryDelayMs;
+                        }
+                    }
+                });
+            });
+        if (fetch_started || music_library_client_.IsFetching()) {
+            ESP_LOGI(TAG, "Music alarm %lu is waiting for the music library",
+                     static_cast<unsigned long>(task.id));
+            return true;
+        }
+        pending_music_alarm_.reset();
+        reminder_manager_.MarkPlaybackFailed(task.id);
+        reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
+        ESP_LOGW(TAG, "Could not start music library load for alarm %lu",
+                 static_cast<unsigned long>(task.id));
         return false;
     }
     const auto it = std::find_if(music_test_songs_.begin(), music_test_songs_.end(),
