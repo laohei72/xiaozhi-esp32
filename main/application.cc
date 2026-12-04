@@ -1889,7 +1889,7 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
             error = "song_id 不在当前曲库中。请先调用 self.music.list 获取有效歌曲 ID。";
             return false;
         }
-        const size_t index = static_cast<size_t>(std::distance(music_test_songs_.begin(), it)) + 1;
+        const size_t index = static_cast<size_t>(it - music_test_songs_.begin()) + 1;
         MusicPlayTest(index);
         result = R"({"accepted":true,"action":"play","message":"已接受播放请求。"})";
         return true;
