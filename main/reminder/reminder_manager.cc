@@ -92,6 +92,14 @@ const char* ReminderManager::StateName(ReminderState state) {
     return "unknown";
 }
 
+const char* ReminderManager::ActionName(ReminderAction action) {
+    switch (action) {
+        case ReminderAction::kSpeak: return "speak";
+        case ReminderAction::kPlayMusic: return "play_music";
+    }
+    return "speak";
+}
+
 const char* ReminderManager::TypeName(ReminderType type) {
     switch (type) {
         case ReminderType::kRelative: return "relative";
@@ -293,6 +301,24 @@ bool ParseStoredTask(const cJSON* item, ReminderTask& task) {
     if (!std::isfinite(retry_count)) retry_count = 0.0;
     task.retry_count = static_cast<uint8_t>(std::clamp(retry_count, 0.0, 255.0));
     task.last_fired_unix = JsonNumber(item, "last_fired_unix", 0);
+    const cJSON* stored_action = cJSON_GetObjectItem(item, "action");
+    if (stored_action != nullptr) {
+        if (!cJSON_IsString(stored_action)) return false;
+        if (std::strcmp(stored_action->valuestring, "speak") == 0) {
+            task.action = ReminderAction::kSpeak;
+        } else if (std::strcmp(stored_action->valuestring, "play_music") == 0) {
+            task.action = ReminderAction::kPlayMusic;
+        } else {
+            return false;
+        }
+    }
+    const cJSON* stored_song_id = cJSON_GetObjectItem(item, "song_id");
+    if (stored_song_id != nullptr) {
+        if (!cJSON_IsString(stored_song_id)) return false;
+        task.song_id = stored_song_id->valuestring != nullptr ? stored_song_id->valuestring : "";
+    }
+    if ((task.action == ReminderAction::kPlayMusic && task.song_id.empty()) ||
+        (task.action == ReminderAction::kSpeak && !task.song_id.empty())) return false;
     task.daily_hour = static_cast<int>(JsonNumber(item, "daily_hour", 0));
     task.daily_minute = static_cast<int>(JsonNumber(item, "daily_minute", 0));
     task.weekly_weekday = static_cast<int>(JsonNumber(item, "weekly_weekday", 0));
@@ -476,6 +502,10 @@ static bool BuildTasksJson(const std::vector<ReminderTask>& tasks, std::string& 
         cJSON_AddStringToObject(item.get(), "text", task.text.c_str());
         cJSON_AddStringToObject(item.get(), "type", ReminderManager::TypeName(task.type));
         cJSON_AddStringToObject(item.get(), "state", StoredStateName(task.state));
+        cJSON_AddStringToObject(item.get(), "action", ReminderManager::ActionName(task.action));
+        if (task.action == ReminderAction::kPlayMusic) {
+            cJSON_AddStringToObject(item.get(), "song_id", task.song_id.c_str());
+        }
         cJSON_AddBoolToObject(item.get(), "recurring_active", task.recurring_active);
         cJSON_AddNumberToObject(item.get(), "trigger_ms", static_cast<double>(task.trigger_ms));
         cJSON_AddNumberToObject(item.get(), "trigger_unix", static_cast<double>(task.trigger_unix));
@@ -626,7 +656,8 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
                                          int hour, int minute, int day_offset, int year,
                                          int month, int day, int daily_hour, int daily_minute,
                                          int weekly_weekday, int weekly_hour, int weekly_minute,
-                                         std::string& out_error) {
+                                         std::string& out_error, ReminderAction action,
+                                         std::string song_id) {
     out_error.clear();
     if (text.empty() || IsBlank(text)) {
         out_error = "empty-text";
@@ -634,6 +665,11 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
     }
     if (text.size() > kMaxTextBytes) {
         out_error = "text-too-long";
+        return 0;
+    }
+    if ((action == ReminderAction::kPlayMusic && song_id.empty()) ||
+        (action == ReminderAction::kSpeak && !song_id.empty())) {
+        out_error = "invalid-action";
         return 0;
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -644,6 +680,8 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
     ReminderTask task;
     task.text = text;
     task.state = ReminderState::kPending;
+    task.action = action;
+    task.song_id = std::move(song_id);
     task.created_ms = NowMonotonicMs();
     task.last_fired_unix = 0;
     out_error = BuildSchedule(type, delay_ms, trigger_unix, hour, minute, day_offset, year, month,
@@ -1044,6 +1082,47 @@ void ReminderManager::OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error)
         // path remains usable. A reboot will recover from the last durable state.
         ESP_LOGE(TAG, "Failed to persist playback result for reminder %u; runtime state retained", id);
     }
+}
+
+bool ReminderManager::CompleteAutomaticAction(uint32_t id, std::string& out_error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ReminderTask* task = FindLocked(id);
+    if (task == nullptr) {
+        out_error = "not-found";
+        return false;
+    }
+    if (task->state != ReminderState::kPlaying || task->action != ReminderAction::kPlayMusic) {
+        out_error = "invalid-state";
+        return false;
+    }
+
+    const ReminderTask original = *task;
+    if (IsRecurring(task->type)) {
+        const int64_t after = std::max(task->last_fired_unix, NowUnixSeconds());
+        const int64_t next = ComputeNextTrigger(*task, after);
+        if (next > 0) {
+            task->trigger_unix = next;
+            task->state = ReminderState::kPending;
+            task->recurring_active = true;
+        } else {
+            task->state = ReminderState::kCompleted;
+            task->recurring_active = false;
+            ESP_LOGW(TAG, "Reminder %u completed; no next recurring run could be calculated", id);
+        }
+    } else {
+        task->state = ReminderState::kCompleted;
+        task->recurring_active = false;
+    }
+    task->retry_count = 0;
+    task->retry_not_before_ms = 0;
+    if (!SaveLocked()) {
+        if (ReminderTask* current = FindLocked(id)) *current = original;
+        out_error = "storage-full";
+        return false;
+    }
+    ESP_LOGI(TAG, "Automatic music reminder %u completed", id);
+    out_error.clear();
+    return true;
 }
 
 bool ReminderManager::GetAwaitingResponseTask(ReminderTask& out) const {
