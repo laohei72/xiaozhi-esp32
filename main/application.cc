@@ -1720,8 +1720,8 @@ void Application::MusicFetchTest() {
     Schedule([this]() {
         if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
             pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
-            pending_music_reminder_.has_value() || reminder_response_listening_ ||
-            reminder_repeat_task_.has_value()) {
+            pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
+            reminder_response_listening_ || reminder_repeat_task_.has_value()) {
             std::printf("设备忙碌，暂不能读取曲库。请先结束对话或播放。\r\n");
             return;
         }
