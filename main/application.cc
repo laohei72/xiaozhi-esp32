@@ -2749,6 +2749,10 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
     if (!accepted) {
         music_alarm_reminder_id_ = 0;
         music_alarm_started_ = false;
+        if (music_player_.GetState() == MusicPlayer::State::kError) {
+            music_history_manager_.OnPlaybackFinished(
+                track, MusicPlayer::Result::kTaskCreateFailed, NowUnixSeconds(), NowMonotonicMs());
+        }
         reminder_manager_.MarkPlaybackFailed(task.id);
         reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
         ESP_LOGW(TAG, "Music player rejected music alarm %lu",
