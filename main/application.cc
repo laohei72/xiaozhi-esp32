@@ -914,6 +914,18 @@ void Application::InitializeProtocol() {
                         ESP_LOGW(TAG, "Ignoring TTS stop while a PCM TTS session is active");
                         return;
                     }
+                    if (GetDeviceState() == kDeviceStateSpeaking &&
+                        music_exit_after_tts_ && music_exit_tts_started_) {
+                        music_exit_after_tts_ = false;
+                        music_exit_tts_started_ = false;
+                        ESP_LOGI(TAG, "Music request: assistant confirmation finished; closing conversation");
+                        if (protocol_ && protocol_->IsAudioChannelOpened()) {
+                            protocol_->CloseAudioChannel();
+                        } else {
+                            SetDeviceState(kDeviceStateIdle);
+                        }
+                        return;
+                    }
                     if (GetDeviceState() == kDeviceStateSpeaking) {
                         if (reminder_response_listening_) {
                             ReminderTask waiting;
