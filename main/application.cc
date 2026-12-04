@@ -1976,8 +1976,17 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         // The MCP call is part of the current AI turn. Let the assistant deliver one
         // short confirmation, then close the real protocol channel so Idle is reached
         // through OnAudioChannelClosed (never by forcing the state locally).
-        music_exit_after_tts_ = GetDeviceState() != kDeviceStateIdle;
-        music_exit_tts_started_ = false;
+        const auto device_state = GetDeviceState();
+        music_exit_after_tts_ = device_state != kDeviceStateIdle;
+        // MCP tools are executed on the Application main task. If the play tool is
+        // accepted while the assistant is already speaking, that TTS turn has already
+        // started before this flag is armed. Treat it as the confirmation in progress so
+        // its matching TTS-stop event closes the channel instead of waiting for another
+        // user turn and accidentally closing the following reply.
+        music_exit_tts_started_ = device_state == kDeviceStateSpeaking;
+        if (music_exit_tts_started_) {
+            ESP_LOGI(TAG, "Music request: assistant TTS is already in progress");
+        }
         TryStartPendingMusic();
         cJSON_AddBoolToObject(response.get(), "accepted", true);
         cJSON_AddStringToObject(response.get(), "action", "play");
