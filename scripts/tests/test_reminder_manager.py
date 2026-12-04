@@ -1388,6 +1388,19 @@ void RunMusicAutomaticCompletion() {
     Settings::fail_writes = false;
     Check(storage.CompleteAutomaticAction(storage_id, error),
           "music/storage_retry_succeeds", error);
+    ResetState();
+    ReminderStorage::g_test_file =
+        R"({"version":1,"tasks":[{"id":1,"text":"未来动作","type":"relative","state":"pending","trigger_ms":1000,"action":"future_action"}]})";
+    ReminderManager unsupported;
+    unsupported.Init();
+    tasks = unsupported.ListReminders(true);
+    Check(tasks.size() == 1 && tasks[0].action == ReminderAction::kUnsupported &&
+              tasks[0].state == ReminderState::kPaused,
+          "music/unknown_action_preserved_and_paused",
+          tasks.empty() ? "missing" : StateOf(tasks[0]));
+    ReminderTask due;
+    Check(!unsupported.TakeNextDueTask(due), "music/unknown_action_never_executes", "");
+
     Finish("music_automatic_completion", before);
 }
 
