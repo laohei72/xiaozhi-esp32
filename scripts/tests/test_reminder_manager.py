@@ -1,8 +1,9 @@
 """Host tests for ReminderManager (the 4c timed voice reminder system).
 
 main/reminder/reminder_manager.cc is compiled unchanged against platform stubs (esp_timer,
-esp_log, Settings/NVS, FreeRTOS and AudioService) together with the vendored cJSON sources. The
-driver fakes both clocks and NVS writes, so scheduling, restart handling, history filtering and
+esp_log, Settings/NVS, LittleFS ReminderStorage, FreeRTOS and AudioService) together with the
+vendored cJSON sources. The driver fakes both clocks and LittleFS writes, while retaining a
+legacy NVS mirror for migration tests. Scheduling, restart handling, history filtering and
 transaction rollback are checked deterministically. These tests do not validate physical flash
 behavior, audio output or the live Baidu TTS service.
 """
@@ -1236,7 +1237,7 @@ int main(int argc, char** argv) {
 DRIVER_SCENARIOS_J = r'''
 namespace {
 
-// 13. Failed NVS writes must not report success, lose history, or leave partial in-memory mutations.
+// 13. Failed LittleFS writes must not report success, lose history, or leave partial mutations.
 void RunStorageFailureRollback() {
     const int before = g_failures;
     std::printf("SCENARIO storage_failure_rollback\n");
@@ -1441,7 +1442,7 @@ def WriteStubs(build):
 
 
 class ReminderManagerTest(unittest.TestCase):
-    """Drives reminder_manager.cc with a fake monotonic clock, a fake wall clock and fake NVS."""
+    """Drives reminder_manager.cc with fake clocks and a host-side LittleFS adapter."""
 
     @classmethod
     def setUpClass(cls):
