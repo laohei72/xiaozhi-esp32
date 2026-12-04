@@ -2749,6 +2749,10 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
     if (!accepted) {
         music_alarm_reminder_id_ = 0;
         music_alarm_started_ = false;
+        if (replacing_paused_track &&
+            music_player_.GetState() == MusicPlayer::State::kError) {
+            music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
+        }
         if (music_player_.GetState() == MusicPlayer::State::kError) {
             music_history_manager_.OnPlaybackFinished(
                 track, MusicPlayer::Result::kTaskCreateFailed, NowUnixSeconds(), NowMonotonicMs());
