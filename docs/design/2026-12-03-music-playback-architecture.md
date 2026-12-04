@@ -457,7 +457,7 @@ Application 持有 MusicPlayer 与 MusicLibraryClient。串口 REPL 只调用 Ap
 
 - 当前 `McpServer::DoToolCall()` 已将工具回调安排到 Application 主任务，因此 MCP 工具回调在主任务执行。
 - MCP 工具通过 Application 入口操作播放器；播放器 worker 仍只负责 HTTP/PCM 工作。
-- `self.music.list` 首次调用时启动 `MusicLibraryClient::FetchAsync()`，立即返回 `status=loading`；下载与 JSON 解析仍在独立 worker 执行。完成回调通过 `Application::Schedule()` 更新主任务中的曲库缓存。随后再次调用 list 返回 `status=ready` 和歌曲数组。
+- 网络连接事件触发一次后台曲库预加载，使用 `MusicLibraryClient::FetchAsync()`；下载与 JSON 解析始终在独立 worker 执行，完成回调通过 `Application::Schedule()` 更新主任务中的曲库缓存。若用户在预加载完成前调用 `self.music.list`，工具返回 `status=loading`，稍后再次调用即可取得列表。若缓存为空，list 也会尝试启动一次异步读取。
 - 播放必须使用 list 返回的精确 `song_id`；固件不根据模型猜测或拼接 ID。
 - 播放/续播请求仍复用现有串口测试入口的 Application 调度路径，保留原有忙碌状态检查和音频仲裁。
 - 用户主动 pause/stop 会清除自动续播意图；提醒/对话自动暂停和恢复逻辑不变。
