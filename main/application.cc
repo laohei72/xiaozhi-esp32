@@ -1990,9 +1990,19 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
                             ESP_LOGI(TAG, "MCP music library ready: %u song(s)",
                                      static_cast<unsigned>(music_test_songs_.size()));
                             if (pending_music_alarm_) {
-                                ReminderTask alarm = std::move(*pending_music_alarm_);
-                                pending_music_alarm_.reset();
-                                StartMusicAlarm(alarm);
+                                const uint32_t reminder_id = pending_music_alarm_->id;
+                                if (music_test_songs_.empty()) {
+                                    pending_music_alarm_.reset();
+                                    reminder_manager_.MarkPlaybackFailed(reminder_id);
+                                    reminder_retry_not_before_ms_ =
+                                        NowMonotonicMs() + kReminderRetryDelayMs;
+                                    ESP_LOGW(TAG, "Music library is empty; music alarm %lu remains retryable",
+                                             static_cast<unsigned long>(reminder_id));
+                                } else {
+                                    ReminderTask alarm = std::move(*pending_music_alarm_);
+                                    pending_music_alarm_.reset();
+                                    StartMusicAlarm(alarm);
+                                }
                             }
                         } else {
                             ESP_LOGW(TAG, "MCP music library refresh failed: %s",
@@ -2570,9 +2580,19 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
                         ESP_LOGI(TAG, "Music alarm library loaded: %u song(s)",
                                  static_cast<unsigned>(music_test_songs_.size()));
                         if (pending_music_alarm_) {
-                            ReminderTask alarm = std::move(*pending_music_alarm_);
-                            pending_music_alarm_.reset();
-                            StartMusicAlarm(alarm);
+                            const uint32_t reminder_id = pending_music_alarm_->id;
+                            if (music_test_songs_.empty()) {
+                                pending_music_alarm_.reset();
+                                reminder_manager_.MarkPlaybackFailed(reminder_id);
+                                reminder_retry_not_before_ms_ =
+                                    NowMonotonicMs() + kReminderRetryDelayMs;
+                                ESP_LOGW(TAG, "Music library is empty; music alarm %lu remains retryable",
+                                         static_cast<unsigned long>(reminder_id));
+                            } else {
+                                ReminderTask alarm = std::move(*pending_music_alarm_);
+                                pending_music_alarm_.reset();
+                                StartMusicAlarm(alarm);
+                            }
                         }
                     } else {
                         ESP_LOGW(TAG, "Music alarm library load failed: %s", fetch_error.c_str());
