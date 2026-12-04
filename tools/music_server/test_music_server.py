@@ -122,6 +122,50 @@ class MusicServerProtocolTests(unittest.TestCase):
             self.assertEqual(len(payload["songs"]), 1)
             self.assertEqual(payload["songs"][0]["id"], song["id"])
 
+    def test_converted_pcm_cache_remains_listed_after_source_removal(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            music_dir = root / "music"
+            cache_dir = root / "cache"
+            music_dir.mkdir()
+            cache_dir.mkdir()
+            song_id = "0123456789abcdef"
+            pcm_path = cache_dir / f"{song_id}.pcm"
+            pcm_bytes = bytes(range(256)) * 100
+            pcm_path.write_bytes(pcm_bytes)
+            (cache_dir / f"{song_id}.json").write_text(json.dumps({
+                "source_size": 1234,
+                "source_mtime_ns": 5678,
+                "source_relative": "removed-song.mp3",
+                "title": "删除源文件后仍保留",
+            }), encoding="utf-8")
+
+            library = MusicLibrary(music_dir, cache_dir, "ffmpeg-must-not-run")
+            songs = library.refresh()
+
+            self.assertEqual(len(songs), 1)
+            self.assertEqual(songs[0]["id"], song_id)
+            self.assertEqual(songs[0]["title"], "删除源文件后仍保留")
+            self.assertEqual(library.get_pcm_path(song_id), pcm_path)
+            payload = json.loads(library.list_json().decode("utf-8"))
+            self.assertEqual(payload["songs"][0]["title"], "删除源文件后仍保留")
+
+    def test_legacy_orphan_cache_without_title_is_still_available(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            music_dir = root / "music"
+            cache_dir = root / "cache"
+            music_dir.mkdir()
+            cache_dir.mkdir()
+            song_id = "fedcba9876543210"
+            (cache_dir / f"{song_id}.pcm").write_bytes(bytes(range(32)))
+            (cache_dir / f"{song_id}.json").write_text("{}", encoding="utf-8")
+
+            library = MusicLibrary(music_dir, cache_dir, "ffmpeg-must-not-run")
+            songs = library.refresh()
+            self.assertEqual(len(songs), 1)
+            self.assertEqual(songs[0]["title"], f"缓存歌曲 {song_id}")
+
     def test_invalid_odd_length_pcm_is_skipped(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
