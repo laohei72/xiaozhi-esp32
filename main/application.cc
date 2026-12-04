@@ -2594,7 +2594,7 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
             const int64_t started_unix = NowUnixSeconds();
             const uint64_t started_monotonic = NowMonotonicMs();
             Schedule([this, reminder_id, session_id, track_copy, started_unix,
-                      started_monotonic]() {
+                      started_monotonic, replacing_paused_track]() {
                 if (replacing_paused_track) {
                     music_history_manager_.FinalizeActive("replaced", started_unix,
                                                            started_monotonic);
