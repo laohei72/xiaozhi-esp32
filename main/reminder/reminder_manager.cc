@@ -1109,6 +1109,10 @@ bool ReminderManager::CompleteAutomaticAction(uint32_t id, std::string& out_erro
         return false;
     }
 
+    if (IsRecurring(task->type) && !IsSystemTimeSynced()) {
+        out_error = "time-not-synced";
+        return false;
+    }
     const ReminderTask original = *task;
     if (IsRecurring(task->type)) {
         const int64_t after = std::max(task->last_fired_unix, NowUnixSeconds());
