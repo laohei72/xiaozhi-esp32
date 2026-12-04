@@ -1327,21 +1327,21 @@ void RunMusicAutomaticCompletion() {
           "music/duplicate_completion_rejected", error);
 
     ResetState();
-    g_fake_unix = kJan1 + 8 * kHour;
+    g_fake_unix = kJan1 + 6 * kHour;
     ReminderManager daily;
     const uint32_t daily_id = daily.CreateReminder(
         "每天播放卡农", ReminderType::kDaily, 0, 0,
         7, 0, -1, 0, 0, 0, 7, 0, 0, 0, 0, error,
         ReminderAction::kPlayMusic, "canon");
     Check(daily_id == 1, "music/daily_created", error);
-    g_fake_unix = kJan1 + 9 * kHour;
+    g_fake_unix = kJan1 + 7 * kHour;
     Check(daily.MarkDueTasks() == 1, "music/daily_due", "");
     daily.MarkPlaying(daily_id);
     Check(daily.CompleteAutomaticAction(daily_id, error), "music/daily_auto_complete", error);
     tasks = daily.ListReminders(true);
     Check(tasks.size() == 1 && tasks[0].state == ReminderState::kPending &&
               tasks[0].recurring_active &&
-              tasks[0].trigger_unix == kJan1 + 86400 + 9 * kHour,
+              tasks[0].trigger_unix == kJan1 + 86400 + 7 * kHour,
           "music/daily_next_occurrence", tasks.empty() ? "missing" : StateOf(tasks[0]));
 
     ResetState();
