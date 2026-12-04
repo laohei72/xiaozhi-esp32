@@ -166,6 +166,28 @@ class MusicLibrary:
                 temp_pcm.unlink(missing_ok=True)
                 temp_meta.unlink(missing_ok=True)
 
+        # Upgrade metadata written by older server versions while the source
+        # still exists, so a later source-file deletion can retain the title.
+        try:
+            existing_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            existing_meta = {}
+        expected_meta = {
+            "source_size": stat.st_size,
+            "source_mtime_ns": stat.st_mtime_ns,
+            "source_relative": relative,
+            "title": source.stem[:64],
+        }
+        if any(existing_meta.get(key) != value
+               for key, value in expected_meta.items()):
+            temp_meta = self.cache_dir / f"{song_id}.{threading.get_ident()}.json.tmp"
+            try:
+                temp_meta.write_text(
+                    json.dumps(expected_meta, ensure_ascii=False), encoding="utf-8")
+                os.replace(temp_meta, meta_path)
+            finally:
+                temp_meta.unlink(missing_ok=True)
+
         size_bytes = pcm_path.stat().st_size
         duration_ms = round(size_bytes * 1000 / BYTES_PER_SECOND)
         return {
