@@ -353,11 +353,11 @@ PropertyList UpdateProperties() {
     });
 }
 
-}  // namespace
 
-void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator validate_song) {
+// Keep each MCP registration in its own function so temporary Property objects and
+// callback closures do not inflate the startup function's stack frame.
+void RegisterCreateReminderTool(ReminderManager& manager, ReminderSongValidator validate_song) {
     auto& mcp_server = McpServer::GetInstance();
-
     mcp_server.AddTool(
         "self.reminders.create",
         "Create a time reminder. By default the device speaks `text` when due. For a music alarm, "
@@ -437,7 +437,10 @@ void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator valid
             }
             return DescribeTask(manager, id);
         });
+}
 
+void RegisterListRemindersTool(ReminderManager& manager) {
+    auto& mcp_server = McpServer::GetInstance();
     mcp_server.AddTool(
         "self.reminders.list",
         "List active reminders and report the device clock (`now_unix`, `now_local`). "
@@ -493,7 +496,10 @@ void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator valid
             array.release();
             return root.release();
         });
+}
 
+void RegisterRespondReminderTool(ReminderManager& manager) {
+    auto& mcp_server = McpServer::GetInstance();
     mcp_server.AddTool(
         "self.reminders.respond",
         "Resolve one specific reminder after first calling `self.reminders.list` and reading its "
@@ -536,7 +542,10 @@ void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator valid
             }
             return true;
         });
+}
 
+void RegisterUpdateReminderTool(ReminderManager& manager) {
+    auto& mcp_server = McpServer::GetInstance();
     mcp_server.AddTool(
         "self.reminders.update",
         "Modify the text or schedule of an existing reminder; call `self.reminders.list` first. "
@@ -573,7 +582,10 @@ void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator valid
             }
             return DescribeTask(manager, id);
         });
+}
 
+void RegisterCancelReminderTool(ReminderManager& manager) {
+    auto& mcp_server = McpServer::GetInstance();
     mcp_server.AddTool("self.reminders.cancel",
                        "Cancel one reminder by `id` only when the user explicitly asks to cancel it. Read the id "
                        "with `self.reminders.list` first; never guess it. Do not use cancel to mark a "
@@ -591,7 +603,10 @@ void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator valid
                            }
                            return true;
                        });
+}
 
+void RegisterCancelAllRemindersTool(ReminderManager& manager) {
+    auto& mcp_server = McpServer::GetInstance();
     mcp_server.AddTool("self.reminders.cancel_all",
                        "Cancel every reminder stored on the device. Only use it when the user asks "
                        "to clear all of them. If the device returns `storage-full`, tell the user storage is "
@@ -603,7 +618,17 @@ void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator valid
                            }
                            return true;
                        });
+}
 
+}  // namespace
+
+void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator validate_song) {
+    RegisterCreateReminderTool(manager, std::move(validate_song));
+    RegisterListRemindersTool(manager);
+    RegisterRespondReminderTool(manager);
+    RegisterUpdateReminderTool(manager);
+    RegisterCancelReminderTool(manager);
+    RegisterCancelAllRemindersTool(manager);
     ESP_LOGI(TAG, "Reminder tools registered");
 }
 
