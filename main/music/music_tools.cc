@@ -31,18 +31,24 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.list",
-        "List songs available from the user's home music server. Call this when the user asks "
-        "what music is available, asks to choose a song, or requests playback but the song is "
-        "not identified. Each song includes an opaque song_id and title. Use the exact song_id "
-        "returned here when calling self.music.control with action=play; never invent or modify "
-        "an ID. If the result status is 'loading', the library download has started; wait briefly "
-        "and call self.music.list again to obtain the completed list. Do not claim a song is "
-        "available until it appears in a status='ready' result. For a casual request such as "
-        "'play a song', choose one available song yourself and immediately call "
-        "self.music.control(action='play') with its exact song_id. Do not ask the user to choose, "
-        "do not read song titles aloud, and do not narrate the full list. Only report the number "
-        "of songs when the user asks how large the library is. Read song titles only when the "
-        "user explicitly asks to hear or see the full list.",
+        "List songs available from the user's home music server. This is the user's primary "
+        "music source. Whenever the user asks to play a named song, search the local library with "
+        "this tool FIRST, before using any internet, web, or external music-search tool. Compare "
+        "the requested title with the returned local song titles, including plausible speech-"
+        "recognition homophones or small transcription errors. If one local title is a plausible "
+        "match but not an unambiguous exact match, ask the user to confirm that candidate instead "
+        "of searching the internet. If the requested song is not in the local library, say so and "
+        "ask whether the user wants an external search; do not start an external search unless "
+        "the user explicitly asks for one. If the user says 'in my library' or equivalent, never "
+        "use an external search. Each song includes an opaque song_id and title. Use the exact "
+        "song_id returned here when calling self.music.control with action=play; never invent or "
+        "modify an ID. If the result status is 'loading', wait briefly and call self.music.list "
+        "again. Do not claim a song is available until it appears in a status='ready' result. "
+        "For a casual request such as 'play a song', choose one available song yourself and "
+        "immediately call self.music.control(action='play') with its exact song_id. Do not ask "
+        "the user to choose, do not read song titles aloud, and do not narrate the full list. "
+        "Only report the number of songs when the user asks how large the library is. Read song "
+        "titles only when the user explicitly asks to hear or see the full list.",
         PropertyList(),
         [&app](const PropertyList&) -> ToolResult {
             std::string result;
@@ -59,10 +65,14 @@ void RegisterMusicTools() {
     mcp_server.AddTool(
         "self.music.control",
         "Control music playback from the home music server. Supported action values are "
-        "'play', 'pause', 'resume', and 'stop'. For 'play', first call self.music.list and pass "
-        "the exact song_id for the requested title. Never guess a song ID or play a different "
-        "song when the requested title is ambiguous; ask the user to clarify. For pause, resume, "
-        "and stop, song_id is not needed. Music shares the speaker with Xiaozhi and reminders: "
+        "'play', 'pause', 'resume', and 'stop'. For every named-song play request, call "
+        "self.music.list first and search the local library before considering any external "
+        "music-search tool. Do not invoke internet or external music search unless the user "
+        "explicitly requests it or agrees after being told the title is absent locally. If speech "
+        "recognition may have changed a title into a homophone, compare local titles and ask the "
+        "user to confirm a plausible match. For 'play', pass only the exact song_id returned by "
+        "self.music.list. Never guess an ID or silently substitute a different song. For pause, "
+        "resume, and stop, song_id is not needed. Music shares the speaker with Xiaozhi and reminders: "
         "the firmware arbitrates audio ownership. For action=play, the firmware accepts one "
         "pending song request even during a voice conversation, notification, or reminder; it "
         "starts only after the device has fully returned to Idle and all higher-priority reminder "
