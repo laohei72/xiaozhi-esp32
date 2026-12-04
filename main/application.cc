@@ -1904,6 +1904,10 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         return true;
     }
     if (action == "resume") {
+        if (music_player_.GetState() != MusicPlayer::State::kPaused) {
+            error = "当前没有已暂停且可续播的歌曲。";
+            return false;
+        }
         if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
             pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
             pending_music_reminder_.has_value() || reminder_response_listening_ ||
@@ -1917,6 +1921,12 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         return true;
     }
     if (action == "stop") {
+        const auto state = music_player_.GetState();
+        if (state == MusicPlayer::State::kIdle || state == MusicPlayer::State::kStopped ||
+            state == MusicPlayer::State::kCompleted) {
+            error = "当前没有正在播放或暂停的歌曲。";
+            return false;
+        }
         if (!music_player_.Stop()) {
             error = "当前没有正在播放的音乐。";
             return false;
