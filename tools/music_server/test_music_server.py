@@ -2,6 +2,7 @@
 """Protocol tests for music_server.py; no FFmpeg installation is required."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -149,6 +150,33 @@ class MusicServerProtocolTests(unittest.TestCase):
             self.assertEqual(library.get_pcm_path(song_id), pcm_path)
             payload = json.loads(library.list_json().decode("utf-8"))
             self.assertEqual(payload["songs"][0]["title"], "删除源文件后仍保留")
+
+    def test_existing_cache_metadata_is_upgraded_before_source_removal(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            music_dir = root / "music"
+            cache_dir = root / "cache"
+            music_dir.mkdir()
+            cache_dir.mkdir()
+            source = music_dir / "legacy.mp3"
+            source.write_bytes(b"source")
+            song_id = hashlib.sha256(b"legacy.mp3").hexdigest()[:16]
+            pcm_path = cache_dir / f"{song_id}.pcm"
+            pcm_path.write_bytes(bytes(range(32)))
+            (cache_dir / f"{song_id}.json").write_text(json.dumps({
+                "source_size": source.stat().st_size,
+                "source_mtime_ns": source.stat().st_mtime_ns,
+            }), encoding="utf-8")
+
+            library = MusicLibrary(music_dir, cache_dir, "ffmpeg-must-not-run")
+            songs = library.refresh()
+            self.assertEqual(songs[0]["title"], "legacy")
+            source.unlink()
+
+            orphaned = library.refresh()
+            self.assertEqual(len(orphaned), 1)
+            self.assertEqual(orphaned[0]["title"], "legacy")
+            self.assertEqual(library.get_pcm_path(song_id), pcm_path)
 
     def test_legacy_orphan_cache_without_title_is_still_available(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
