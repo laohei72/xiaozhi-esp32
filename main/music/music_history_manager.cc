@@ -149,6 +149,15 @@ bool MusicHistoryManager::Load() {
         record.started_at = JsonInt64(item, "started_at", 0);
         record.ended_at = JsonInt64(item, "ended_at", 0);
         record.duration_ms = JsonUint64(item, "duration_ms", 0);
+        record.reminder_interruptions = static_cast<uint32_t>(
+            std::min<uint64_t>(JsonUint64(item, "reminder_interruptions", 0),
+                               std::numeric_limits<uint32_t>::max()));
+        record.conversation_interruptions = static_cast<uint32_t>(
+            std::min<uint64_t>(JsonUint64(item, "conversation_interruptions", 0),
+                               std::numeric_limits<uint32_t>::max()));
+        record.user_pauses = static_cast<uint32_t>(
+            std::min<uint64_t>(JsonUint64(item, "user_pauses", 0),
+                               std::numeric_limits<uint32_t>::max()));
         record.result = result->valuestring;
         record.active = cJSON_IsTrue(cJSON_GetObjectItem(item, "active"));
         record.segment_active = cJSON_IsTrue(cJSON_GetObjectItem(item, "segment_active"));
@@ -194,6 +203,9 @@ bool MusicHistoryManager::Save() const {
         cJSON_AddNumberToObject(item, "started_at", static_cast<double>(record.started_at));
         cJSON_AddNumberToObject(item, "ended_at", static_cast<double>(record.ended_at));
         cJSON_AddNumberToObject(item, "duration_ms", static_cast<double>(record.duration_ms));
+        cJSON_AddNumberToObject(item, "reminder_interruptions", record.reminder_interruptions);
+        cJSON_AddNumberToObject(item, "conversation_interruptions", record.conversation_interruptions);
+        cJSON_AddNumberToObject(item, "user_pauses", record.user_pauses);
         cJSON_AddStringToObject(item, "result", record.result.c_str());
         cJSON_AddBoolToObject(item, "active", record.active);
         cJSON_AddBoolToObject(item, "segment_active", record.segment_active);
@@ -271,7 +283,7 @@ void MusicHistoryManager::OnPlaybackStarted(const MusicPlayer::Track& track, int
 
 void MusicHistoryManager::OnPlaybackFinished(const MusicPlayer::Track& track,
                                              MusicPlayer::Result result, int64_t now_unix,
-                                             uint64_t now_monotonic_ms) {
+                                             uint64_t now_monotonic_ms, PauseReason pause_reason) {
     if (!storage_ready_) return;
     if (records_.empty() || !records_.back().active ||
         records_.back().song_id != track.id) {
@@ -296,6 +308,12 @@ void MusicHistoryManager::OnPlaybackFinished(const MusicPlayer::Track& track,
     Record& record = records_.back();
     if (result == MusicPlayer::Result::kPaused) {
         CloseSegment(record, now_unix, now_monotonic_ms);
+        switch (pause_reason) {
+            case PauseReason::kReminder: ++record.reminder_interruptions; break;
+            case PauseReason::kConversation: ++record.conversation_interruptions; break;
+            case PauseReason::kUser: ++record.user_pauses; break;
+            case PauseReason::kNone: break;
+        }
         record.result = "active";
     } else {
         Finalize(record, ResultName(result), now_unix, now_monotonic_ms);
