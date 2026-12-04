@@ -242,7 +242,7 @@ due task
 - 只允许目标任务处于 `kPlaying`，防止重复完成或错误状态推进。
 - 一次性任务置为 `kCompleted`，清理重试字段。
 - 每日/每周任务复用 `ComputeNextTrigger()`，使用 `max(last_fired_unix, NowUnixSeconds())` 计算下一次，更新为 `kPending` 并保持 `recurring_active=true`。
-- 在修改前保存原任务副本；`SaveLocked()` 失败时恢复原任务并返回 `storage-full`。
+- `SaveLocked()` 失败时保留本次运行期完成状态并返回 `storage-full`；LittleFS 中仍保留旧的 `playing` 状态，重启后按 at-least-once 语义恢复为 `due`，避免本次启动内重复播放。
 - 不经过 `kAwaitingResponse`，不占用用户回应通道。
 - 不改变普通提醒现有 `OnPlaybackFinished()` 和 `ResolveReminderResponse()`。
 
@@ -302,7 +302,7 @@ due task
 
 当前 `RegisterReminderTools()` 只接收 `ReminderManager&`，而 `RegisterMusicTools()` 单独注册音乐工具；`Application::MusicMcpList()` 负责异步加载曲库并填充 Application 缓存。创建音乐闹钟需要真实 song_id 校验，因此不能仅在 ReminderManager 内完成。
 
-实施时建议由 Application 提供一个窄的歌曲查找/验证回调，注入 ReminderTools；或者将音乐闹钟创建工具注册为 Application 方法。不要让 ReminderManager 直接依赖 MusicLibraryClient、HTTP 或 Application。若曲库正在加载，应返回 loading 并要求 MCP 再次查询；不得猜测 ID。到期时应重新确认曲库元数据仍可用，不能把缓存缺失当作歌曲不存在。
+实施时由 Application 提供窄的只读歌曲 ID 验证回调，注入 ReminderTools；ReminderManager 不直接依赖 MusicLibraryClient、HTTP 或 Application。创建时必须先通过 `self.music.list` 加载曲库并使用准确 ID。设备重启后曲库缓存为空，到期执行时 Application 自动异步读取曲库；加载期间保留音乐闹钟任务，加载失败则将任务退回可重试状态，不要求用户手动再次查询曲库。
 
 ### 13.8 现有 host tests 可复用
 
@@ -322,3 +322,40 @@ due task
 4. 设备在音乐已经开始、自动完成尚未持久化的极短窗口断电，允许重启后再次触发；这是 at-least-once 的明确取舍。
 5. 创建音乐闹钟前必须通过当前曲库取得并校验准确 song_id；到期执行仍需验证歌曲元数据。
 6. 普通提醒继续走原回应确认流程，所有现有提醒、音乐计划、音乐历史、净水器功能保持原样。
+
+
+## 15. 首轮代码实现记录（2026-12-04）
+
+本节记录当前分支的实际实现范围。代码已提交到 `feature/music-playback`；尚未在用户设备编译、烧录或实机验收。
+
+### 15.1 数据与 MCP
+
+- `ReminderAction` 增加 `kSpeak`、`kPlayMusic`、`kUnsupported`。
+- `ReminderTask` 增加 `action` 和 `song_id`；普通提醒默认 `speak`，旧 JSON 缺少字段时继续按普通提醒解析。
+- LittleFS JSON version 保持 1，不改分区、不擦除存储；新字段只追加在每条任务对象内。
+- 未知 action、缺少音乐 song_id、非法 action/song_id 组合不会退化为普通提醒：加载后安全转成 `paused`，保留任务供用户查看/取消，不执行。
+- `self.reminders.create` 增加 `action` 和 `song_id`；创建音乐闹钟时必须传 `action=play_music`，并由 Application 注入的只读校验器检查 song_id 是否存在于当前已加载曲库。song_id 长度限制 128 字节。
+- `self.reminders.list` 返回 action 和 song_id；普通提醒的 create/update/respond 流程保持原样。
+
+### 15.2 到期执行
+
+- 音乐闹钟沿用 ReminderManager 的到期队列、Ding、两遍 TTS 和现有设备空闲仲裁。
+- 两遍 TTS 成功后分流：普通提醒仍进入原有回应监听；音乐闹钟直接进入音乐启动流程，不进入回应监听。
+- 若设备重启导致 Application 曲库缓存为空，到期执行自动调用 MusicLibraryClient 异步加载曲库。加载期间音乐闹钟保留为运行中并阻止低优先级音乐请求抢占；设备处于对话/通知/其它音频任务时，音乐启动继续等待空闲。
+- 选中歌曲后清除原播放计划和待点播请求；若原歌曲处于暂停状态，闹钟新曲接管单一播放器，原曲历史标记为 `replaced`，不自动恢复。
+- 音乐播放器的 `Play()` 仅代表请求被接受；只有 `StartedCallback`（即 `BeginPcmPlayback()` 已成功）才调用 `CompleteAutomaticAction()`。
+- 音乐播放器在 StartedCallback 前失败、曲库读取失败、歌曲 ID 不存在或播放器拒绝请求时，提醒回到可重试状态；播放器启动后才完成一次性任务或推进周期任务。
+- 周期自动完成复用 `ComputeNextTrigger()`，并要求系统时间仍已同步。
+- 存储写入失败时，运行期状态保留为已完成/下一次待触发，避免本次开机期间重复执行；磁盘上的旧 `playing` 状态保留，重启后会恢复为 `due`，因此跨设备音频与 LittleFS 两套系统仍是 at-least-once，不保证严格 exactly-once。
+
+### 15.3 自动化测试增补
+
+`scripts/tests/test_reminder_manager.py` 已增加 LittleFS host adapter，并扩展自动完成测试：
+- 音乐 action/song_id 能跨模拟重启保存。
+- 未真正完成外部动作前任务仍为 `playing`；自动完成后一次性任务为 `completed`。
+- 重复自动完成会被拒绝。
+- 每日音乐提醒自动推进到下一天。
+- LittleFS 写失败时运行期完成状态保留，磁盘旧 `playing` 状态在模拟重启后重新变成 `due`。
+- 未知 action 会安全暂停且不会进入到期执行队列。
+
+当前环境无法连接 GitHub 拉取仓库，因此尚未实际运行该 host test，也未执行 ESP-IDF 编译。下一步应先在用户 Windows 工程执行 host test（若有可用本机 C++ 编译器），再按既有 ESP32-S3 构建命令编译；编译通过后才进行实机验收。
