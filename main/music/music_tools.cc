@@ -37,7 +37,10 @@ void RegisterMusicTools() {
         "returned here when calling self.music.control with action=play; never invent or modify "
         "an ID. If the result status is 'loading', the library download has started; wait briefly "
         "and call self.music.list again to obtain the completed list. Do not claim a song is "
-        "available until it appears in a status='ready' result.",
+        "available until it appears in a status='ready' result. For a casual request such as "
+        "'play a song', do not read the full songs array aloud: report only the number of available "
+        "songs and ask which one the user wants, or offer to choose randomly. Read song titles "
+        "only when the user explicitly asks to hear or see the full list.",
         PropertyList(),
         [&app](const PropertyList&) -> ToolResult {
             std::string result;
@@ -61,7 +64,11 @@ void RegisterMusicTools() {
         "the firmware arbitrates audio ownership. For action=play, the firmware accepts one "
         "pending song request even during a voice conversation, notification, or reminder; it "
         "starts only after the device has fully returned to Idle and all higher-priority reminder "
-        "and audio work has finished. A newer play request replaces the older pending selection. "
+        "and audio work has finished. After a play request is accepted, give at most one short "
+        "confirmation (for example, '好的，马上播放。'); do not ask another question or continue "
+        "the conversation. The firmware closes the current voice session after that confirmation "
+        "finishes and starts playback only after the channel is truly closed and the device reaches "
+        "Idle. A newer play request replaces the older pending selection. "
         "For action=stop, any pending play request is cancelled as well as stopping active music. "
         "Do not tell the user the request failed merely because playback is waiting for Idle. "
         "A successful result means the operation was accepted, not that playback has completed. "
