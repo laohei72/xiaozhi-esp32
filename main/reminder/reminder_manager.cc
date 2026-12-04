@@ -681,10 +681,10 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
         out_error = "text-too-long";
         return 0;
     }
-    if ((action == ReminderAction::kPlayMusic &&
+    if ((action != ReminderAction::kSpeak && action != ReminderAction::kPlayMusic) ||
+        (action == ReminderAction::kPlayMusic &&
          (song_id.empty() || song_id.size() > kMaxSongIdBytes)) ||
-        (action == ReminderAction::kSpeak && !song_id.empty()) ||
-        action == ReminderAction::kUnsupported) {
+        (action == ReminderAction::kSpeak && !song_id.empty())) {
         out_error = "invalid-action";
         return 0;
     }
