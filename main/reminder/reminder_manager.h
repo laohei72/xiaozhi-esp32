@@ -67,7 +67,8 @@ struct ReminderTask {
  *
  * State transitions:
  *  kPending -[trigger time reached]-> kDue -[MarkPlaying]-> kPlaying
- *  kPlaying -[OnPlaybackFinished(kSuccess)]-> kAwaitingResponse
+ *  kPlaying -[OnPlaybackFinished(kSuccess), speak]-> kAwaitingResponse
+ *  kPlaying -[music StartedCallback, play_music]-> kCompleted (one shot) / kPending (recurring)
  *  kAwaitingResponse -[explicit complete]-> kCompleted (one shot) / kPending (recurring)
  *  kAwaitingResponse -[snooze or response-processing timeout]-> kDue (retried after a delay)
  *  kPlaying -[OnPlaybackFinished(other)]-> kDue
