@@ -38,9 +38,11 @@ void RegisterMusicTools() {
         "an ID. If the result status is 'loading', the library download has started; wait briefly "
         "and call self.music.list again to obtain the completed list. Do not claim a song is "
         "available until it appears in a status='ready' result. For a casual request such as "
-        "'play a song', do not read the full songs array aloud: report only the number of available "
-        "songs and ask which one the user wants, or offer to choose randomly. Read song titles "
-        "only when the user explicitly asks to hear or see the full list.",
+        "'play a song', choose one available song yourself and immediately call "
+        "self.music.control(action='play') with its exact song_id. Do not ask the user to choose, "
+        "do not read song titles aloud, and do not narrate the full list. Only report the number "
+        "of songs when the user asks how large the library is. Read song titles only when the "
+        "user explicitly asks to hear or see the full list.",
         PropertyList(),
         [&app](const PropertyList&) -> ToolResult {
             std::string result;
@@ -68,7 +70,9 @@ void RegisterMusicTools() {
         "confirmation (for example, '好的，马上播放。'); do not ask another question or continue "
         "the conversation. The firmware closes the current voice session after that confirmation "
         "finishes and starts playback only after the channel is truly closed and the device reaches "
-        "Idle. A newer play request replaces the older pending selection. "
+        "Idle. For a generic request to play a song, select one song from the returned list "
+        "immediately instead of asking the user to name a song. A newer play request replaces "
+        "the older pending selection. "
         "For action=stop, any pending play request is cancelled as well as stopping active music. "
         "Do not tell the user the request failed merely because playback is waiting for Idle. "
         "A successful result means the operation was accepted, not that playback has completed. "
