@@ -217,6 +217,9 @@ void MusicHistoryManager::CloseSegment(Record& record, int64_t now_unix,
     if (!record.segment_active) return;
     if (now_monotonic_ms >= record.segment_started_monotonic_ms) {
         record.duration_ms += now_monotonic_ms - record.segment_started_monotonic_ms;
+        if (record.track_duration_ms > 0) {
+            record.duration_ms = std::min<uint64_t>(record.duration_ms, record.track_duration_ms);
+        }
     }
     record.segment_active = false;
     record.segment_started_monotonic_ms = 0;
