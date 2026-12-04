@@ -157,7 +157,28 @@ DRIVER_HEAD = r'''
 #include <esp_timer.h>
 
 #include "reminder_manager.h"
+#include "reminder_storage.h"
 #include "settings.h"
+
+// Host-side LittleFS adapter. Keep the primary file separate from the legacy NVS mirror so
+// migration and rollback paths can be exercised without mounting ESP32 flash.
+namespace ReminderStorage {
+std::string g_test_file;
+bool Initialize() { return true; }
+bool IsReady() { return true; }
+bool Read(std::string& data, bool& not_found) {
+    not_found = g_test_file.empty();
+    data = g_test_file;
+    return !not_found;
+}
+bool WriteAtomically(const std::string& data) {
+    if (Settings::fail_writes) return false;
+    g_test_file = data;
+    Settings::store["reminder_tasks/tasks_v1"] = data;
+    return true;
+}
+void ResetForTest() { g_test_file.clear(); }
+}  // namespace ReminderStorage
 
 // The original driver used the pre-refactor manager API. Keep that compatibility layer in the
 // test executable only, while compiling the production manager implementation unchanged.
@@ -294,6 +315,7 @@ void Finish(const char* scenario, int failures_before) {
 void ResetState() {
     Settings::store.clear();
     Settings::fail_writes = false;
+    ReminderStorage::ResetForTest();
     g_fake_time_us = 0;
     g_fake_unix = 0;
 }
