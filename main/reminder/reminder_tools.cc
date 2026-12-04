@@ -61,6 +61,9 @@ std::string ErrorText(const std::string& code) {
     if (code == "storage-full") {
         return "reminder storage is unavailable or full; the requested operation was not saved. The reminder was not created, modified, or cancelled.";
     }
+    if (code == "invalid-action") {
+        return "the reminder action is invalid; use action=speak or action=play_music with a valid song_id.";
+    }
     if (code == "time-not-synced") {
         return "the device clock is not synchronized yet, so only relative reminders work";
     }
