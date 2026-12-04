@@ -84,6 +84,10 @@ void MusicHistoryManager::Init() {
                 elapsed = std::min<uint64_t>(elapsed, record.track_duration_ms);
             }
             record.duration_ms += elapsed;
+            if (record.track_duration_ms > 0) {
+                record.duration_ms = std::min<uint64_t>(record.duration_ms,
+                                                        record.track_duration_ms);
+            }
         }
         record.segment_active = false;
         record.segment_started_monotonic_ms = now_mono;
@@ -111,6 +115,7 @@ bool MusicHistoryManager::Load() {
         }
         return false;
     }
+    const bool recovered_temp_file = not_found;
     if (raw.empty() || raw.size() > kMaxHistoryBytes) return false;
 
     CJsonUniquePtr root(cJSON_Parse(raw.c_str()));
@@ -160,6 +165,10 @@ bool MusicHistoryManager::Load() {
     }
     records_ = std::move(parsed);
     next_id_ = candidate_next_id;
+    if (recovered_temp_file && !Save()) {
+        ESP_LOGE(kTag, "Validated temporary music history file could not be promoted");
+        return false;
+    }
     return true;
 }
 
