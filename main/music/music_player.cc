@@ -157,6 +157,7 @@ bool MusicPlayer::Resume(FinishedCallback finished_callback, StartedCallback sta
     if (!StartWorkerLocked()) {
         state_ = State::kError;
         finished_callback_ = nullptr;
+        started_callback_ = nullptr;
         return false;
     }
     return true;
