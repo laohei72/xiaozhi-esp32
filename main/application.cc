@@ -1817,8 +1817,10 @@ void Application::TryStartPendingMusic() {
             });
         });
     if (!started) {
-        music_history_manager_.OnPlaybackFinished(track, MusicPlayer::Result::kTaskCreateFailed,
-                                                  NowUnixSeconds(), NowMonotonicMs());
+        if (music_player_.GetState() == MusicPlayer::State::kError) {
+            music_history_manager_.OnPlaybackFinished(track, MusicPlayer::Result::kTaskCreateFailed,
+                                                      NowUnixSeconds(), NowMonotonicMs());
+        }
         ESP_LOGE(TAG, "Could not start planned music track %s; aborting playback plan", track.id.c_str());
         music_plan_active_ = false;
         music_plan_tracks_.clear();
