@@ -97,3 +97,18 @@ Do not persist an active playback plan across device reboot in this phase. A reb
 - No unbounded playlist queue.
 - No automatic restoration of playback after reboot.
 - No changes to the existing PCM format, HTTP Range protocol, or reminder state machine.
+
+
+## Implementation status (2026-12-04)
+
+Runtime implementation has been added on `feature/music-playback`:
+- Application owns the ordered playback plan and finite/infinite round counters.
+- `self.music.control` accepts either `song_id` or comma-separated `song_ids`, plus `repeat_count` and `loop`.
+- The existing MusicPlayer remains a single-track worker. Completion callbacks advance the plan; pause callbacks preserve it; stop cancels it; transport/audio failures abort it.
+- Status reports plan size, current index, completed rounds, repeat count, and loop mode.
+- A new plan replaces an active or paused plan by stopping the current track and starting the replacement after the old session drains.
+
+Not yet verified:
+- No ESP-IDF build has been run for this code change.
+- No device flash or hardware playback test has been run.
+- In particular, verify callback sequencing when replacing an active plan, and reminder/wake-word interruptions at track boundaries before treating the feature as production-ready.
