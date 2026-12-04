@@ -98,17 +98,36 @@ Do not persist an active playback plan across device reboot in this phase. A reb
 - No automatic restoration of playback after reboot.
 - No changes to the existing PCM format, HTTP Range protocol, or reminder state machine.
 
+## Implementation and verification status (2026-12-04)
 
-## Implementation status (2026-12-04)
+### Implemented
 
-Runtime implementation has been added on `feature/music-playback`:
 - Application owns the ordered playback plan and finite/infinite round counters.
 - `self.music.control` accepts either `song_id` or comma-separated `song_ids`, plus `repeat_count` and `loop`.
 - The existing MusicPlayer remains a single-track worker. Completion callbacks advance the plan; pause callbacks preserve it; stop cancels it; transport/audio failures abort it.
 - Status reports plan size, current index, completed rounds, repeat count, and loop mode.
 - A new plan replaces an active or paused plan by stopping the current track and starting the replacement after the old session drains.
 
-Not yet verified:
-- No ESP-IDF build has been run for this code change.
-- No device flash or hardware playback test has been run.
-- In particular, verify callback sequencing when replacing an active plan, and reminder/wake-word interruptions at track boundaries before treating the feature as production-ready.
+### Build and hardware verification passed
+
+- ESP-IDF build completed successfully on the user's ESP-IDF 6.1.1 environment.
+- Single-song finite repeat was tested on the ESP32-S3: `Beautiful In White` played twice, both sessions completed, and the plan ended.
+- Two-song, two-round playlist was tested on the ESP32-S3. Actual order was:
+  1. `那个夏天` — round 1
+  2. `欢沁` — round 1
+  3. `那个夏天` — round 2
+  4. `欢沁` — round 2
+- Wake-word interruption during the first track paused playback. A multi-turn voice conversation ran while music remained paused. When the conversation returned to Idle, playback resumed from the confirmed PCM/HTTP Range offset, then continued through the remaining playlist in the correct order.
+- A later stop request cleared the old plan. A subsequent play request started a new single-track plan, which completed normally.
+- The completed finite plan returned to idle; wake-word detection and subsequent voice interaction continued to work.
+- Free SRAM remained healthy in the observed logs (approximately 124-130 KB during playback).
+
+### Still to verify
+
+- Explicit infinite single-song and list looping, followed by stop.
+- Reminder interruption during a track and exactly at a track boundary.
+- A new plan replacing an active or paused plan.
+- Transport/audio failure termination.
+- Standalone explicit pause/resume behavior separate from wake-word conversation interruption.
+
+The feature has passed its initial build and core hardware acceptance tests. The remaining cases above are not yet claimed as verified. Playback history remains a separate next phase and has not been implemented.
