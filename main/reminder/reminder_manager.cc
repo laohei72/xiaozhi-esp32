@@ -96,8 +96,9 @@ const char* ReminderManager::ActionName(ReminderAction action) {
     switch (action) {
         case ReminderAction::kSpeak: return "speak";
         case ReminderAction::kPlayMusic: return "play_music";
+        case ReminderAction::kUnsupported: return "unsupported";
     }
-    return "speak";
+    return "unsupported";
 }
 
 const char* ReminderManager::TypeName(ReminderType type) {
@@ -309,7 +310,7 @@ bool ParseStoredTask(const cJSON* item, ReminderTask& task) {
         } else if (std::strcmp(stored_action->valuestring, "play_music") == 0) {
             task.action = ReminderAction::kPlayMusic;
         } else {
-            return false;
+            task.action = ReminderAction::kUnsupported;
         }
     }
     const cJSON* stored_song_id = cJSON_GetObjectItem(item, "song_id");
@@ -318,7 +319,9 @@ bool ParseStoredTask(const cJSON* item, ReminderTask& task) {
         task.song_id = stored_song_id->valuestring != nullptr ? stored_song_id->valuestring : "";
     }
     if ((task.action == ReminderAction::kPlayMusic && task.song_id.empty()) ||
-        (task.action == ReminderAction::kSpeak && !task.song_id.empty())) return false;
+        (task.action == ReminderAction::kSpeak && !task.song_id.empty())) {
+        task.action = ReminderAction::kUnsupported;
+    }
     task.daily_hour = static_cast<int>(JsonNumber(item, "daily_hour", 0));
     task.daily_minute = static_cast<int>(JsonNumber(item, "daily_minute", 0));
     task.weekly_weekday = static_cast<int>(JsonNumber(item, "weekly_weekday", 0));
@@ -549,6 +552,15 @@ void ReminderManager::Init() {
     const int64_t now_unix = time_synced ? NowUnixSeconds() : 0;
     bool changed = false;
     for (auto& task : tasks_) {
+        if (task.action == ReminderAction::kUnsupported) {
+            if (task.state != ReminderState::kCompleted && task.state != ReminderState::kCancelled) {
+                task.state = ReminderState::kPaused;
+                changed = true;
+            }
+            ESP_LOGE(TAG, "Reminder %u has an unsupported action; it was paused for safety",
+                     task.id);
+            continue;
+        }
         if (task.state == ReminderState::kPlaying ||
             task.state == ReminderState::kAwaitingResponse) {
             task.state = ReminderState::kDue;
@@ -668,7 +680,8 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
         return 0;
     }
     if ((action == ReminderAction::kPlayMusic && song_id.empty()) ||
-        (action == ReminderAction::kSpeak && !song_id.empty())) {
+        (action == ReminderAction::kSpeak && !song_id.empty()) ||
+        action == ReminderAction::kUnsupported) {
         out_error = "invalid-action";
         return 0;
     }
