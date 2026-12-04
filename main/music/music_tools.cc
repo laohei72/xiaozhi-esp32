@@ -68,37 +68,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.control",
-        "Control music playback from the home music server. Supported action values are "
-        "'play', 'pause', 'resume', and 'stop'. For every named-song play request, call "
-        "self.music.list first and search the local library before considering any external "
-        "music-search tool. Do not invoke internet or external music search unless the user "
-        "explicitly requests it or agrees after being told the title is absent locally. If speech "
-        "recognition may have changed a title into a homophone, compare local titles and ask the "
-        "user to confirm a plausible match. For 'play', pass only the exact song_id returned by "
-        "self.music.list. Never guess an ID or silently substitute a different song. For pause, "
-        "resume, and stop, song_id is not needed. Music shares the speaker with Xiaozhi and reminders: "
-        "the firmware arbitrates audio ownership. For action=play, the firmware accepts one "
-        "pending song request even during a voice conversation, notification, or reminder; it "
-        "starts only after the device has fully returned to Idle and all higher-priority reminder "
-        "and audio work has finished. After a play request is accepted, give at most one short "
-        "confirmation (for example, '好的，马上播放。'); do not ask another question or continue "
-        "the conversation. The firmware closes the current voice session after that confirmation "
-        "finishes and starts playback only after the channel is truly closed and the device reaches "
-        "Idle. For a generic request to play a song, select one song from the returned list "
-        "A newer play request replaces the older pending selection. There is exactly ONE "
-        "pending-play slot, not a multi-song queue: while the device is busy, at most one "
-        "future song can be held, and each newer play request overwrites the previous pending "
-        "selection. The currently playing song is separate from this one pending slot. If "
-        "asked about queue capacity, say that only one pending song can be held; never describe "
-        "the queue as unlimited or as holding many songs. Repeat, loop, and specified play-count "
-        "playback are NOT implemented. If the user asks to play a song N times or continuously, "
-        "explain that the current version can play it once only. Never claim that multiple "
-        "repetitions have been scheduled, and do not simulate looping by repeatedly calling "
-        "this tool. "
-        "For action=stop, any pending play request is cancelled as well as stopping active music. "
-        "Do not tell the user the request failed merely because playback is waiting for Idle. "
-        "A successful result means the operation was accepted, not that playback has completed. "
-        "Do not repeatedly call the tool for the same accepted request.",
+        "Control music playback from the home music server. Supported actions are play, pause, resume, and stop. For every named-song request, call self.music.list first and use only exact song_id values returned by that tool. Never guess IDs or silently substitute another song. For play, provide either song_id for one song or song_ids as an ordered comma-separated list of up to 20 exact IDs; do not provide both. repeat_count is the number of complete list rounds (1-99, default 1). For example, three songs A,B,C with repeat_count=2 play A,B,C,A,B,C. A single song with repeat_count=3 plays it three times. Set loop=true only when the user explicitly asks for continuous looping; loop=true requires repeat_count=1. A new play plan replaces the previous plan, including a currently playing or paused plan. Pause and resume preserve the current track position and remaining plan. Stop cancels the entire plan. Music shares the speaker with Xiaozhi and reminders; firmware arbitrates audio ownership. A plan starts only after the current voice conversation and higher-priority reminder/audio work have finished. After accepting a play request, give at most one short confirmation and do not continue the conversation. The firmware closes the current voice session after that confirmation and starts playback after reaching Idle. For a generic request, choose one song from the returned list. The plan holds up to 20 ordered songs; finite repeat is limited to 99 rounds. Do not simulate looping by repeatedly calling this tool. A successful result means the plan was accepted, not that playback has completed. Do not repeatedly call the tool for the same accepted request.",
         PropertyList({action, song_id, song_ids, repeat_count, loop}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -114,12 +84,8 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.status",
-        "Get the current music playback state, current song, and last confirmed resume offset. "
-        "Use this when the user asks whether music is playing, paused, or stopped. The resume "
-        "offset is a confirmed byte position saved after the audio output queue drains; it is "
-        "not a live elapsed-time counter. The status may also report the single pending-play "
-        "slot; this is not a multi-song queue. This tool does not provide playback history. "
-        "Repeat/loop playback is not implemented.",        PropertyList(),
+        "Get the current music playback state, current song, confirmed resume offset, and playback-plan progress. Use this when the user asks whether music is playing, paused, or stopped, or asks about the active playlist/repeat count. The resume offset is a confirmed byte position saved after the audio output queue drains, not a live elapsed-time counter. Status includes plan_active, playlist_size, current_track_index, completed_rounds, repeat_count, and loop. Playback history is not implemented yet.",
+        PropertyList(),
         [&app](const PropertyList&) -> ToolResult {
             std::string result;
             std::string error;
