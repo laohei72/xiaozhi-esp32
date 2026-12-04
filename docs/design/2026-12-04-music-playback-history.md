@@ -112,3 +112,36 @@ Add a read-only MCP tool `self.music.history`:
 - No changes to reminder task schema, reminder state machine, or reminder partition size.
 - No persistence/resumption of active playback plans after reboot.
 - No new music queue or `next` command.
+
+
+## Implementation status (2026-12-04)
+
+### Implemented in `feature/music-playback`
+
+- Added `MusicHistoryManager` with versioned JSON storage and a 100-record retention limit.
+- Added a separate `/reminders/music_history.json` file and `music_history.tmp` atomic-write path on the already-mounted LittleFS filesystem. The reminder `tasks.json` path and schema are unchanged; no partition changes or formatting were introduced.
+- Added MusicPlayer start callbacks for both Play and Resume. They fire only after HTTP validation and successful `BeginPcmPlayback()`.
+- Added Application-main-task event handling for start, pause, completion, stop, failure, and replacement. Worker callbacks only schedule data into the main task.
+- Pause/resume segments contribute to one logical record. The duration counter excludes paused time and is capped at the track's declared duration.
+- History records include reminder interruption, voice-conversation interruption, and manual-pause counters. These events do not set a terminal result.
+- Added recovery of unfinished records as `interrupted_by_reboot`; when trusted wall time is available, the final active segment is estimated and capped by track duration.
+- Added zero-duration `failed` records for HTTP/audio failures that occur before PCM playback begins.
+- Added `self.music.history` (newest first, default 20, maximum 100) and interruption counters in its response.
+- Added explicit finalization for user stop and plan replacement while a track is already paused, where no worker finish callback remains.
+
+### Not yet verified
+
+- No local ESP-IDF build has been run for this history implementation yet.
+- No firmware has been flashed for this phase.
+- All LittleFS persistence behavior, including recovery after power loss and retention at 100 entries, remains unverified on hardware.
+- The previous music playlist/repeat acceptance remains the last hardware-verified baseline; this history implementation must not yet be treated as build- or device-verified.
+
+### Required next checks
+
+1. Pull the latest branch and compile with the user's ESP-IDF 6.1.1 environment.
+2. Resolve compile errors before flashing; do not erase or reformat the reminders partition.
+3. On hardware, verify one completed track, multiple pause/resume segments, conversation interruption, reminder interruption, stop while playing, stop while paused, plan replacement, and failed HTTP playback.
+4. Verify `self.music.history` returns correct newest-first records and interruption counters.
+5. Reboot during an active track and confirm it is marked `interrupted_by_reboot`.
+6. Generate more than 100 records and confirm only the newest 100 remain.
+7. Compare reminder tasks before/after history writes and confirm they remain unchanged.
