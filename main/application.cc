@@ -2493,9 +2493,8 @@ void Application::HandleReminderTick() {
 
     // Never talk over a conversation, a notification or another utterance. The task stays due, so
     // nothing is lost by skipping it here.
-    if (reminder_repeat_task_ || pending_music_alarm_ ||
-        GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
-        pcm_tts_player_.IsBusy()) {
+    if (reminder_repeat_task_ || GetDeviceState() != kDeviceStateIdle ||
+        notify_player_.IsBusy() || pcm_tts_player_.IsBusy()) {
         return;
     }
     if (NowMonotonicMs() < reminder_retry_not_before_ms_) {
