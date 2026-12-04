@@ -197,6 +197,8 @@ private:
     bool music_exit_tts_started_ = false;
     std::optional<ReminderTask> pending_music_reminder_;
     bool music_resume_after_interruption_ = false;
+    uint32_t music_alarm_reminder_id_ = 0;
+    bool music_alarm_started_ = false;
     std::string pending_music_wake_word_;
     NotifyPlayer notify_player_;
     // Reminder tasks. The clock tick settles them and starts their utterance through the PCM
@@ -290,6 +292,7 @@ private:
     // Starts the PCM utterance that speaks |task|; returns false when it could not be started.
     bool StartReminderPlayback(const ReminderTask& task);
     bool StartReminderTts(const ReminderTask& task);
+    bool StartMusicAlarm(const ReminderTask& task);
     void StartReminderResponseListening();
 
     // Activation task (runs in background)
