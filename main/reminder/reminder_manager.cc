@@ -305,7 +305,7 @@ bool ParseStoredTask(const cJSON* item, ReminderTask& task) {
     task.last_fired_unix = JsonNumber(item, "last_fired_unix", 0);
     const cJSON* stored_action = cJSON_GetObjectItem(item, "action");
     if (stored_action != nullptr) {
-        if (!cJSON_IsString(stored_action)) return false;
+        if (!cJSON_IsString(stored_action) || stored_action->valuestring == nullptr) return false;
         if (std::strcmp(stored_action->valuestring, "speak") == 0) {
             task.action = ReminderAction::kSpeak;
         } else if (std::strcmp(stored_action->valuestring, "play_music") == 0) {
