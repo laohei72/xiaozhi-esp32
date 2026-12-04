@@ -623,7 +623,7 @@ void RegisterCancelAllRemindersTool(ReminderManager& manager) {
 }  // namespace
 
 void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator validate_song) {
-    RegisterCreateReminderTool(manager, std::move(validate_song));
+    RegisterCreateReminderTool(manager, validate_song);
     RegisterListRemindersTool(manager);
     RegisterRespondReminderTool(manager);
     RegisterUpdateReminderTool(manager);
