@@ -535,7 +535,6 @@ void Application::HandleNetworkConnectedEvent() {
                 Schedule([this, success, songs, error]() {
                     if (success) {
                         music_test_songs_ = songs;
-                        music_library_list_ready_for_mcp_ = true;
                         ESP_LOGI(TAG, "Music library ready: %u song(s)",
                                  static_cast<unsigned>(music_test_songs_.size()));
                     } else {
