@@ -2524,6 +2524,116 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
     return true;
 }
 
+bool Application::StartMusicAlarm(const ReminderTask& task) {
+    if (task.action != ReminderAction::kPlayMusic || task.song_id.empty()) {
+        ESP_LOGE(TAG, "Reminder %lu has an invalid music action",
+                 static_cast<unsigned long>(task.id));
+        reminder_manager_.MarkPlaybackFailed(task.id);
+        return false;
+    }
+    const auto it = std::find_if(music_test_songs_.begin(), music_test_songs_.end(),
+        [&task](const MusicPlayer::Track& track) { return track.id == task.song_id; });
+    if (it == music_test_songs_.end()) {
+        ESP_LOGE(TAG, "Music alarm %lu song_id %s is not present in the loaded library",
+                 static_cast<unsigned long>(task.id), task.song_id.c_str());
+        reminder_manager_.MarkPlaybackFailed(task.id);
+        reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
+        return false;
+    }
+    if (music_player_.IsBusy()) {
+        ESP_LOGW(TAG, "Music alarm %lu deferred because the music player is still busy",
+                 static_cast<unsigned long>(task.id));
+        reminder_manager_.MarkPlaybackFailed(task.id);
+        reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
+        return false;
+    }
+
+    const MusicPlayer::Track track = *it;
+
+    // A music alarm takes over the single music channel. Do not resume a track that was
+    // paused for this reminder, and do not let an older user playlist continue afterward.
+    music_resume_after_interruption_ = false;
+    pending_music_play_.reset();
+    music_plan_tracks_.clear();
+    music_plan_index_ = 0;
+    music_plan_repeat_count_ = 1;
+    music_plan_completed_rounds_ = 0;
+    music_plan_loop_ = false;
+    music_plan_active_ = false;
+    if (music_player_.GetState() == MusicPlayer::State::kPaused) {
+        music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
+    }
+
+    music_alarm_reminder_id_ = task.id;
+    music_alarm_started_ = false;
+    audio_service_.EnableVoiceProcessing(false);
+    const bool accepted = music_player_.Play(kMusicServerBaseUrl, track,
+        [this, track, reminder_id = task.id](uint32_t session_id,
+                                             MusicPlayer::Result playback_result) {
+            const int64_t finished_unix = NowUnixSeconds();
+            const uint64_t finished_monotonic = NowMonotonicMs();
+            Schedule([this, session_id, playback_result, track, finished_unix,
+                      finished_monotonic, reminder_id]() {
+                HandleMusicSessionFinished(session_id, playback_result, track, finished_unix,
+                                           finished_monotonic);
+                if (music_alarm_reminder_id_ == reminder_id) {
+                    if (!music_alarm_started_) {
+                        reminder_manager_.MarkPlaybackFailed(reminder_id);
+                        reminder_retry_not_before_ms_ =
+                            NowMonotonicMs() + kReminderRetryDelayMs;
+                        ESP_LOGW(TAG, "Music alarm %lu failed before playback started",
+                                 static_cast<unsigned long>(reminder_id));
+                    }
+                    music_alarm_reminder_id_ = 0;
+                    music_alarm_started_ = false;
+                }
+            });
+        },
+        [this, reminder_id = task.id](uint32_t session_id,
+                                      const MusicPlayer::Track& started_track) {
+            const MusicPlayer::Track track_copy = started_track;
+            const int64_t started_unix = NowUnixSeconds();
+            const uint64_t started_monotonic = NowMonotonicMs();
+            Schedule([this, reminder_id, session_id, track_copy, started_unix,
+                      started_monotonic]() {
+                music_history_manager_.OnPlaybackStarted(track_copy, started_unix,
+                                                          started_monotonic);
+                ESP_LOGI(TAG, "Music alarm PCM playback started: reminder=%lu session=%lu song=%s",
+                         static_cast<unsigned long>(reminder_id),
+                         static_cast<unsigned long>(session_id), track_copy.id.c_str());
+                if (music_alarm_reminder_id_ != reminder_id) {
+                    ESP_LOGW(TAG, "Ignoring stale music alarm start callback for reminder %lu",
+                             static_cast<unsigned long>(reminder_id));
+                    return;
+                }
+                music_alarm_started_ = true;
+                std::string completion_error;
+                if (!reminder_manager_.CompleteAutomaticAction(reminder_id, completion_error)) {
+                    ESP_LOGE(TAG, "Music alarm %lu started but reminder completion was not persisted: %s",
+                             static_cast<unsigned long>(reminder_id), completion_error.c_str());
+                    // The manager rolls back to kPlaying on a storage failure. Make it retryable
+                    // in this boot too; if the second write also fails, restart recovery remains.
+                    reminder_manager_.MarkPlaybackFailed(reminder_id);
+                    reminder_retry_not_before_ms_ =
+                        NowMonotonicMs() + kReminderRetryDelayMs;
+                }
+            });
+        });
+    if (!accepted) {
+        music_alarm_reminder_id_ = 0;
+        music_alarm_started_ = false;
+        reminder_manager_.MarkPlaybackFailed(task.id);
+        reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
+        ESP_LOGW(TAG, "Music player rejected music alarm %lu",
+                 static_cast<unsigned long>(task.id));
+        return false;
+    }
+
+    ESP_LOGI(TAG, "Accepted music alarm %lu: %s (%s)",
+             static_cast<unsigned long>(task.id), track.title.c_str(), track.id.c_str());
+    return true;
+}
+
 bool Application::StartReminderTts(const ReminderTask& task) {
     const uint32_t id = task.id;
     const std::string text = task.text;
@@ -2600,8 +2710,18 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
                 ESP_LOGE(TAG, "Could not schedule reminder repeat: %s", esp_err_to_name(timer_err));
             }
         }
-        if (reminder_id != 0 && !waiting_for_second_pass) {
+        std::optional<ReminderTask> finished_reminder;
+        const bool start_music_alarm = reminder_id != 0 &&
+            error == PcmTtsPlayer::Error::kSuccess && !waiting_for_second_pass &&
+            reminder_repeat_task_ &&
+            reminder_repeat_task_->action == ReminderAction::kPlayMusic;
+        if (start_music_alarm) {
+            finished_reminder = *reminder_repeat_task_;
+        }
+        if (reminder_id != 0 && !waiting_for_second_pass && !start_music_alarm) {
             reminder_manager_.OnPlaybackFinished(reminder_id, error);
+        }
+        if (reminder_id != 0 && !waiting_for_second_pass) {
             reminder_repeat_task_.reset();
             reminder_second_pass_ = false;
             if (error != PcmTtsPlayer::Error::kSuccess) {
@@ -2612,9 +2732,15 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
         if (GetDeviceState() == kDeviceStateSpeaking) {
             SetDeviceState(kDeviceStateIdle);
         }
+        if (start_music_alarm && finished_reminder) {
+            // Music alarms do not enter the ordinary response-listening flow. The music
+            // player's StartedCallback completes the task only after PCM playback begins.
+            StartMusicAlarm(*finished_reminder);
+            return;
+        }
         if (reminder_id != 0 && error == PcmTtsPlayer::Error::kSuccess &&
             !waiting_for_second_pass) {
-            // Both announcements have finished; only now open the response session.
+            // Ordinary reminders still wait for an explicit user response.
             StartReminderResponseListening();
             return;
         }
