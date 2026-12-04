@@ -142,6 +142,7 @@ public:
     // MCP music operations are invoked on the Application main task by McpServer.
     bool MusicMcpList(std::string& result, std::string& error);
     bool MusicMcpControl(const std::string& action, const std::string& song_id,
+                         const std::string& song_ids, int repeat_count, bool loop,
                          std::string& result, std::string& error);
     bool MusicMcpStatus(std::string& result, std::string& error) const;
     AudioService& GetAudioService() { return audio_service_; }
@@ -179,6 +180,12 @@ private:
     // One explicit MCP/UART play request waits here until the device is truly idle.
     // A newer play request replaces the previous pending selection.
     std::optional<MusicPlayer::Track> pending_music_play_;
+    std::vector<MusicPlayer::Track> music_plan_tracks_;
+    size_t music_plan_index_ = 0;
+    int music_plan_repeat_count_ = 1;
+    int music_plan_completed_rounds_ = 0;
+    bool music_plan_loop_ = false;
+    bool music_plan_active_ = false;
     // A user-requested music play ends the current server conversation after the
     // assistant's next confirmation utterance has completed.
     bool music_exit_after_tts_ = false;
@@ -272,6 +279,7 @@ private:
     void HandleReminderTick();
     // Starts a queued user-selected track only when idle and all higher-priority audio work is clear.
     void TryStartPendingMusic();
+    void HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result);
     // Starts the PCM utterance that speaks |task|; returns false when it could not be started.
     bool StartReminderPlayback(const ReminderTask& task);
     bool StartReminderTts(const ReminderTask& task);
