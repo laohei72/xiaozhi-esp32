@@ -14,9 +14,12 @@ bool IsReady();
 // from an I/O error. The caller validates the JSON payload.
 bool Read(std::string& data, bool& not_found);
 
-// Replaces the primary file through a temporary file, read-back verification,
-// and LittleFS rename. A failed write leaves the previous primary file intact.
-bool WriteAtomically(const std::string& data);
+// Reads a separate application data file from the already-mounted reminders partition.
+// Only the dedicated music history filename is accepted by these generic helpers.
+bool ReadMusicHistory(std::string& data, bool& not_found);
+
+// Atomically writes the separate music history file without touching tasks.json.
+bool WriteMusicHistoryAtomically(const std::string& data);
 
 }  // namespace ReminderStorage
 
