@@ -1976,6 +1976,11 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         }
         pending_music_play_ = *it;
         music_resume_after_interruption_ = false;
+        // The MCP call is part of the current AI turn. Let the assistant deliver one
+        // short confirmation, then close the real protocol channel so Idle is reached
+        // through OnAudioChannelClosed (never by forcing the state locally).
+        music_exit_after_tts_ = GetDeviceState() != kDeviceStateIdle;
+        music_exit_tts_started_ = false;
         TryStartPendingMusic();
         cJSON_AddBoolToObject(response.get(), "accepted", true);
         cJSON_AddStringToObject(response.get(), "action", "play");
