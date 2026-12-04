@@ -1188,7 +1188,11 @@ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
 
 void Application::HandleStartListeningEvent() {
     if (music_player_.IsBusy()) {
+        music_pause_reason_ = MusicHistoryManager::PauseReason::kConversation;
         music_resume_after_interruption_ = music_player_.Pause();
+        if (!music_resume_after_interruption_) {
+            music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
+        }
         ESP_LOGI(TAG, "Music pause requested before push-to-talk; retry after it pauses");
         return;
     }
@@ -2247,6 +2251,9 @@ bool Application::MusicMcpHistory(int limit, std::string& result, std::string& e
         cJSON_AddNumberToObject(item, "started_at", static_cast<double>(it->started_at));
         cJSON_AddNumberToObject(item, "ended_at", static_cast<double>(it->ended_at));
         cJSON_AddNumberToObject(item, "duration_ms", static_cast<double>(it->duration_ms));
+        cJSON_AddNumberToObject(item, "reminder_interruptions", it->reminder_interruptions);
+        cJSON_AddNumberToObject(item, "conversation_interruptions", it->conversation_interruptions);
+        cJSON_AddNumberToObject(item, "user_pauses", it->user_pauses);
         cJSON_AddStringToObject(item, "result", it->result.c_str());
         cJSON_AddItemToArray(records, item);
     }
