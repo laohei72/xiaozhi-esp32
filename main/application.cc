@@ -1935,14 +1935,14 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
             error = "song_id 不在当前曲库中。请先调用 self.music.list 获取有效歌曲 ID。";
             return false;
         }
-        pending_music_play_ = *it;
-        music_resume_after_interruption_ = false;
-        TryStartPendingMusic();
         CJsonUniquePtr response(cJSON_CreateObject());
         if (!response) {
             error = "无法创建播放请求响应。";
             return false;
         }
+        pending_music_play_ = *it;
+        music_resume_after_interruption_ = false;
+        TryStartPendingMusic();
         cJSON_AddBoolToObject(response.get(), "accepted", true);
         cJSON_AddStringToObject(response.get(), "action", "play");
         cJSON_AddBoolToObject(response.get(), "queued", pending_music_play_.has_value());
