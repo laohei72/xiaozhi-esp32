@@ -2740,11 +2740,8 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
                     }
                     ESP_LOGE(TAG, "Music alarm %lu started but reminder completion was not persisted: %s",
                              static_cast<unsigned long>(reminder_id), completion_error.c_str());
-                    // The manager rolls back to kPlaying on a storage/time failure. Keep it
-                    // claimed for this boot to avoid interrupting an already-started song
-                    // with an immediate duplicate attempt. Boot recovery rearms kPlaying.
-                    reminder_retry_not_before_ms_ =
-                        NowMonotonicMs() + kReminderRetryDelayMs;
+                    // The manager keeps its runtime completion, while the durable kPlaying
+                    // state will be re-armed on the next boot (at-least-once recovery).
                 }
                 music_alarm_started_ = true;
             });
