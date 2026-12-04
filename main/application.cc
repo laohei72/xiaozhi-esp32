@@ -1728,13 +1728,14 @@ void Application::MusicFetchTest() {
 }
 
 void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result,
-                                              const MusicPlayer::Track& finished_track) {
+                                              const MusicPlayer::Track& finished_track,
+                                              int64_t finished_unix, uint64_t finished_monotonic_ms) {
     if (result == MusicPlayer::Result::kStopped && music_history_replaced_) {
-        music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
+        music_history_manager_.FinalizeActive("replaced", finished_unix, finished_monotonic_ms);
         music_history_replaced_ = false;
     } else {
         music_history_manager_.OnPlaybackFinished(finished_track, result,
-                                                  NowUnixSeconds(), NowMonotonicMs());
+                                                  finished_unix, finished_monotonic_ms);
     }
     ESP_LOGI(TAG, "Music session %lu finished: %s", static_cast<unsigned long>(session_id),
              MusicPlayer::GetResultName(result));
@@ -1798,8 +1799,11 @@ void Application::TryStartPendingMusic() {
     audio_service_.EnableVoiceProcessing(false);
     const bool started = music_player_.Play(kMusicServerBaseUrl, track,
         [this, track](uint32_t id, MusicPlayer::Result playback_result) {
-            Schedule([this, id, playback_result, track]() {
-                HandleMusicSessionFinished(id, playback_result, track);
+            const int64_t finished_unix = NowUnixSeconds();
+            const uint64_t finished_monotonic = NowMonotonicMs();
+            Schedule([this, id, playback_result, track, finished_unix, finished_monotonic]() {
+                HandleMusicSessionFinished(id, playback_result, track, finished_unix,
+                                           finished_monotonic);
             });
         },
         [this](uint32_t id, const MusicPlayer::Track& started_track) {
@@ -1874,8 +1878,11 @@ void Application::MusicResumeTest() {
         // Keep wake-word detection enabled while resuming music.
         const bool started = music_player_.Resume(
             [this, resume_track = music_player_.GetCurrentTrack()](uint32_t session_id, MusicPlayer::Result result) {
-                Schedule([this, session_id, result, resume_track]() {
-                    HandleMusicSessionFinished(session_id, result, resume_track);
+                const int64_t finished_unix = NowUnixSeconds();
+                const uint64_t finished_monotonic = NowMonotonicMs();
+                Schedule([this, session_id, result, resume_track, finished_unix, finished_monotonic]() {
+                    HandleMusicSessionFinished(session_id, result, resume_track,
+                                               finished_unix, finished_monotonic);
                 });
             },
             [this](uint32_t id, const MusicPlayer::Track& started_track) {
