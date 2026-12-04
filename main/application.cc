@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <ctime>
 #include <unordered_set>
 
 #define TAG "Application"
@@ -112,6 +113,11 @@ uint64_t NowMonotonicMs() {
     return static_cast<uint64_t>(esp_timer_get_time()) / 1000;
 }
 
+int64_t NowUnixSeconds() {
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    return now > 1735689600 ? now : 0;
+}
+
 }  // namespace
 
 Application::Application()
@@ -187,6 +193,7 @@ void Application::Initialize() {
     // Restore the stored reminders before the first clock tick can play one, so a task that expired
     // while the device was off is settled exactly once, at boot.
     reminder_manager_.Init();
+    music_history_manager_.Init();
 
     // Setup the display
     auto display = board.GetDisplay();
@@ -1721,6 +1728,14 @@ void Application::MusicFetchTest() {
 }
 
 void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result) {
+    const MusicPlayer::Track finished_track = music_player_.GetCurrentTrack();
+    if (result == MusicPlayer::Result::kStopped && music_history_replaced_) {
+        music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
+        music_history_replaced_ = false;
+    } else {
+        music_history_manager_.OnPlaybackFinished(finished_track, result,
+                                                  NowUnixSeconds(), NowMonotonicMs());
+    }
     ESP_LOGI(TAG, "Music session %lu finished: %s", static_cast<unsigned long>(session_id),
              MusicPlayer::GetResultName(result));
     if (result == MusicPlayer::Result::kCompleted && music_plan_active_) {
@@ -1784,8 +1799,20 @@ void Application::TryStartPendingMusic() {
     const bool started = music_player_.Play(kMusicServerBaseUrl, track,
         [this](uint32_t id, MusicPlayer::Result playback_result) {
             Schedule([this, id, playback_result]() { HandleMusicSessionFinished(id, playback_result); });
+        },
+        [this](uint32_t id, const MusicPlayer::Track& started_track) {
+            const MusicPlayer::Track track_copy = started_track;
+            const int64_t started_unix = NowUnixSeconds();
+            const uint64_t started_monotonic = NowMonotonicMs();
+            Schedule([this, id, track_copy, started_unix, started_monotonic]() {
+                music_history_manager_.OnPlaybackStarted(track_copy, started_unix, started_monotonic);
+                ESP_LOGI(TAG, "Music history started for session %lu: %s",
+                         static_cast<unsigned long>(id), track_copy.title.c_str());
+            });
         });
     if (!started) {
+        music_history_manager_.OnPlaybackFinished(track, MusicPlayer::Result::kTaskCreateFailed,
+                                                  NowUnixSeconds(), NowMonotonicMs());
         ESP_LOGE(TAG, "Could not start planned music track %s; aborting playback plan", track.id.c_str());
         music_plan_active_ = false;
         music_plan_tracks_.clear();
@@ -1847,6 +1874,16 @@ void Application::MusicResumeTest() {
             [this](uint32_t session_id, MusicPlayer::Result result) {
                 Schedule([this, session_id, result]() {
                     HandleMusicSessionFinished(session_id, result);
+                });
+            },
+            [this](uint32_t id, const MusicPlayer::Track& started_track) {
+                const MusicPlayer::Track track_copy = started_track;
+                const int64_t started_unix = NowUnixSeconds();
+                const uint64_t started_monotonic = NowMonotonicMs();
+                Schedule([this, id, track_copy, started_unix, started_monotonic]() {
+                    music_history_manager_.OnPlaybackStarted(track_copy, started_unix, started_monotonic);
+                    ESP_LOGI(TAG, "Music history resumed for session %lu: %s",
+                             static_cast<unsigned long>(id), track_copy.title.c_str());
                 });
             });
         if (!started) {
