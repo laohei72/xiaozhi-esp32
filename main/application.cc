@@ -449,13 +449,10 @@ void Application::Run() {
 
         if (bits & MAIN_EVENT_VAD_CHANGE) {
             if (GetDeviceState() == kDeviceStateListening) {
-                if (music_exit_after_tts_ && audio_service_.IsVoiceDetected()) {
-                    // The assistant did not produce a confirmation TTS turn; the user has
-                    // started another turn, so do not close that later conversation.
-                    music_exit_after_tts_ = false;
-                    music_exit_tts_started_ = false;
-                    ESP_LOGI(TAG, "Music handoff cancelled because the user started speaking");
-                }
+                // Do not cancel a queued music handoff from VAD alone. The VAD flag can
+                // remain asserted by residual audio after the assistant's TTS; treating it
+                // as a new user turn leaves the device listening indefinitely. A real
+                // barge-in is identified by the wake-word event below.
                 auto led = Board::GetInstance().GetLed();
                 led->OnStateChanged();
             }
