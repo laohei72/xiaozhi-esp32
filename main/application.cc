@@ -1902,6 +1902,7 @@ void Application::MusicStopTest() {
         music_plan_active_ = false;
         music_plan_tracks_.clear();
         pending_music_play_.reset();
+        const bool music_was_busy = music_player_.IsBusy();
         if (!music_player_.Stop()) {
             std::printf("当前没有正在播放的音乐。\r\n");
             return;
@@ -2068,7 +2069,13 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         pending_music_play_ = music_plan_tracks_.front();
         music_resume_after_interruption_ = false;
         if (music_player_.IsBusy() || music_player_.GetState() == MusicPlayer::State::kPaused) {
+            const bool old_session_busy = music_player_.IsBusy();
+            music_history_replaced_ = old_session_busy;
             music_player_.Stop();
+            if (!old_session_busy) {
+                music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
+                music_history_replaced_ = false;
+            }
         }
         const auto device_state = GetDeviceState();
         music_exit_after_tts_ = device_state != kDeviceStateIdle;
@@ -2127,7 +2134,12 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
             result = R"({"accepted":true,"action":"stop","message":"已取消整个播放计划。"})";
             return true;
         }
+        const bool music_was_busy = music_player_.IsBusy();
+        music_history_replaced_ = false;
         music_player_.Stop();
+        if (!music_was_busy) {
+            music_history_manager_.FinalizeActive("stopped", NowUnixSeconds(), NowMonotonicMs());
+        }
         result = R"({"accepted":true,"action":"stop","message":"已请求停止音乐并取消整个播放计划。"})";
         return true;
     }
@@ -2169,6 +2181,47 @@ bool Application::MusicMcpStatus(std::string& result, std::string& error) const 
     CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
     if (!encoded) {
         error = "无法编码音乐状态响应。";
+        return false;
+    }
+    result = encoded.get();
+    return true;
+}
+
+bool Application::MusicMcpHistory(int limit, std::string& result, std::string& error) const {
+    if (limit < 1 || limit > 100) {
+        error = "limit 必须为 1 到 100。";
+        return false;
+    }
+    CJsonUniquePtr root(cJSON_CreateObject());
+    cJSON* records = cJSON_CreateArray();
+    if (!root || records == nullptr) {
+        if (records != nullptr) cJSON_Delete(records);
+        error = "无法创建音乐历史响应。";
+        return false;
+    }
+    const auto latest = music_history_manager_.GetLatest(static_cast<size_t>(limit));
+    for (auto it = latest.rbegin(); it != latest.rend(); ++it) {
+        cJSON* item = cJSON_CreateObject();
+        if (item == nullptr) {
+            cJSON_Delete(records);
+            error = "无法创建音乐历史记录。";
+            return false;
+        }
+        cJSON_AddNumberToObject(item, "id", it->id);
+        cJSON_AddStringToObject(item, "song_id", it->song_id.c_str());
+        cJSON_AddStringToObject(item, "title", it->title.c_str());
+        cJSON_AddNumberToObject(item, "started_at", static_cast<double>(it->started_at));
+        cJSON_AddNumberToObject(item, "ended_at", static_cast<double>(it->ended_at));
+        cJSON_AddNumberToObject(item, "duration_ms", static_cast<double>(it->duration_ms));
+        cJSON_AddStringToObject(item, "result", it->result.c_str());
+        cJSON_AddItemToArray(records, item);
+    }
+    cJSON_AddNumberToObject(root.get(), "count", static_cast<double>(latest.size()));
+    cJSON_AddNumberToObject(root.get(), "limit", limit);
+    cJSON_AddItemToObject(root.get(), "records", records);
+    CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
+    if (!encoded) {
+        error = "无法编码音乐历史响应。";
         return false;
     }
     result = encoded.get();
