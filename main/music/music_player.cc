@@ -96,7 +96,7 @@ MusicPlayer::~MusicPlayer() {
 }
 
 bool MusicPlayer::Play(const std::string& server_base_url, const Track& track,
-                       FinishedCallback finished_callback) {
+                       FinishedCallback finished_callback, StartedCallback started_callback) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (IsBusyState(state_) || server_base_url.empty() || track.id.empty() ||
         track.audio_url.empty() || track.size_bytes == 0 || (track.size_bytes & 1U) != 0) {
@@ -115,6 +115,7 @@ bool MusicPlayer::Play(const std::string& server_base_url, const Track& track,
     }
     state_ = State::kOpening;
     finished_callback_ = std::move(finished_callback);
+    started_callback_ = std::move(started_callback);
     if (!StartWorkerLocked()) {
         state_ = State::kError;
         finished_callback_ = nullptr;
@@ -136,7 +137,7 @@ bool MusicPlayer::Pause() {
     return true;
 }
 
-bool MusicPlayer::Resume(FinishedCallback finished_callback) {
+bool MusicPlayer::Resume(FinishedCallback finished_callback, StartedCallback started_callback) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (state_ != State::kPaused || current_track_.id.empty() ||
         resume_offset_bytes_ >= current_track_.size_bytes) {
@@ -151,6 +152,7 @@ bool MusicPlayer::Resume(FinishedCallback finished_callback) {
     }
     state_ = State::kOpening;
     finished_callback_ = std::move(finished_callback);
+    started_callback_ = std::move(started_callback);
     if (!StartWorkerLocked()) {
         state_ = State::kError;
         finished_callback_ = nullptr;
@@ -339,12 +341,16 @@ void MusicPlayer::WorkerTask(uint32_t session_id) {
         return;
     }
     pcm_started = true;
+    StartedCallback started_callback;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (session_id == session_id_) {
             state_ = State::kPlaying;
+            started_callback = started_callback_;
+            started_callback_ = nullptr;
         }
     }
+    if (started_callback) started_callback(session_id, track);
     ESP_LOGI(TAG, "Playing %s from PCM byte %llu", track.title.c_str(),
              static_cast<unsigned long long>(start_offset));
 
@@ -474,6 +480,7 @@ void MusicPlayer::FinishSession(uint32_t session_id, Result result, uint64_t con
         }
         callback = std::move(finished_callback_);
         finished_callback_ = nullptr;
+        started_callback_ = nullptr;
     }
     ESP_LOGI(TAG, "Music session %lu finished: %s",
              static_cast<unsigned long>(session_id), GetResultName(result));
