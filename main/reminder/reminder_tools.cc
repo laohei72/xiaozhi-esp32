@@ -387,7 +387,7 @@ void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator valid
         [&manager, validate_song](const PropertyList& properties) -> ToolResult {
             ESP_LOGI(TAG,
                      "create args: type=%s trigger_unix=%d delay_seconds=%d hour=%d minute=%d "
-                     "day_offset=%d date=%04d-%02d-%02d weekday=%d text=%s",
+                     "day_offset=%d date=%04d-%02d-%02d weekday=%d action=%s song_id=%s text=%s",
                      properties["type"].value<std::string>().c_str(),
                      properties["trigger_unix"].value<int>(),
                      properties["delay_seconds"].value<int>(),
@@ -398,6 +398,8 @@ void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator valid
                      properties["month"].value<int>(),
                      properties["day"].value<int>(),
                      properties["weekday"].value<int>(),
+                     properties["action"].value<std::string>().c_str(),
+                     properties["song_id"].value<std::string>().c_str(),
                      properties["text"].value<std::string>().c_str());
             Schedule schedule;
             std::string error = BuildScheduleFromProperties(properties, schedule);
