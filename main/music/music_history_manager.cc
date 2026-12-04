@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <cstring>
 #include <limits>
 
 #include <cJSON.h>
@@ -233,6 +234,7 @@ void MusicHistoryManager::OnPlaybackStarted(const MusicPlayer::Track& track, int
             current.segment_started_monotonic_ms = now_monotonic_ms;
             current.segment_started_unix = now_unix;
             current.result = "active";
+            if (!Save()) ESP_LOGE(kTag, "Could not persist resumed music history segment");
             return;
         }
     }
