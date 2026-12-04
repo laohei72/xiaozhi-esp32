@@ -1298,7 +1298,7 @@ void RunStorageFailureRollback() {
 // 14. Music reminders complete only after the external player reports that playback started.
 void RunMusicAutomaticCompletion() {
     const int before = g_failures;
-    std::printf("SCENARIO music_automatic_completion\\n");
+    std::printf("SCENARIO music_automatic_completion\n");
 
     ResetState();
     g_fake_unix = kJan1;
