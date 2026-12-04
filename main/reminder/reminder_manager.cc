@@ -1116,7 +1116,6 @@ bool ReminderManager::CompleteAutomaticAction(uint32_t id, std::string& out_erro
         out_error = "time-not-synced";
         return false;
     }
-    const ReminderTask original = *task;
     if (IsRecurring(task->type)) {
         const int64_t after = std::max(task->last_fired_unix, NowUnixSeconds());
         const int64_t next = ComputeNextTrigger(*task, after);
@@ -1136,7 +1135,9 @@ bool ReminderManager::CompleteAutomaticAction(uint32_t id, std::string& out_erro
     task->retry_count = 0;
     task->retry_not_before_ms = 0;
     if (!SaveLocked()) {
-        if (ReminderTask* current = FindLocked(id)) *current = original;
+        // The music action has already started. Keep the runtime transition so it cannot
+        // fire again in this boot; the durable kPlaying state will be re-armed after reboot.
+        ESP_LOGE(TAG, "Music reminder %u started but its completion state could not be persisted", id);
         out_error = "storage-full";
         return false;
     }
