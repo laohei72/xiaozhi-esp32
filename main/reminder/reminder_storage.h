@@ -14,6 +14,9 @@ bool IsReady();
 // from an I/O error. The caller validates the JSON payload.
 bool Read(std::string& data, bool& not_found);
 
+// Atomically writes the reminder tasks file without touching music history.
+bool WriteAtomically(const std::string& data);
+
 // Reads a separate application data file from the already-mounted reminders partition.
 // Only the dedicated music history filename is accepted by these generic helpers.
 bool ReadMusicHistory(std::string& data, bool& not_found);
