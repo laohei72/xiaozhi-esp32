@@ -81,8 +81,16 @@ void RegisterMusicTools() {
         "the conversation. The firmware closes the current voice session after that confirmation "
         "finishes and starts playback only after the channel is truly closed and the device reaches "
         "Idle. For a generic request to play a song, select one song from the returned list "
-        "immediately instead of asking the user to name a song. A newer play request replaces "
-        "the older pending selection. "
+        "A newer play request replaces the older pending selection. There is exactly ONE "
+        "pending-play slot, not a multi-song queue: while the device is busy, at most one "
+        "future song can be held, and each newer play request overwrites the previous pending "
+        "selection. The currently playing song is separate from this one pending slot. If "
+        "asked about queue capacity, say that only one pending song can be held; never describe "
+        "the queue as unlimited or as holding many songs. Repeat, loop, and specified play-count "
+        "playback are NOT implemented. If the user asks to play a song N times or continuously, "
+        "explain that the current version can play it once only. Never claim that multiple "
+        "repetitions have been scheduled, and do not simulate looping by repeatedly calling "
+        "this tool. "
         "For action=stop, any pending play request is cancelled as well as stopping active music. "
         "Do not tell the user the request failed merely because playback is waiting for Idle. "
         "A successful result means the operation was accepted, not that playback has completed. "
@@ -102,8 +110,9 @@ void RegisterMusicTools() {
         "Get the current music playback state, current song, and last confirmed resume offset. "
         "Use this when the user asks whether music is playing, paused, or stopped. The resume "
         "offset is a confirmed byte position saved after the audio output queue drains; it is "
-        "not a live elapsed-time counter.",
-        PropertyList(),
+        "not a live elapsed-time counter. The status may also report the single pending-play "
+        "slot; this is not a multi-song queue. This tool does not provide playback history. "
+        "Repeat/loop playback is not implemented.",        PropertyList(),
         [&app](const PropertyList&) -> ToolResult {
             std::string result;
             std::string error;
