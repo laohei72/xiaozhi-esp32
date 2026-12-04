@@ -315,11 +315,13 @@ PropertyList CreateProperties(bool text_required = true) {
                                   : Property("text", kPropertyTypeString, std::string());
     text.SetMaxLength(kMaxTextBytes);
     const int int_max = std::numeric_limits<int>::max();
+    Property song_id("song_id", kPropertyTypeString, std::string());
+    song_id.SetMaxLength(128);
     return PropertyList({
         text,
         Property("type", kPropertyTypeString, std::string("relative")),
         Property("action", kPropertyTypeString, std::string("speak")),
-        Property("song_id", kPropertyTypeString, std::string()),
+        song_id,
         Property("delay_seconds", kPropertyTypeInteger, 0, 0, 30 * 24 * 60 * 60),
         Property("trigger_unix", kPropertyTypeInteger, 0, 0, int_max),
         Property("hour", kPropertyTypeInteger, -1, -1, 23),
