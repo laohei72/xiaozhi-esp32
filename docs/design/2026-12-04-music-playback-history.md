@@ -145,3 +145,30 @@ Add a read-only MCP tool `self.music.history`:
 5. Reboot during an active track and confirm it is marked `interrupted_by_reboot`.
 6. Generate more than 100 records and confirm only the newest 100 remain.
 7. Compare reminder tasks before/after history writes and confirm they remain unchanged.
+
+
+## 实机验收补充（2026-12-04，后续结果覆盖上文“Not yet verified”状态）
+
+本节记录历史功能完成本地编译、烧录后的实际验证。早期“Not yet verified”段落保留为开发过程记录；当前验收状态以本节为准。
+
+### 已完成的验证
+
+- 用户本地 ESP-IDF 6.1.1 构建成功，固件已烧录到 ESP32-S3。
+- `self.music.history` 已注册，语音侧调用能够返回历史记录。
+- 正常播放完成的曲目能够记录为 `completed`。
+- 用户停止播放能够记录为 `stopped`。
+- 播放失败记录能够显示为 `failed`。
+- 重启时仍处于 active 的记录能够恢复为 `interrupted_by_reboot`；实际历史查询中已观察到该结果。
+- 音乐在唤醒对话、提醒流程中暂停并恢复时，沿用同一条逻辑播放记录，不因恢复另建一条记录。
+- 历史能够显示提醒中断、对话中断和用户手动暂停计数。
+- 实际查询返回7条记录，按最新优先展示歌曲标题和结果；查询完成后继续播放新曲并创建新历史记录。
+- 上述测试期间，音乐播放、语音唤醒和净水器后台重试能够并行运行。
+
+### 仍未完成的压力/故障验收
+
+- 超过100条记录时，是否始终只保留最新100条，尚未专门压测。
+- LittleFS 写入期间突然断电、文件系统损坏、存储空间耗尽等极端场景，尚未完整测试。
+- 尚未做逐条比对以证明大量音乐历史写入前后提醒任务文件字节级不变；代码采用独立文件和独立接口，实机提醒功能正常，但不将其等同于破坏性故障测试。
+- `interrupted_by_reboot` 已在历史中观察到，但不同断电时点和系统时间不可信时的时长估算边界仍待补测。
+
+因此，音乐历史的常规记录、查询、停止/完成/失败结果及重启中断恢复已通过基础实机验收；100条保留上限和极端存储故障恢复仍属于待验证项目。
