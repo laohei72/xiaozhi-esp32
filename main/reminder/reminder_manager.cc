@@ -20,6 +20,7 @@ namespace {
 
 constexpr size_t kMaxTasks = 16;
 constexpr size_t kMaxTextBytes = 120;
+constexpr size_t kMaxSongIdBytes = 128;
 constexpr int64_t kMinTrustedUnix = 1735689600;
 constexpr int64_t kLateGraceSeconds = 300;
 constexpr const char* kNvsNamespace = "reminder_tasks";
@@ -318,7 +319,8 @@ bool ParseStoredTask(const cJSON* item, ReminderTask& task) {
         if (!cJSON_IsString(stored_song_id)) return false;
         task.song_id = stored_song_id->valuestring != nullptr ? stored_song_id->valuestring : "";
     }
-    if ((task.action == ReminderAction::kPlayMusic && task.song_id.empty()) ||
+    if ((task.action == ReminderAction::kPlayMusic &&
+         (task.song_id.empty() || task.song_id.size() > kMaxSongIdBytes)) ||
         (task.action == ReminderAction::kSpeak && !task.song_id.empty())) {
         task.action = ReminderAction::kUnsupported;
     }
@@ -679,7 +681,8 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
         out_error = "text-too-long";
         return 0;
     }
-    if ((action == ReminderAction::kPlayMusic && song_id.empty()) ||
+    if ((action == ReminderAction::kPlayMusic &&
+         (song_id.empty() || song_id.size() > kMaxSongIdBytes)) ||
         (action == ReminderAction::kSpeak && !song_id.empty()) ||
         action == ReminderAction::kUnsupported) {
         out_error = "invalid-action";
