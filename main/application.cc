@@ -1786,7 +1786,15 @@ void Application::TryStartPendingMusic() {
             Schedule([this, id, playback_result]() { HandleMusicSessionFinished(id, playback_result); });
         });
     if (!started) {
-        ESP_LOGW(TAG, "Could not start pending music track %s; it remains queued", track.id.c_str());
+        ESP_LOGE(TAG, "Could not start planned music track %s; aborting playback plan", track.id.c_str());
+        music_plan_active_ = false;
+        music_plan_tracks_.clear();
+        music_plan_index_ = 0;
+        music_plan_completed_rounds_ = 0;
+        music_plan_repeat_count_ = 1;
+        music_plan_loop_ = false;
+        pending_music_play_.reset();
+        audio_service_.EnableWakeWordDetection(true);
         return;
     }
     pending_music_play_.reset();
