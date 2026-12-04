@@ -164,6 +164,7 @@ DRIVER_HEAD = r'''
 class ReminderManagerTestAdapter : public ::ReminderManager {
 public:
     using ::ReminderManager::ReminderManager;
+    using ::ReminderManager::CreateReminder;
 
     std::vector<ReminderTask> ListReminders(bool include_completed = true) const {
         return ::ReminderManager::ListReminders(include_completed);
@@ -315,6 +316,7 @@ void RunWeeklyRecurring();
 void RunPersistAndRestore();
 void RunInvalidInput();
 void RunStorageFailureRollback();
+void RunMusicAutomaticCompletion();
 
 }  // namespace
 '''
@@ -1198,6 +1200,8 @@ int main(int argc, char** argv) {
         RunInvalidInput();
     } else if (scenario == "storage_failure_rollback") {
         RunStorageFailureRollback();
+    } else if (scenario == "music_automatic_completion") {
+        RunMusicAutomaticCompletion();
     } else {
         std::printf("unknown scenario: %s\n", scenario.c_str());
         return 2;
@@ -1289,6 +1293,77 @@ void RunStorageFailureRollback() {
     Check(manager.ListReminders(false).empty(), "storage/all_active_tasks_completed", "");
     Check(manager.ListReminders(true).size() == 2, "storage/both_completed_in_history", "");
     Finish("storage_failure_rollback", before);
+}
+
+// 14. Music reminders complete only after the external player reports that playback started.
+void RunMusicAutomaticCompletion() {
+    const int before = g_failures;
+    std::printf("SCENARIO music_automatic_completion\\n");
+
+    ResetState();
+    g_fake_unix = kJan1;
+    ReminderManager one_shot;
+    std::string error;
+    const uint32_t id = one_shot.CreateReminder(
+        "七点播放卡农", ReminderType::kRelative, 1000, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, error,
+        ReminderAction::kPlayMusic, "canon");
+    Check(id == 1, "music/create", error);
+    auto tasks = one_shot.ListReminders(true);
+    Check(tasks.size() == 1 && tasks[0].action == ReminderAction::kPlayMusic &&
+              tasks[0].song_id == "canon",
+          "music/action_and_song_persisted", tasks.empty() ? "missing" : tasks[0].song_id);
+    g_fake_time_us = 2000ULL * 1000;
+    Check(one_shot.MarkDueTasks() == 1, "music/one_shot_due", "");
+    one_shot.MarkPlaying(id);
+    tasks = one_shot.ListReminders(true);
+    Check(tasks.size() == 1 && tasks[0].state == ReminderState::kPlaying,
+          "music/not_completed_before_player_started", tasks.empty() ? "missing" : StateOf(tasks[0]));
+    Check(one_shot.CompleteAutomaticAction(id, error), "music/completes_after_start", error);
+    tasks = one_shot.ListReminders(true);
+    Check(tasks.size() == 1 && tasks[0].state == ReminderState::kCompleted,
+          "music/one_shot_completed", tasks.empty() ? "missing" : StateOf(tasks[0]));
+    Check(!one_shot.CompleteAutomaticAction(id, error) && error == "invalid-state",
+          "music/duplicate_completion_rejected", error);
+
+    ResetState();
+    g_fake_unix = kJan1 + 8 * kHour;
+    ReminderManager daily;
+    const uint32_t daily_id = daily.CreateReminder(
+        "每天播放卡农", ReminderType::kDaily, 0, 0,
+        7, 0, -1, 0, 0, 0, 7, 0, 0, 0, 0, error,
+        ReminderAction::kPlayMusic, "canon");
+    Check(daily_id == 1, "music/daily_created", error);
+    g_fake_unix = kJan1 + 9 * kHour;
+    Check(daily.MarkDueTasks() == 1, "music/daily_due", "");
+    daily.MarkPlaying(daily_id);
+    Check(daily.CompleteAutomaticAction(daily_id, error), "music/daily_auto_complete", error);
+    tasks = daily.ListReminders(true);
+    Check(tasks.size() == 1 && tasks[0].state == ReminderState::kPending &&
+              tasks[0].recurring_active &&
+              tasks[0].trigger_unix == kJan1 + 86400 + 9 * kHour,
+          "music/daily_next_occurrence", tasks.empty() ? "missing" : StateOf(tasks[0]));
+
+    ResetState();
+    g_fake_unix = kJan1;
+    ReminderManager storage;
+    const uint32_t storage_id = storage.CreateReminder(
+        "存储失败测试", ReminderType::kRelative, 1000, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, error,
+        ReminderAction::kPlayMusic, "canon");
+    g_fake_time_us = 2000ULL * 1000;
+    Check(storage.MarkDueTasks() == 1, "music/storage_due", "");
+    storage.MarkPlaying(storage_id);
+    Settings::fail_writes = true;
+    Check(!storage.CompleteAutomaticAction(storage_id, error) && error == "storage-full",
+          "music/storage_failure_reported", error);
+    tasks = storage.ListReminders(true);
+    Check(tasks.size() == 1 && tasks[0].state == ReminderState::kPlaying,
+          "music/storage_failure_rolls_back", tasks.empty() ? "missing" : StateOf(tasks[0]));
+    Settings::fail_writes = false;
+    Check(storage.CompleteAutomaticAction(storage_id, error),
+          "music/storage_retry_succeeds", error);
+    Finish("music_automatic_completion", before);
 }
 
 }  // namespace
@@ -1429,6 +1504,9 @@ class ReminderManagerTest(unittest.TestCase):
 
     def test_nvs_failure_rolls_back_mutations_and_preserves_history(self):
         self._run("storage_failure_rollback")
+
+    def test_music_alarm_automatic_completion_and_recurring_schedule(self):
+        self._run("music_automatic_completion")
 
 
 class ReminderToolsCompileTest(unittest.TestCase):
