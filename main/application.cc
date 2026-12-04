@@ -501,8 +501,27 @@ void Application::Run() {
 
 void Application::HandleNetworkConnectedEvent() {
     ESP_LOGI(TAG, "Network connected");
-    // Keep purifier I/O on its own low-priority worker; never block the Application task.
+    // Keep purifier and music-library I/O on their own workers; never block the Application task.
     water_purifier_client_.Start();
+    if (!music_library_client_.IsFetching()) {
+        const bool started = music_library_client_.FetchAsync(
+            kMusicServerBaseUrl,
+            [this](bool success, const std::vector<MusicPlayer::Track>& songs,
+                   const std::string& error) {
+                Schedule([this, success, songs, error]() {
+                    if (success) {
+                        music_test_songs_ = songs;
+                        ESP_LOGI(TAG, "Music library ready: %u song(s)",
+                                 static_cast<unsigned>(music_test_songs_.size()));
+                    } else {
+                        ESP_LOGW(TAG, "Music library unavailable: %s", error.c_str());
+                    }
+                });
+            });
+        if (!started) {
+            ESP_LOGW(TAG, "Could not start background music-library refresh");
+        }
+    }
     auto state = GetDeviceState();
 
     if (state == kDeviceStateStarting || state == kDeviceStateWifiConfiguring) {
