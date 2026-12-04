@@ -178,6 +178,10 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
     cJSON_AddNumberToObject(item, "id", task.id);
     cJSON_AddStringToObject(item, "text", task.text.c_str());
     cJSON_AddStringToObject(item, "type", ReminderManager::TypeName(task.type));
+    cJSON_AddStringToObject(item, "action", ReminderManager::ActionName(task.action));
+    if (task.action == ReminderAction::kPlayMusic) {
+        cJSON_AddStringToObject(item, "song_id", task.song_id.c_str());
+    }
     cJSON_AddStringToObject(item, "state", ReminderManager::StateName(task.state));
     // Explain the operational meaning of each state to the model. In particular, "due" means
     // the trigger time has passed but the reminder has not been spoken yet; playback waits for
@@ -303,6 +307,8 @@ PropertyList CreateProperties(bool text_required = true) {
     return PropertyList({
         text,
         Property("type", kPropertyTypeString, std::string("relative")),
+        Property("action", kPropertyTypeString, std::string("speak")),
+        Property("song_id", kPropertyTypeString, std::string()),
         Property("delay_seconds", kPropertyTypeInteger, 0, 0, 30 * 24 * 60 * 60),
         Property("trigger_unix", kPropertyTypeInteger, 0, 0, int_max),
         Property("hour", kPropertyTypeInteger, -1, -1, 23),
@@ -336,14 +342,16 @@ PropertyList UpdateProperties() {
 
 }  // namespace
 
-void RegisterReminderTools(ReminderManager& manager) {
+void RegisterReminderTools(ReminderManager& manager, ReminderSongValidator validate_song) {
     auto& mcp_server = McpServer::GetInstance();
 
     mcp_server.AddTool(
         "self.reminders.create",
-        "Create a time reminder. The device speaks `text` out loud by itself when the reminder is "
-        "due, so write it as one natural spoken sentence (no emoji, at most 120 bytes, about 40 "
-        "Chinese characters).\n"
+        "Create a time reminder. By default the device speaks `text` when due. For a music alarm, "
+        "set action=play_music and provide song_id from self.music.list; the device speaks text "
+        "twice and then starts that exact library track. Never guess song_id.\n"
+        "The text is one natural spoken sentence (no emoji, at most 120 bytes, about 40 Chinese "
+        "characters).\n"
         "Choose the schedule with `type`:\n"
         "- relative: `delay_seconds` from now. The most reliable kind, and the right choice for "
         "every request phrased as a duration (\"in 30 minutes\", \"in 2 hours\").\n"
@@ -384,13 +392,31 @@ void RegisterReminderTools(ReminderManager& manager) {
                 return std::unexpected(ErrorText(error));
             }
             const std::string text = properties["text"].value<std::string>();
+            const std::string action_name = properties["action"].value<std::string>();
+            const std::string song_id = properties["song_id"].value<std::string>();
+            ReminderAction action;
+            if (action_name == "speak") {
+                action = ReminderAction::kSpeak;
+                if (!song_id.empty()) return std::unexpected("song_id is only valid when action=play_music");
+            } else if (action_name == "play_music") {
+                action = ReminderAction::kPlayMusic;
+                if (song_id.empty()) return std::unexpected("action=play_music requires song_id from self.music.list");
+                std::string validation_error;
+                if (!validate_song || !validate_song(song_id, validation_error)) {
+                    return std::unexpected(validation_error.empty()
+                        ? "Could not validate song_id; call self.music.list and retry."
+                        : validation_error);
+                }
+            } else {
+                return std::unexpected("action must be speak or play_music");
+            }
             const uint32_t id =
                 manager.CreateReminder(text, schedule.type, schedule.delay_ms, schedule.trigger_unix,
                                        schedule.hour, schedule.minute, schedule.day_offset,
                                        schedule.year, schedule.month, schedule.day,
                                        schedule.daily_hour, schedule.daily_minute,
                                        schedule.weekly_weekday, schedule.weekly_hour,
-                                       schedule.weekly_minute, error);
+                                       schedule.weekly_minute, error, action, song_id);
             if (id == 0) {
                 return std::unexpected(ErrorText(error));
             }
