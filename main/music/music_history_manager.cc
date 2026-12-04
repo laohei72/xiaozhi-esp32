@@ -4,6 +4,7 @@
 #include <ctime>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 #include <cJSON.h>
 #include <esp_log.h>
@@ -138,7 +139,7 @@ bool MusicHistoryManager::Load() {
         if (!cJSON_IsString(song_id) || song_id->valuestring == nullptr ||
             !cJSON_IsString(title) || title->valuestring == nullptr ||
             !cJSON_IsString(result) || result->valuestring == nullptr ||
-            id <= 0 || id >= UINT32_MAX) {
+            id <= 0 || id >= static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
             return false;
         }
         Record record;
@@ -153,7 +154,7 @@ bool MusicHistoryManager::Load() {
         record.segment_active = cJSON_IsTrue(cJSON_GetObjectItem(item, "segment_active"));
         record.segment_started_unix = JsonInt64(item, "segment_started_unix", 0);
         record.track_duration_ms = static_cast<uint32_t>(
-            std::min<uint64_t>(JsonUint64(item, "track_duration_ms", 0), UINT32_MAX));
+            std::min<uint64_t>(JsonUint64(item, "track_duration_ms", 0), std::numeric_limits<uint32_t>::max()));
         if (!IsValidResult(record.result) || record.song_id.empty() || record.title.empty()) {
             return false;
         }
