@@ -311,27 +311,33 @@ ToolResult DescribeTask(ReminderManager& manager, uint32_t id) {
 // |text_required| puts `text` on the schema's required list (create) instead of giving it a default
 // (update, where omitting it keeps the current text).
 PropertyList CreateProperties(bool text_required = true) {
+    // Build incrementally instead of a large initializer_list: Property contains
+    // several strings/variants/optionals and the aggregate temporary exceeded
+    // ESP-IDF's 1536-byte task stack-frame limit.
+    PropertyList properties;
+    const int int_max = std::numeric_limits<int>::max();
+
     Property text = text_required ? Property("text", kPropertyTypeString)
                                   : Property("text", kPropertyTypeString, std::string());
     text.SetMaxLength(kMaxTextBytes);
-    const int int_max = std::numeric_limits<int>::max();
+    properties.AddProperty(text);
+    properties.AddProperty(Property("type", kPropertyTypeString, std::string("relative")));
+    properties.AddProperty(Property("action", kPropertyTypeString, std::string("speak")));
+
     Property song_id("song_id", kPropertyTypeString, std::string());
     song_id.SetMaxLength(128);
-    return PropertyList({
-        text,
-        Property("type", kPropertyTypeString, std::string("relative")),
-        Property("action", kPropertyTypeString, std::string("speak")),
-        song_id,
-        Property("delay_seconds", kPropertyTypeInteger, 0, 0, 30 * 24 * 60 * 60),
-        Property("trigger_unix", kPropertyTypeInteger, 0, 0, int_max),
-        Property("hour", kPropertyTypeInteger, -1, -1, 23),
-        Property("minute", kPropertyTypeInteger, -1, -1, 59),
-        Property("day_offset", kPropertyTypeInteger, -1, -1, 2),
-        Property("year", kPropertyTypeInteger, 0, 0, 2100),
-        Property("month", kPropertyTypeInteger, 0, 0, 12),
-        Property("day", kPropertyTypeInteger, 0, 0, 31),
-        Property("weekday", kPropertyTypeInteger, 0, 0, 6),
-    });
+    properties.AddProperty(song_id);
+
+    properties.AddProperty(Property("delay_seconds", kPropertyTypeInteger, 0, 0, 30 * 24 * 60 * 60));
+    properties.AddProperty(Property("trigger_unix", kPropertyTypeInteger, 0, 0, int_max));
+    properties.AddProperty(Property("hour", kPropertyTypeInteger, -1, -1, 23));
+    properties.AddProperty(Property("minute", kPropertyTypeInteger, -1, -1, 59));
+    properties.AddProperty(Property("day_offset", kPropertyTypeInteger, -1, -1, 2));
+    properties.AddProperty(Property("year", kPropertyTypeInteger, 0, 0, 2100));
+    properties.AddProperty(Property("month", kPropertyTypeInteger, 0, 0, 12));
+    properties.AddProperty(Property("day", kPropertyTypeInteger, 0, 0, 31));
+    properties.AddProperty(Property("weekday", kPropertyTypeInteger, 0, 0, 6));
+    return properties;
 }
 
 // Update fields use sentinels so omitted values never overwrite the stored schedule.
