@@ -59,6 +59,7 @@ public:
         kTaskCreateFailed,
     };
 
+    using StartedCallback = std::function<void(uint32_t session_id, const Track& track)>;
     using FinishedCallback = std::function<void(uint32_t session_id, Result result)>;
 
     explicit MusicPlayer(AudioService& audio_service);
@@ -70,13 +71,13 @@ public:
     // Starts a new track from byte offset zero. The server base URL must include scheme,
     // host and optional port, for example "http://192.168.3.50:8765".
     bool Play(const std::string& server_base_url, const Track& track,
-              FinishedCallback finished_callback);
+              FinishedCallback finished_callback, StartedCallback started_callback = nullptr);
 
     // Requests a graceful pause. The callback fires only after the PCM output queue drains.
     bool Pause();
 
     // Resumes a previously paused track using HTTP Range at the last confirmed byte offset.
-    bool Resume(FinishedCallback finished_callback);
+    bool Resume(FinishedCallback finished_callback, StartedCallback started_callback = nullptr);
 
     // Stops the current track. Already queued PCM is drained before the stop is reported.
     bool Stop();
@@ -102,6 +103,7 @@ private:
     Track current_track_;
     uint64_t resume_offset_bytes_ = 0;
     FinishedCallback finished_callback_;
+    StartedCallback started_callback_;
 
     static void WorkerEntry(void* arg);
     void WorkerTask(uint32_t session_id);
