@@ -3,7 +3,7 @@
 - 日期：2026-12-03
 - 开发分支：`feature/music-playback`
 - 基线：v1.0 冻结提交 `5ba14ae1533561369ede7ec3431939cc87e8e5e9`
-- 状态：阶段 B 已实现独立 PCM 流播放器及异步曲库客户端；代码已提交，等待本地编译验证；尚未接入 Application/MCP，也未进行实机验证
+- 状态：独立 PCM 流播放器、异步曲库客户端、PC HTTP 曲库服务及串口播放链路已完成实机基础验证；MCP 曲库/控制接口与待播放排队逻辑已提交，等待本地编译和实机验收
 
 ## 1. 目标与范围
 
@@ -438,13 +438,13 @@ Application 持有 MusicPlayer 与 MusicLibraryClient。串口 REPL 只调用 Ap
 当前尚未完成本地 ESP-IDF 编译和 ESP32 实机播放验收。该串口入口用于先验证曲库读取、连续 PCM 播放、暂停排空和 Range 续播；MCP 音乐工具、Next/队列以及更完整的 AudioSource owner 状态机仍属于后续阶段。
 
 
-## 13. MCP 音乐工具首轮接入（2026-12-04）
+## 13. MCP 音乐工具与待播放排队（2026-12-04）
 
 当前分支新增三个模型可见 MCP 工具：
 
 - `self.music.list`：返回曲库歌曲 ID、标题和时长。
 - `self.music.control`：支持 `play`、`pause`、`resume`、`stop`。
-- `self.music.status`：返回播放器状态、当前曲目和最后确认的续播字节偏移。
+- `self.music.status`：返回播放器状态、当前曲目和最后确认的续播字节偏移；额外报告待播放请求及曲目信息。
 
 实现文件：
 
@@ -455,12 +455,14 @@ Application 持有 MusicPlayer 与 MusicLibraryClient。串口 REPL 只调用 Ap
 
 线程与执行约束：
 
-- 当前 `McpServer::DoToolCall()` 已将工具回调安排到 Application 主任务，因此 MCP 工具回调在主任务执行。
-- MCP 工具通过 Application 入口操作播放器；播放器 worker 仍只负责 HTTP/PCM 工作。
-- 网络连接事件触发一次后台曲库预加载，使用 `MusicLibraryClient::FetchAsync()`；下载与 JSON 解析始终在独立 worker 执行，完成回调通过 `Application::Schedule()` 更新主任务中的曲库缓存。若用户在预加载完成前调用 `self.music.list`，工具返回 `status=loading`，稍后再次调用即可取得列表。若缓存为空，list 也会尝试启动一次异步读取。
+- `McpServer::DoToolCall()` 将工具回调安排到 Application 主任务；播放器 worker 仍只负责 HTTP/PCM 工作。
+- 网络连接事件触发一次后台曲库预加载，下载与 JSON 解析始终在独立 worker 执行，完成回调通过 `Application::Schedule()` 更新主任务中的曲库缓存。若用户在预加载完成前调用 `self.music.list`，工具返回 `status=loading`，稍后再次调用即可取得列表。
 - 播放必须使用 list 返回的精确 `song_id`；固件不根据模型猜测或拼接 ID。
-- 播放/续播请求仍复用现有串口测试入口的 Application 调度路径，保留原有忙碌状态检查和音频仲裁。
-- 用户主动 pause/stop 会清除自动续播意图；提醒/对话自动暂停和恢复逻辑不变。
+- `play` 校验精确 song_id 后保存到 Application 的单项 `pending_music_play_`；新请求覆盖旧待播放选择，不积累队列。
+- `play` 在 Speaking、Listening、通知或提醒期间仍可接受，但不会直接启动播放器；音乐只在设备真正进入 `kDeviceStateIdle` 后尝试启动。
+- Idle 启动前再次检查提醒优先级及通知、PCM TTS、提醒回应等状态；若有到期提醒，先交给提醒流程，音乐请求继续保留。
+- `HandleReminderTick()` 在空闲且没有待处理提醒时也会重试待播放请求，避免播放器短暂启动失败后请求永久滞留。
+- `stop` 显式清除待播放请求；若没有活动音乐但存在待播放请求，仍视为成功取消。用户主动 pause/stop 继续清除自动续播意图；提醒/对话自动暂停和恢复逻辑不变。
 - 当前 `self.music.control` 尚未实现 `next`。下一阶段需要先实现切歌时的排空、曲目切换和自动暂停期间更新待恢复曲目的语义，不能用立即启动第二个 PCM 会话的方式绕过队列排空。
 
-本次代码只完成 MCP 接口接入，尚未经过用户本地 ESP-IDF 编译和设备端 MCP 实测。编译、工具清单注册数量、曲库首次加载/再次查询、自然语言选歌、暂停/续播/停止及与提醒/对话共存测试通过前，不视为交付完成。
+本轮待播放排队修复尚未经过用户本地 ESP-IDF 编译和设备端实测。必须验证：对话期间接受播放、Idle 后启动、排队期间提醒优先插播、提醒回应结束后启动、连续 play 覆盖、stop 取消排队，以及原有暂停/续播/唤醒词打断流程未回归，方可视为交付完成。
