@@ -9,6 +9,7 @@
 
 class MusicHistoryManager {
 public:
+    enum class PauseReason { kNone, kReminder, kConversation, kUser };
     static constexpr size_t kMaxRecords = 100;
 
     struct Record {
@@ -18,6 +19,9 @@ public:
         int64_t started_at = 0;
         int64_t ended_at = 0;
         uint64_t duration_ms = 0;
+        uint32_t reminder_interruptions = 0;
+        uint32_t conversation_interruptions = 0;
+        uint32_t user_pauses = 0;
         std::string result = "active";
         bool active = false;
         bool segment_active = false;
@@ -36,7 +40,7 @@ public:
     // Called after PCM playback has actually started, on the Application main task.
     // A resumed track reopens its existing logical record rather than adding a new one.
     void OnPlaybackStarted(const MusicPlayer::Track& track, int64_t now_unix,
-                           uint64_t now_monotonic_ms);
+                           uint64_t now_monotonic_ms, PauseReason pause_reason = PauseReason::kNone);
 
     // kPaused closes only the current audible segment. Terminal results close the record.
     void OnPlaybackFinished(const MusicPlayer::Track& track, MusicPlayer::Result result,
