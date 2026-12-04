@@ -436,3 +436,31 @@ Application 持有 MusicPlayer 与 MusicLibraryClient。串口 REPL 只调用 Ap
 服务器地址当前固定为本轮已验证的家庭局域网地址 `192.168.3.180:8765`。如电脑 DHCP 地址改变，需要同步修改 `kMusicServerBaseUrl` 后重新编译。
 
 当前尚未完成本地 ESP-IDF 编译和 ESP32 实机播放验收。该串口入口用于先验证曲库读取、连续 PCM 播放、暂停排空和 Range 续播；MCP 音乐工具、Next/队列以及更完整的 AudioSource owner 状态机仍属于后续阶段。
+
+
+## 13. MCP 音乐工具首轮接入（2026-12-04）
+
+当前分支新增三个模型可见 MCP 工具：
+
+- `self.music.list`：返回曲库歌曲 ID、标题和时长。
+- `self.music.control`：支持 `play`、`pause`、`resume`、`stop`。
+- `self.music.status`：返回播放器状态、当前曲目和最后确认的续播字节偏移。
+
+实现文件：
+
+- `main/music/music_tools.h`
+- `main/music/music_tools.cc`
+- `main/application.h/.cc`
+- `main/CMakeLists.txt`
+
+线程与执行约束：
+
+- 当前 `McpServer::DoToolCall()` 已将工具回调安排到 Application 主任务，因此 MCP 工具回调在主任务执行。
+- MCP 工具通过 Application 入口操作播放器；播放器 worker 仍只负责 HTTP/PCM 工作。
+- `self.music.list` 首次调用时启动 `MusicLibraryClient::FetchAsync()`，立即返回 `status=loading`；下载与 JSON 解析仍在独立 worker 执行。完成回调通过 `Application::Schedule()` 更新主任务中的曲库缓存。随后再次调用 list 返回 `status=ready` 和歌曲数组。
+- 播放必须使用 list 返回的精确 `song_id`；固件不根据模型猜测或拼接 ID。
+- 播放/续播请求仍复用现有串口测试入口的 Application 调度路径，保留原有忙碌状态检查和音频仲裁。
+- 用户主动 pause/stop 会清除自动续播意图；提醒/对话自动暂停和恢复逻辑不变。
+- 当前 `self.music.control` 尚未实现 `next`。下一阶段需要先实现切歌时的排空、曲目切换和自动暂停期间更新待恢复曲目的语义，不能用立即启动第二个 PCM 会话的方式绕过队列排空。
+
+本次代码只完成 MCP 接口接入，尚未经过用户本地 ESP-IDF 编译和设备端 MCP 实测。编译、工具清单注册数量、曲库首次加载/再次查询、自然语言选歌、暂停/续播/停止及与提醒/对话共存测试通过前，不视为交付完成。
