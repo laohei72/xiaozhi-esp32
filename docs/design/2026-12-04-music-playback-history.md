@@ -123,7 +123,7 @@ Add a read-only MCP tool `self.music.history`:
 - Added MusicPlayer start callbacks for both Play and Resume. They fire only after HTTP validation and successful `BeginPcmPlayback()`.
 - Added Application-main-task event handling for start, pause, completion, stop, failure, and replacement. Worker callbacks only schedule data into the main task.
 - Pause/resume segments contribute to one logical record. The duration counter excludes paused time and is capped at the track's declared duration.
-- History records include reminder interruption, voice-conversation interruption, and manual-pause counters. These events do not set a terminal result.
+- History records include separate counts for reminder interruptions, voice-conversation interruptions, and manual pauses. These events do not set a terminal result.
 - Added recovery of unfinished records as `interrupted_by_reboot`; when trusted wall time is available, the final active segment is estimated and capped by track duration.
 - Added zero-duration `failed` records for HTTP/audio failures that occur before PCM playback begins.
 - Added `self.music.history` (newest first, default 20, maximum 100) and interruption counters in its response.
