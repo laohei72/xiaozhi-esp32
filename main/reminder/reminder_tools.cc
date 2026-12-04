@@ -206,7 +206,9 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
             state_description = "The reminder has been spoken and is waiting for the user's response.";
             break;
         case ReminderState::kPaused:
-            state_description = "The response session ended before the reminder was resolved; it is paused and waiting for the user to handle it.";
+            state_description = task.action == ReminderAction::kUnsupported
+                ? "This reminder uses an unsupported action on this firmware. It was safely paused and will not execute."
+                : "The response session ended before the reminder was resolved; it is paused and waiting for the user to handle it.";
             break;
         case ReminderState::kCompleted:
             state_description = "The reminder has been completed.";
@@ -235,7 +237,9 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
             state_text = "已经播报，正在等待用户回应确认";
             break;
         case ReminderState::kPaused:
-            state_text = "已经播报，但回应会话已结束，暂停等待用户处理";
+            state_text = task.action == ReminderAction::kUnsupported
+                ? "提醒动作暂不支持，已安全暂停"
+                : "已经播报，但回应会话已结束，暂停等待用户处理";
             break;
         case ReminderState::kCompleted:
             state_text = "已完成";
