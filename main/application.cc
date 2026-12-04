@@ -2728,17 +2728,23 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
                 ESP_LOGI(TAG, "Music alarm PCM playback started: reminder=%lu session=%lu song=%s",
                          static_cast<unsigned long>(reminder_id),
                          static_cast<unsigned long>(session_id), track_copy.id.c_str());
-                music_alarm_started_ = true;
                 std::string completion_error;
                 if (!reminder_manager_.CompleteAutomaticAction(reminder_id, completion_error)) {
+                    if (completion_error == "not-found" || completion_error == "invalid-state") {
+                        ESP_LOGW(TAG, "Music alarm %lu was cancelled or changed before playback start; stopping its track",
+                                 static_cast<unsigned long>(reminder_id));
+                        music_player_.Stop();
+                        return;
+                    }
                     ESP_LOGE(TAG, "Music alarm %lu started but reminder completion was not persisted: %s",
                              static_cast<unsigned long>(reminder_id), completion_error.c_str());
-                    // The manager rolls back to kPlaying on a storage failure. Keep it
+                    // The manager rolls back to kPlaying on a storage/time failure. Keep it
                     // claimed for this boot to avoid interrupting an already-started song
                     // with an immediate duplicate attempt. Boot recovery rearms kPlaying.
                     reminder_retry_not_before_ms_ =
                         NowMonotonicMs() + kReminderRetryDelayMs;
                 }
+                music_alarm_started_ = true;
             });
         });
     if (!accepted) {
