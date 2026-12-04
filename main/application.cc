@@ -1789,6 +1789,173 @@ void Application::MusicStatusTest() {
     });
 }
 
+
+bool Application::MusicMcpList(std::string& result, std::string& error) {
+    if (music_test_songs_.empty()) {
+        if (!music_library_client_.IsFetching()) {
+            const bool started = music_library_client_.FetchAsync(
+                kMusicServerBaseUrl,
+                [this](bool success, const std::vector<MusicPlayer::Track>& songs,
+                       const std::string& fetch_error) {
+                    Schedule([this, success, songs, fetch_error]() {
+                        if (success) {
+                            music_test_songs_ = songs;
+                            ESP_LOGI(TAG, "MCP music library ready: %u song(s)",
+                                     static_cast<unsigned>(music_test_songs_.size()));
+                        } else {
+                            ESP_LOGW(TAG, "MCP music library refresh failed: %s",
+                                     fetch_error.c_str());
+                        }
+                    });
+                });
+            if (!started && !music_library_client_.IsFetching()) {
+                error = "无法启动曲库读取任务，请稍后重试。";
+                return false;
+            }
+        }
+
+        CJsonUniquePtr root(cJSON_CreateObject());
+        if (!root) {
+            error = "无法创建曲库响应。";
+            return false;
+        }
+        cJSON_AddStringToObject(root.get(), "status", "loading");
+        cJSON_AddStringToObject(root.get(), "message",
+                                "曲库正在读取，请稍后再次调用 self.music.list。");
+        CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
+        if (!encoded) {
+            error = "无法编码曲库响应。";
+            return false;
+        }
+        result = encoded.get();
+        return true;
+    }
+
+    CJsonUniquePtr root(cJSON_CreateObject());
+    CJsonUniquePtr songs(cJSON_CreateArray());
+    if (!root || !songs) {
+        error = "无法创建曲库响应。";
+        return false;
+    }
+    cJSON_AddStringToObject(root.get(), "status", "ready");
+    cJSON_AddNumberToObject(root.get(), "count",
+                             static_cast<double>(music_test_songs_.size()));
+    for (const auto& track : music_test_songs_) {
+        CJsonUniquePtr item(cJSON_CreateObject());
+        if (!item) {
+            error = "曲库响应内存不足。";
+            return false;
+        }
+        cJSON_AddStringToObject(item.get(), "id", track.id.c_str());
+        cJSON_AddStringToObject(item.get(), "title", track.title.c_str());
+        cJSON_AddNumberToObject(item.get(), "duration_ms",
+                                static_cast<double>(track.duration_ms));
+        cJSON_AddItemToArray(songs.get(), item.release());
+    }
+    cJSON_AddItemToObject(root.get(), "songs", songs.release());
+    CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
+    if (!encoded) {
+        error = "无法编码曲库响应。";
+        return false;
+    }
+    result = encoded.get();
+    return true;
+}
+
+bool Application::MusicMcpControl(const std::string& action, const std::string& song_id,
+                                 std::string& result, std::string& error) {
+    if (action == "play") {
+        if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+            pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+            pending_music_reminder_.has_value() || reminder_response_listening_ ||
+            reminder_repeat_task_.has_value()) {
+            error = "设备当前忙碌，不能开始新歌曲。请等对话或提醒结束后重试。";
+            return false;
+        }
+        if (music_test_songs_.empty()) {
+            error = "曲库尚未加载，请先调用 self.music.list，等曲库读取完成后再播放。";
+            return false;
+        }
+        if (song_id.empty()) {
+            error = "action=play 时必须提供曲库返回的 song_id。";
+            return false;
+        }
+        const auto it = std::find_if(
+            music_test_songs_.begin(), music_test_songs_.end(),
+            [&song_id](const MusicPlayer::Track& track) { return track.id == song_id; });
+        if (it == music_test_songs_.end()) {
+            error = "song_id 不在当前曲库中。请先调用 self.music.list 获取有效歌曲 ID。";
+            return false;
+        }
+        const size_t index = static_cast<size_t>(std::distance(music_test_songs_.begin(), it)) + 1;
+        MusicPlayTest(index);
+        result = R"({"accepted":true,"action":"play","message":"已接受播放请求。"})";
+        return true;
+    }
+    if (action == "pause") {
+        if (!music_player_.Pause()) {
+            error = "当前没有正在播放或可暂停的音乐。";
+            return false;
+        }
+        music_resume_after_interruption_ = false;
+        result = R"({"accepted":true,"action":"pause","message":"已请求暂停，等待音频队列排空并保存续播位置。"})";
+        return true;
+    }
+    if (action == "resume") {
+        if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+            pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+            pending_music_reminder_.has_value() || reminder_response_listening_ ||
+            reminder_repeat_task_.has_value()) {
+            error = "设备当前忙碌，不能恢复音乐。请等对话或提醒结束后重试。";
+            return false;
+        }
+        music_resume_after_interruption_ = false;
+        MusicResumeTest();
+        result = R"({"accepted":true,"action":"resume","message":"已接受续播请求。"})";
+        return true;
+    }
+    if (action == "stop") {
+        if (!music_player_.Stop()) {
+            error = "当前没有正在播放的音乐。";
+            return false;
+        }
+        music_resume_after_interruption_ = false;
+        result = R"({"accepted":true,"action":"stop","message":"已请求停止音乐。"})";
+        return true;
+    }
+    error = "不支持的 action。当前支持 play、pause、resume、stop。";
+    return false;
+}
+
+bool Application::MusicMcpStatus(std::string& result, std::string& error) const {
+    CJsonUniquePtr root(cJSON_CreateObject());
+    if (!root) {
+        error = "无法创建音乐状态响应。";
+        return false;
+    }
+    const auto state = music_player_.GetState();
+    const auto track = music_player_.GetCurrentTrack();
+    cJSON_AddStringToObject(root.get(), "state", MusicPlayer::GetStateName(state));
+    cJSON_AddBoolToObject(root.get(), "busy", music_player_.IsBusy());
+    cJSON_AddNumberToObject(root.get(), "resume_offset_bytes",
+                            static_cast<double>(music_player_.GetResumeOffsetBytes()));
+    if (!track.id.empty()) {
+        cJSON_AddStringToObject(root.get(), "song_id", track.id.c_str());
+        cJSON_AddStringToObject(root.get(), "title", track.title.c_str());
+        cJSON_AddNumberToObject(root.get(), "duration_ms",
+                                static_cast<double>(track.duration_ms));
+        cJSON_AddNumberToObject(root.get(), "size_bytes",
+                                static_cast<double>(track.size_bytes));
+    }
+    CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
+    if (!encoded) {
+        error = "无法编码音乐状态响应。";
+        return false;
+    }
+    result = encoded.get();
+    return true;
+}
+
 void Application::StartPcmTtsTest(bool use_azure) {
     Schedule([this, use_azure]() {
         if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
