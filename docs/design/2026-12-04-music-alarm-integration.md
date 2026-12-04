@@ -228,3 +228,97 @@ due task
 
 ---
 本设计文档仅定义方案。未授权或未执行固件代码修改、构建、烧录及 NVS/LittleFS 擦除。
+
+
+## 13. 第二轮源码核查结果（2026-12-04）
+
+本节根据设计基线分支的实际源码和现有 host tests 补充。仍为设计审查，不代表已实现。
+
+### 13.1 自动完成接口：确认需要新增
+
+当前 `ReminderManager::OnPlaybackFinished(id, kSuccess)` 固定将 `kPlaying` 转为 `kAwaitingResponse`；`ResolveReminderResponse()` 才会把一次性任务置为 `kCompleted`，或计算每日/每周下一次时间。
+
+建议新增专用方法，例如 `CompleteAutomaticAction(id, out_error)`：
+- 只允许目标任务处于 `kPlaying`，防止重复完成或错误状态推进。
+- 一次性任务置为 `kCompleted`，清理重试字段。
+- 每日/每周任务复用 `ComputeNextTrigger()`，使用 `max(last_fired_unix, NowUnixSeconds())` 计算下一次，更新为 `kPending` 并保持 `recurring_active=true`。
+- 在修改前保存原任务副本；`SaveLocked()` 失败时恢复原任务并返回 `storage-full`。
+- 不经过 `kAwaitingResponse`，不占用用户回应通道。
+- 不改变普通提醒现有 `OnPlaybackFinished()` 和 `ResolveReminderResponse()`。
+
+### 13.2 音乐启动成功判据：确认必须等 StartedCallback
+
+`MusicPlayer::Play()` 在主任务内同步返回的 bool 只表示参数通过、播放器不忙且 worker task 创建成功；此时播放器状态进入 `kOpening`。之后仍可能出现 HTTP、响应头、PCM 初始化或写音频失败。
+
+`MusicPlayer::WorkerTask()` 在 `AudioService::BeginPcmPlayback()` 成功后才把状态改为 `kPlaying` 并触发 `StartedCallback`。因此：
+- `Play()==false`：立即走提醒播放失败/退避。
+- `Play()==true`：只表示已提交启动请求，不得完成提醒。
+- StartedCallback 到达 Application 主任务后，才调用自动完成接口。
+- 如果 worker 在 StartedCallback 之前失败，FinishedCallback 的失败结果应让该音乐闹钟回到可重试状态。
+- StartedCallback 和 FinishedCallback 都从 worker 线程通过 `Schedule()` 回到主任务；需要保证同一 session 的事件顺序和 reminder_id/track_id 匹配，避免旧回调完成新任务。
+
+注意：StartedCallback 表示 PCM 播放会话已经建立，不等同于整首歌曲播放完成；这正是闹钟动作应采用的成功定义。
+
+### 13.3 周期提醒：计算逻辑可复用，调用入口不能复用原回应接口
+
+`ResolveReminderResponse()` 的周期推进分支已经具备原子保存与失败回滚，可作为实现模板。音乐闹钟应由新自动完成接口复用 `ComputeNextTrigger()`，而不是伪造用户回应或把任务临时改为 awaiting_response。
+
+`last_fired_unix` 在 `MarkPlaying()` 时记录，下一次时间应晚于本次触发；使用当前时间与 last_fired 的较大值，可避免任务延迟处理后把下一次排到过去。
+
+### 13.4 音乐正在播放：首版建议“闹钟曲目接管，不自动恢复旧曲”
+
+现有到期提醒处理会先暂停当前音乐，等音乐 worker drain 后才播放 Ding/TTS。暂停完成后，`MusicPlayer` 保存当前曲目与 PCM byte offset；但 `MusicPlayer::Play()` 可以在 paused 状态接受新曲目，并覆盖播放器当前曲目与续播 offset。当前没有可保存/恢复另一首旧曲目的 snapshot API。
+
+音乐历史管理器的 `OnPlaybackStarted()` 在新曲目 ID 不同且上一条记录仍 active 时，会将上一条历史标记为 `replaced`。因此首版最稳妥的策略是：
+- 到期时仍按现有规则暂停正在播放的旧曲。
+- 音乐闹钟的指定曲目开始时，清除 `music_resume_after_interruption_`，明确不自动恢复被闹钟替换的旧曲。
+- 新曲启动回调会让历史管理器把旧曲标为 `replaced`，并为闹钟歌曲建立正常历史记录。
+- 用户手动 stop 仍然优先，不得触发自动恢复。
+
+如果产品要求闹钟歌曲结束后恢复旧曲，需要单独设计 MusicPlayer 的 playback snapshot / resume-from-offset API，并做专门的状态与历史测试；不应在首版偷偷复用现有单曲续播标志。
+
+### 13.5 重启与“恰好一次”：只能保证可恢复，不能保证严格 exactly-once
+
+`MarkPlaying()` 在 Ding/TTS 开始前将状态持久化为 playing；启动时 `ReminderManager::Init()` 会把 playing 恢复为 due。音乐启动回调到达后再持久化自动完成，中间存在设备突然断电的窗口。
+
+跨 LittleFS 状态写入与 I2S/PCM 音频输出没有共同事务，因此无法保证严格 exactly-once。首版采用 at-least-once：
+- 播放前持久化 playing，确保未执行的任务不会丢失。
+- PCM StartedCallback 后持久化完成/周期推进。
+- 如果在实际开始播放后、完成状态持久化前断电，重启后允许该次音乐闹钟再次触发。
+- 日志记录 reminder_id、song_id、session_id，便于识别重复触发。
+- 不应提前在音乐启动请求排队时标记完成，否则启动失败会丢失闹钟。
+
+### 13.6 JSON 兼容与回滚：新固件兼容旧任务，旧固件回滚不保留新字段
+
+当前存储 JSON version 为 1。解析器只读取已知字段，缺少字段会使用默认值；序列化器只写出已知字段。
+- 新固件给旧任务补默认 `action=speak`，可保持旧任务兼容。
+- 若新固件把 `action` / `song_id` 写进 version 1 JSON，旧固件解析时会忽略未知字段；一旦旧固件再次保存任务文件，会把未知字段丢掉。
+- 因此“旧固件读取新文件”不代表“回滚后数据安全”。创建音乐闹钟后，回退到不支持音乐动作的固件可能使任务退化为普通提醒。
+- 首版发布说明必须明确这一回滚限制；不擦除 LittleFS，不改变分区。
+- 解析时遇到未知 action 或缺少 song_id，必须拒绝该音乐动作/隔离任务并记录错误，不能静默退化为普通提醒。
+- 如果未来需要支持任意新旧固件双向回滚，需另行设计独立兼容存储协议；本次不扩展。
+
+### 13.7 曲库与 MCP 注册耦合
+
+当前 `RegisterReminderTools()` 只接收 `ReminderManager&`，而 `RegisterMusicTools()` 单独注册音乐工具；`Application::MusicMcpList()` 负责异步加载曲库并填充 Application 缓存。创建音乐闹钟需要真实 song_id 校验，因此不能仅在 ReminderManager 内完成。
+
+实施时建议由 Application 提供一个窄的歌曲查找/验证回调，注入 ReminderTools；或者将音乐闹钟创建工具注册为 Application 方法。不要让 ReminderManager 直接依赖 MusicLibraryClient、HTTP 或 Application。若曲库正在加载，应返回 loading 并要求 MCP 再次查询；不得猜测 ID。到期时应重新确认曲库元数据仍可用，不能把缓存缺失当作歌曲不存在。
+
+### 13.8 现有 host tests 可复用
+
+仓库已有 `scripts/tests/test_reminder_manager.py`：
+- 将生产 `reminder_manager.cc` 原样编译到 host stub 环境。
+- 使用可控单调时钟/墙上时钟检查调度、到期、回应、每日/每周周期、重启恢复和存储失败回滚。
+- 已有测试覆盖 `playing` 重启后恢复为 `due`、周期提醒下一次时间和保存失败回滚。
+
+目前未发现针对 `MusicPlayer` / Application 音乐闹钟交叉流程的 host 测试。实施阶段应扩展 ReminderManager host 测试，覆盖自动完成、周期自动推进、重复调用拒绝和存储失败回滚；另增加可测试的 Application 音乐闹钟状态逻辑，覆盖 Play 接受但 StartedCallback 前失败、StartedCallback 后自动完成、旧 session 回调、音乐正在播放时接管等情况。
+
+## 14. 修订后的首版行为约定
+
+根据源码限制，首版建议明确采用以下行为：
+1. 音乐闹钟到期时，现有音乐先暂停；闹钟曲目启动后接管播放器，旧曲不自动恢复，并在音乐历史中标记为 `replaced`。
+2. 只有音乐播放器 StartedCallback 确认 PCM session 建立后，提醒才自动完成/推进周期时间。
+3. 播放器启动失败时提醒仍可重试；不会因 `Play()` 返回 true 就误完成。
+4. 设备在音乐已经开始、自动完成尚未持久化的极短窗口断电，允许重启后再次触发；这是 at-least-once 的明确取舍。
+5. 创建音乐闹钟前必须通过当前曲库取得并校验准确 song_id；到期执行仍需验证歌曲元数据。
+6. 普通提醒继续走原回应确认流程，所有现有提醒、音乐计划、音乐历史、净水器功能保持原样。
