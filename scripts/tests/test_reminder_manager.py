@@ -1383,11 +1383,16 @@ void RunMusicAutomaticCompletion() {
     Check(!storage.CompleteAutomaticAction(storage_id, error) && error == "storage-full",
           "music/storage_failure_reported", error);
     tasks = storage.ListReminders(true);
-    Check(tasks.size() == 1 && tasks[0].state == ReminderState::kPlaying,
-          "music/storage_failure_rolls_back", tasks.empty() ? "missing" : StateOf(tasks[0]));
+    Check(tasks.size() == 1 && tasks[0].state == ReminderState::kCompleted,
+          "music/runtime_completion_retained", tasks.empty() ? "missing" : StateOf(tasks[0]));
+    Check(ReminderStorage::g_test_file.find("\\"state\\":\\"playing\\"") != std::string::npos,
+          "music/durable_playing_state_survives_failed_write", "");
     Settings::fail_writes = false;
-    Check(storage.CompleteAutomaticAction(storage_id, error),
-          "music/storage_retry_succeeds", error);
+    ReminderManager rebooted;
+    rebooted.Init();
+    tasks = rebooted.ListReminders(true);
+    Check(tasks.size() == 1 && tasks[0].state == ReminderState::kDue,
+          "music/reboot_rearms_unpersisted_completion", tasks.empty() ? "missing" : StateOf(tasks[0]));
     ResetState();
     ReminderStorage::g_test_file =
         R"({"version":1,"tasks":[{"id":1,"text":"未来动作","type":"relative","state":"pending","trigger_ms":1000,"action":"future_action"}]})";
