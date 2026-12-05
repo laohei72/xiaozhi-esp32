@@ -2085,9 +2085,9 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
         return true;
     }
 
-    // Consume this fresh snapshot exactly once. The next explicit list request
-    // starts another HTTP fetch, so deleted/added server songs are reflected.
-    music_library_list_ready_for_mcp_ = false;
+    // Keep the last successful snapshot available for subsequent MCP calls.
+    // Starting a new async fetch on every list request caused later workflows
+    // (especially scheduled music) to receive "loading" instead of song IDs.
 
     CJsonUniquePtr root(cJSON_CreateObject());
     CJsonUniquePtr songs(cJSON_CreateArray());
