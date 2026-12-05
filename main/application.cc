@@ -1718,6 +1718,9 @@ void Application::MusicFetchTest() {
                         return;
                     }
                     music_test_songs_ = songs;
+                    music_library_list_ready_for_mcp_ = true;
+                    music_library_retry_not_before_ms_ = 0;
+                    music_library_last_error_.clear();
                     std::printf("曲库读取成功，共 %u 首歌曲：\r\n",
                                 static_cast<unsigned>(music_test_songs_.size()));
                     for (size_t i = 0; i < music_test_songs_.size(); ++i) {
@@ -2648,6 +2651,9 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
                 Schedule([this, success, songs, fetch_error]() {
                     if (success) {
                         music_test_songs_ = songs;
+                        music_library_list_ready_for_mcp_ = true;
+                        music_library_retry_not_before_ms_ = 0;
+                        music_library_last_error_.clear();
                         ESP_LOGI(TAG, "Music alarm library loaded: %u song(s)",
                                  static_cast<unsigned>(music_test_songs_.size()));
                         if (pending_music_alarm_) {
