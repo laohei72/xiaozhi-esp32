@@ -18,6 +18,11 @@ class MusicLibraryMcpContractTest(unittest.TestCase):
         self.assertNotIn("music_library_list_ready_for_mcp_ = false", method)
         self.assertIn('cJSON_AddStringToObject(root.get(), "status", "ready")', method)
 
+    def test_all_successful_fetch_paths_publish_the_shared_snapshot(self):
+        source = (ROOT / "main" / "application.cc").read_text(encoding="utf-8")
+        self.assertIn("music_test_songs_ = songs;\\n                    music_library_list_ready_for_mcp_ = true;", source)
+        self.assertGreaterEqual(source.count("music_library_list_ready_for_mcp_ = true;"), 3)
+
     def test_music_list_loading_guidance_retries_once_in_same_request(self):
         source = (ROOT / "main" / "music" / "music_tools.cc").read_text(encoding="utf-8")
         self.assertIn("Retry self.music.list once within the same user request", source)
