@@ -116,6 +116,9 @@ public:
     // Copies the lowest-id due task into out. Read-only: only MarkPlaying() moves it to kPlaying,
     // so a failed playback start leaves the task due for the next tick.
     bool TakeNextDueTask(ReminderTask& out);
+    // Claims a due play_music task scheduled alongside an awaiting spoken reminder.
+    // Relative schedules may differ by a few seconds because the model creates two tool calls.
+    bool TakeDueMusicFollowup(ReminderTask& out);
 
     // kDue -> kPlaying, recording last_fired_unix.
     void MarkPlaying(uint32_t id);
