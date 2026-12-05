@@ -322,7 +322,7 @@ PropertyList CreateProperties(bool text_required = true) {
     text.SetMaxLength(kMaxTextBytes);
     properties.AddProperty(text);
     properties.AddProperty(Property("type", kPropertyTypeString, std::string("relative")));
-    properties.AddProperty(Property("action", kPropertyTypeString, std::string("speak")));
+    properties.AddProperty(Property("action", kPropertyTypeString));
 
     Property song_id("song_id", kPropertyTypeString, std::string());
     song_id.SetMaxLength(128);
@@ -366,9 +366,12 @@ void RegisterCreateReminderTool(ReminderManager& manager, ReminderSongValidator 
     auto& mcp_server = McpServer::GetInstance();
     mcp_server.AddTool(
         "self.reminders.create",
-        "Create a time reminder. By default the device speaks `text` when due. For a music alarm, "
-        "set action=play_music and provide song_id from self.music.list; the device speaks text "
-        "twice and then starts that exact library track. Never guess song_id.\n"
+        "Create a time reminder. You MUST always explicitly provide `action`; it is required. "
+        "Use action=speak for an ordinary spoken reminder. Use action=play_music ONLY when "
+        "the user explicitly asks the device to play a song at the scheduled time. For a music "
+        "alarm, call self.music.list first, then provide action=play_music and the exact song_id "
+        "returned by that tool. Never guess song_id. Never create action=speak when the user "
+        "asked for scheduled music playback.\n"
         "The text is one natural spoken sentence (no emoji, at most 120 bytes, about 40 Chinese "
         "characters).\n"
         "Choose the schedule with `type`:\n"
