@@ -526,26 +526,9 @@ void Application::Run() {
 
 void Application::HandleNetworkConnectedEvent() {
     ESP_LOGI(TAG, "Network connected");
-    // Keep optional peripheral I/O on independent workers; never block the Application task.
-    if (!music_library_client_.IsFetching()) {
-        const bool started = music_library_client_.FetchAsync(
-            kMusicServerBaseUrl,
-            [this](bool success, const std::vector<MusicPlayer::Track>& songs,
-                   const std::string& error) {
-                Schedule([this, success, songs, error]() {
-                    if (success) {
-                        music_test_songs_ = songs;
-                        ESP_LOGI(TAG, "Music library ready: %u song(s)",
-                                 static_cast<unsigned>(music_test_songs_.size()));
-                    } else {
-                        ESP_LOGW(TAG, "Music library unavailable: %s", error.c_str());
-                    }
-                });
-            });
-        if (!started) {
-            ESP_LOGW(TAG, "Could not start background music-library refresh");
-        }
-    }
+    // Music is optional. Do not probe the music server during core network startup:
+    // even an asynchronous request competes with the first cloud activation connection.
+    // The library is fetched on demand by self.music.list or when a music alarm is due.
     auto state = GetDeviceState();
 
     if (state == kDeviceStateStarting || state == kDeviceStateWifiConfiguring) {
