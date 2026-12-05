@@ -2591,8 +2591,17 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
     const uint32_t id = task.id;
     ESP_LOGI(TAG, "Queuing reminder %lu", static_cast<unsigned long>(id));
 
-    // Claim the task before playing the built-in prompt so the next clock tick cannot start it again.
+    // Claim the task before dispatching its action so the next clock tick cannot start it again.
     reminder_manager_.MarkPlaying(id);
+
+    // Music reminders must enter the real MusicPlayer path. They must never fall through to
+    // the ordinary chime + TTS announcement path, which would only speak the requested song.
+    if (task.action == ReminderAction::kPlayMusic) {
+        ESP_LOGI(TAG, "Dispatching music reminder %lu to MusicPlayer (song_id=%s)",
+                 static_cast<unsigned long>(id), task.song_id.c_str());
+        return StartMusicAlarm(task);
+    }
+
     reminder_repeat_task_ = task;
     reminder_second_pass_ = false;
 
