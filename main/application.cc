@@ -1841,6 +1841,7 @@ void Application::TryStartPendingMusicAlarm() {
     }
     ReminderTask task = std::move(*pending_music_alarm_);
     pending_music_alarm_.reset();
+    compound_music_deadline_ms_ = 0;
     StartMusicAlarm(task);
 }
 
@@ -2502,6 +2503,20 @@ void Application::HandleReminderTick() {
     // Settle first: a task whose trigger time passed while the device was busy becomes due here.
     reminder_manager_.MarkDueTasks();
 
+    // When two same-schedule tasks form "speak, then play music", claim the music task while
+    // the spoken reminder owns the response channel. The music action is independent of whether
+    // the user explicitly completes the spoken task.
+    if (reminder_response_listening_ && !pending_music_alarm_) {
+        ReminderTask music_followup;
+        if (reminder_manager_.TakeDueMusicFollowup(music_followup)) {
+            pending_music_alarm_ = music_followup;
+            compound_music_deadline_ms_ = NowMonotonicMs() + 90 * 1000;
+            ESP_LOGI(TAG,
+                     "Queued compound music reminder %lu; response channel may remain open for at most 90 seconds",
+                     static_cast<unsigned long>(music_followup.id));
+        }
+    }
+
     // A successful reminder utterance remains active until the model explicitly resolves it.
     // Silence never expires the listening session; only a detected utterance gets a processing deadline.
     ReminderTask awaiting_response;
@@ -2510,6 +2525,18 @@ void Application::HandleReminderTick() {
     if (reminder_response_listening_) {
         const auto state = GetDeviceState();
         const uint64_t now = NowMonotonicMs();
+        if (state == kDeviceStateListening && pending_music_alarm_ &&
+            compound_music_deadline_ms_ != 0 && now >= compound_music_deadline_ms_) {
+            ESP_LOGI(TAG, "Compound reminder response window ended; handing off to scheduled music");
+            if (protocol_) protocol_->SendStopListening();
+            reminder_response_listening_ = false;
+            reminder_response_resolution_pending_ = false;
+            reminder_response_deadline_ms_ = 0;
+            compound_music_deadline_ms_ = 0;
+            SetDeviceState(kDeviceStateIdle);
+            Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+            return;
+        }
         if (state == kDeviceStateListening && has_awaiting_response) {
             if (audio_service_.IsVoiceDetected()) {
                 // Refresh only while the user is speaking. After speech stops, the server gets
