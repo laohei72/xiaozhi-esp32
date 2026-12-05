@@ -515,9 +515,12 @@ void RegisterRespondReminderTool(ReminderManager& manager) {
     mcp_server.AddTool(
         "self.reminders.respond",
         "Resolve one specific reminder after first calling `self.reminders.list` and reading its "
-        "id and state. Pass that exact `id`. Use action `complete` ONLY when the user clearly "
-        "confirms that reminder has been handled (for example, 'done', 'I did it', or Chinese "
-        "'已经处理了'); '好的' or '知道了' alone are NOT confirmation. Use action `snooze` when "
+        "id and state. Pass that exact `id`. During an active reminder-response session, if the user "
+        "clearly says the task is done, call this tool immediately before giving a conversational "
+        "acknowledgement. Use action `complete` when the user confirms completion, including Chinese "
+        "phrases such as '已经处理了', '我已经完成了', '我把这个任务已经完成了', "
+        "'这个任务完成了', or '我去做了，已经做好了'. These are explicit completion confirmations, "
+        "not casual acknowledgements. '好的' or '知道了' alone are NOT confirmation. Use action `snooze` when "
         "the user explicitly says they will handle it later (for example, '我等会再喝', "
         "'稍后看', '半小时后再提醒我'); provide `delay_seconds` in seconds. If no delay is "
         "specified, use 300 seconds. Action `complete` is valid for `pending`, `due`, "
