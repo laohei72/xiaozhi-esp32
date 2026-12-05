@@ -231,6 +231,8 @@ private:
     // The local reminder has finished speaking; listening remains open through unlimited
     // assistant/user turns. This deadline is used only while waiting for server processing.
     uint64_t reminder_response_deadline_ms_ = 0;
+    // A paired music action must not wait forever for explicit completion of its spoken task.
+    uint64_t compound_music_deadline_ms_ = 0;
     bool reminder_response_listening_ = false;
     bool reminder_response_resolution_pending_ = false;
     // Temporary diagnostics for reminder-response microphone uplink (10-second windows).
