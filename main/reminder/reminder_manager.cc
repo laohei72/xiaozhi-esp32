@@ -1039,10 +1039,13 @@ bool ReminderManager::TakeDueMusicFollowup(ReminderTask& out) {
 
     ReminderTask* music = nullptr;
     for (auto& candidate : tasks_) {
+        const uint64_t created_delta = candidate.created_ms > spoken->created_ms
+            ? candidate.created_ms - spoken->created_ms
+            : spoken->created_ms - candidate.created_ms;
         if (candidate.state != ReminderState::kDue ||
             candidate.action != ReminderAction::kPlayMusic ||
             candidate.retry_not_before_ms > now_ms ||
-            candidate.type != spoken->type) {
+            candidate.type != spoken->type || created_delta > 60000) {
             continue;
         }
 
