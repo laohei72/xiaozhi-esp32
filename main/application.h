@@ -297,7 +297,7 @@ private:
     void HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result,
                                     const MusicPlayer::Track& finished_track,
                                     int64_t finished_unix, uint64_t finished_monotonic_ms);
-    // Starts the PCM utterance that speaks |task|; returns false when it could not be started.
+    // Dispatches a due reminder to its spoken or music action; returns false if it cannot start.
     bool StartReminderPlayback(const ReminderTask& task);
     bool StartReminderTts(const ReminderTask& task);
     bool StartMusicAlarm(const ReminderTask& task);
