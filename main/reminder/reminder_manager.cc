@@ -1024,69 +1024,44 @@ bool ReminderManager::TakeNextDueTask(ReminderTask& out) {
     return true;
 }
 
-bool ReminderManager::TakeDueMusicFollowup(ReminderTask& out) {
+bool ReminderManager::TakeNextDueMusicTask(ReminderTask& out) {
     std::lock_guard<std::mutex> lock(mutex_);
     const uint64_t now_ms = NowMonotonicMs();
-    const ReminderTask* spoken = nullptr;
+
+    // The spoken reminder keeps ownership of the response channel. Only take an already-due
+    // music task from the persistent queue; never create or infer a follow-up task here.
+    bool has_awaiting_spoken_reminder = false;
     for (const auto& task : tasks_) {
         if (task.state == ReminderState::kAwaitingResponse &&
             task.action == ReminderAction::kSpeak) {
-            spoken = &task;
+            has_awaiting_spoken_reminder = true;
             break;
         }
     }
-    if (spoken == nullptr) return false;
+    if (!has_awaiting_spoken_reminder) return false;
 
-    ReminderTask* music = nullptr;
-    for (auto& candidate : tasks_) {
-        const uint64_t created_delta = candidate.created_ms > spoken->created_ms
-            ? candidate.created_ms - spoken->created_ms
-            : spoken->created_ms - candidate.created_ms;
-        if (candidate.state != ReminderState::kDue ||
-            candidate.action != ReminderAction::kPlayMusic ||
-            candidate.retry_not_before_ms > now_ms ||
-            candidate.type != spoken->type || created_delta > 60000) {
+    ReminderTask* next = nullptr;
+    for (auto& task : tasks_) {
+        if (task.state != ReminderState::kDue ||
+            task.action != ReminderAction::kPlayMusic ||
+            task.retry_not_before_ms > now_ms) {
             continue;
         }
-
-        bool same_schedule = false;
-        switch (spoken->type) {
-            case ReminderType::kRelative: {
-                const uint64_t a = candidate.trigger_ms;
-                const uint64_t b = spoken->trigger_ms;
-                same_schedule = a > b ? a - b <= 10000 : b - a <= 10000;
-                break;
-            }
-            case ReminderType::kAbsolute:
-                same_schedule = candidate.trigger_unix == spoken->trigger_unix;
-                break;
-            case ReminderType::kDaily:
-                same_schedule = candidate.daily_hour == spoken->daily_hour &&
-                                candidate.daily_minute == spoken->daily_minute;
-                break;
-            case ReminderType::kWeekly:
-                same_schedule = candidate.weekly_weekday == spoken->weekly_weekday &&
-                                candidate.weekly_hour == spoken->weekly_hour &&
-                                candidate.weekly_minute == spoken->weekly_minute;
-                break;
-        }
-        if (same_schedule && (music == nullptr || candidate.id < music->id)) {
-            music = &candidate;
-        }
+        if (next == nullptr || task.id < next->id) next = &task;
     }
-    if (music == nullptr) return false;
+    if (next == nullptr) return false;
 
-    music->state = ReminderState::kPlaying;
-    music->retry_not_before_ms = 0;
+    next->state = ReminderState::kPlaying;
+    next->retry_not_before_ms = 0;
     const int64_t now_unix = NowUnixSeconds();
-    if (now_unix > kMinTrustedUnix) music->last_fired_unix = now_unix;
+    if (now_unix > kMinTrustedUnix) next->last_fired_unix = now_unix;
     if (!SaveLocked()) {
-        ESP_LOGE(TAG, "Failed to persist paired music reminder %u as playing; runtime state retained",
-                 music->id);
+        ESP_LOGE(TAG, "Failed to persist queued music reminder %u as playing; runtime state retained",
+                 next->id);
     }
-    out = *music;
-    ESP_LOGI(TAG, "Claimed music follow-up %u for spoken reminder %u",
-             music->id, spoken->id);
+    out = *next;
+    ESP_LOGI(TAG, "Dequeued already-scheduled music reminder %u after spoken reminder response began",
+             next->id);
     return true;
 }
 
