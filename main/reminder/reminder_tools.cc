@@ -375,8 +375,17 @@ void RegisterCreateReminderTool(ReminderManager& manager, ReminderSongValidator 
         "song_id. If it is still loading, ask the user to retry instead of creating a speak "
         "reminder. Never guess song_id. Never create action=speak when the user asked for "
         "scheduled music playback.\n"
-        "The text is one natural spoken sentence (no emoji, at most 120 bytes, about 40 Chinese "
-        "characters).\n"
+        "For a compound request such as 'remind me to stretch, then play song X', create TWO "
+        "independent reminders with the same requested schedule: first action=speak with text describing "
+        "the user's task (for example '该活动身体了'), then action=play_music with the exact song_id and "
+        "text describing the music action/song (for example '播放彩云追月'). When the user is only "
+        "clarifying or confirming the song title after the spoken reminder has already been created, "
+        "create the play_music reminder and KEEP the existing speak reminder unchanged. NEVER cancel, "
+        "replace, or convert that earlier speak reminder as part of song clarification. Both reminders "
+        "must remain active; the spoken reminder runs first, and the due music reminder waits until the "
+        "spoken reminder response is resolved. A song clarification is not a request to cancel anything.\n"
+        "The text is one natural sentence (no emoji, at most 120 bytes, about 40 Chinese characters); "
+        "for play_music it should describe the song, not copy the preceding spoken reminder text.\n"
         "Choose the schedule with `type`:\n"
         "- relative: `delay_seconds` from now. The most reliable kind, and the right choice for "
         "every request phrased as a duration (\"in 30 minutes\", \"in 2 hours\").\n"
@@ -602,9 +611,14 @@ void RegisterUpdateReminderTool(ReminderManager& manager) {
 void RegisterCancelReminderTool(ReminderManager& manager) {
     auto& mcp_server = McpServer::GetInstance();
     mcp_server.AddTool("self.reminders.cancel",
-                       "Cancel one reminder by `id` only when the user explicitly asks to cancel it. Read the id "
-                       "with `self.reminders.list` first; never guess it. Do not use cancel to mark a "
-                       "reminder as handled; use `self.reminders.respond` with action `complete`. "
+                       "Cancel one reminder by `id` only when the user explicitly asks to cancel THAT specific "
+                       "reminder. Read the id with `self.reminders.list` first; never guess it. A song-title "
+                       "clarification/confirmation, a request to add music after a spoken reminder, or "
+                       "creating a second reminder is NEVER permission to cancel the first reminder. In a "
+                       "compound reminder ('remind me to do X, then play song Y'), preserve the action=speak "
+                       "task when adding the action=play_music task; do not cancel or replace either task. "
+                       "Do not use cancel to mark a reminder as handled; use `self.reminders.respond` with "
+                       "action `complete`. "
                        "If the device returns `storage-full`, tell the user reminder storage is unavailable or full "
                        "and the reminder was not cancelled; do not claim success.",
                        PropertyList({Property("id", kPropertyTypeInteger, 1,
