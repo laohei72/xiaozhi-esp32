@@ -15,7 +15,7 @@ constexpr char TAG[] = "MusicLibrary";
 constexpr char kLibraryPath[] = "/api/v1/songs";
 constexpr size_t kMaxLibraryJsonBytes = 32 * 1024;
 constexpr size_t kMaxSongCount = 128;
-constexpr int kHttpTimeoutMs = 5000;
+constexpr int kHttpTimeoutMs = 3000;
 constexpr int kHttpBufferSize = 1024;
 
 std::string BuildLibraryUrl(const std::string& base_url) {
