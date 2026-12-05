@@ -1984,7 +1984,31 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
         }
         cJSON_AddStringToObject(root.get(), "status", "loading");
         cJSON_AddStringToObject(root.get(), "message",
-                                "曲库正在读取，请稍后再次调用 self.music.list。");
+                                "曲库读取请求正在进行。请勿重复调用；本次请求完成后，等待用户再次提出播放请求。");
+        CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
+        if (!encoded) {
+            error = "无法编码曲库响应。";
+            return false;
+        }
+        result = encoded.get();
+        return true;
+    }
+
+    if (!music_library_list_ready_for_mcp_ &&
+        music_library_retry_not_before_ms_ != 0 &&
+        NowMonotonicMs() < music_library_retry_not_before_ms_) {
+        CJsonUniquePtr root(cJSON_CreateObject());
+        if (!root) {
+            error = "无法创建曲库响应。";
+            return false;
+        }
+        cJSON_AddStringToObject(root.get(), "status", "unavailable");
+        const std::string message = music_library_last_error_.empty()
+            ? "音乐服务器暂时不可用，请稍后再试。" : music_library_last_error_;
+        cJSON_AddStringToObject(root.get(), "message", message.c_str());
+        cJSON_AddNumberToObject(
+            root.get(), "retry_after_seconds",
+            static_cast<double>((music_library_retry_not_before_ms_ - NowMonotonicMs() + 999) / 1000));
         CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
         if (!encoded) {
             error = "无法编码曲库响应。";
@@ -2001,6 +2025,8 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
                    const std::string& fetch_error) {
                 Schedule([this, success, songs, fetch_error]() {
                     if (success) {
+                        music_library_retry_not_before_ms_ = 0;
+                        music_library_last_error_.clear();
                         music_test_songs_ = songs;
                         music_library_list_ready_for_mcp_ = true;
                         ESP_LOGI(TAG, "MCP music library refreshed: %u song(s)",
@@ -2021,8 +2047,12 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
                             }
                         }
                     } else {
+                        music_library_last_error_ = fetch_error.empty()
+                            ? "音乐服务器暂时不可用。" : fetch_error;
+                        music_library_retry_not_before_ms_ =
+                            NowMonotonicMs() + 30 * 1000;
                         ESP_LOGW(TAG, "MCP music library refresh failed: %s",
-                                 fetch_error.c_str());
+                                 music_library_last_error_.c_str());
                         if (pending_music_alarm_) {
                             const uint32_t reminder_id = pending_music_alarm_->id;
                             pending_music_alarm_.reset();
@@ -2045,7 +2075,7 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
         }
         cJSON_AddStringToObject(root.get(), "status", "loading");
         cJSON_AddStringToObject(root.get(), "message",
-                                "曲库正在读取，请稍后再次调用 self.music.list。");
+                                "曲库读取请求正在进行。请勿重复调用；本次请求完成后，等待用户再次提出播放请求。");
         CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
         if (!encoded) {
             error = "无法编码曲库响应。";
