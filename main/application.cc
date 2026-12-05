@@ -583,6 +583,37 @@ void Application::HandleActivationDoneEvent() {
     // with the initial activation path.
     water_purifier_client_.Start();
 
+    // Warm the optional music library only after cloud activation has completed. This avoids
+    // competing with the first activation connection while ensuring the first user music request
+    // normally receives a ready snapshot instead of an immediate asynchronous "loading" result.
+    if (!music_library_list_ready_for_mcp_ && !music_library_client_.IsFetching()) {
+        const bool started = music_library_client_.FetchAsync(
+            kMusicServerBaseUrl,
+            [this](bool success, const std::vector<MusicPlayer::Track>& songs,
+                   const std::string& fetch_error) {
+                Schedule([this, success, songs, fetch_error]() {
+                    if (success) {
+                        music_test_songs_ = songs;
+                        music_library_list_ready_for_mcp_ = true;
+                        music_library_retry_not_before_ms_ = 0;
+                        music_library_last_error_.clear();
+                        ESP_LOGI(TAG, "Startup music library prefetch ready: %u song(s)",
+                                 static_cast<unsigned>(music_test_songs_.size()));
+                    } else {
+                        music_library_last_error_ = fetch_error.empty()
+                            ? "音乐服务器暂时不可用。" : fetch_error;
+                        music_library_retry_not_before_ms_ =
+                            NowMonotonicMs() + 30 * 1000;
+                        ESP_LOGW(TAG, "Startup music library prefetch failed: %s",
+                                 music_library_last_error_.c_str());
+                    }
+                });
+            });
+        if (started) {
+            ESP_LOGI(TAG, "Started startup music library prefetch");
+        }
+    }
+
     has_server_time_ = ota_->HasServerTime();
 
     // Protocol start may have already raised MAIN_EVENT_ERROR. Do not replace
