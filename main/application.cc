@@ -2503,17 +2503,17 @@ void Application::HandleReminderTick() {
     // Settle first: a task whose trigger time passed while the device was busy becomes due here.
     reminder_manager_.MarkDueTasks();
 
-    // Both actions were persisted when the compound reminder was created. Once the spoken
-    // task enters its response session, dequeue the already-due music task from that same queue.
-    // Its playback is independent of the user's completion response.
+    // When two same-schedule tasks form "speak, then play music", claim the music task while
+    // the spoken reminder owns the response channel. The music action is independent of whether
+    // the user explicitly completes the spoken task.
     if (reminder_response_listening_ && !pending_music_alarm_) {
-        ReminderTask queued_music;
-        if (reminder_manager_.TakeNextDueMusicTask(queued_music)) {
-            pending_music_alarm_ = queued_music;
+        ReminderTask music_followup;
+        if (reminder_manager_.TakeDueMusicFollowup(music_followup)) {
+            pending_music_alarm_ = music_followup;
             compound_music_deadline_ms_ = NowMonotonicMs() + 90 * 1000;
             ESP_LOGI(TAG,
-                     "Queued pre-existing music reminder %lu behind spoken reminder; response window is bounded",
-                     static_cast<unsigned long>(queued_music.id));
+                     "Queued compound music reminder %lu; response channel may remain open for at most 90 seconds",
+                     static_cast<unsigned long>(music_followup.id));
         }
     }
 
