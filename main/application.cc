@@ -2525,8 +2525,9 @@ void Application::HandleReminderTick() {
     if (reminder_response_listening_) {
         const auto state = GetDeviceState();
         const uint64_t now = NowMonotonicMs();
-        if (state == kDeviceStateListening && pending_music_alarm_ &&
-            compound_music_deadline_ms_ != 0 && now >= compound_music_deadline_ms_) {
+        if (state == kDeviceStateListening && !audio_service_.IsVoiceDetected() &&
+            pending_music_alarm_ && compound_music_deadline_ms_ != 0 &&
+            now >= compound_music_deadline_ms_) {
             ESP_LOGI(TAG, "Compound reminder response window ended; handing off to scheduled music");
             if (protocol_) protocol_->SendStopListening();
             reminder_response_listening_ = false;
