@@ -1585,6 +1585,13 @@ class ReminderToolsCompileTest(unittest.TestCase):
         cls.compiler = compiler
         WriteStubs(cls.build_dir)
 
+    def test_create_tool_requires_explicit_action_for_music_alarms(self):
+        source = (ROOT / "main" / "reminder" / "reminder_tools.cc").read_text(encoding="utf-8")
+        self.assertIn('properties.AddProperty(Property("action", kPropertyTypeString));', source)
+        self.assertNotIn('Property("action", kPropertyTypeString, std::string("speak"))', source)
+        self.assertIn("You MUST always explicitly provide `action`", source)
+        self.assertIn("Never create action=speak when the user", source)
+
     def test_list_tool_exposes_completed_history_parameter(self):
         source = (ROOT / "main" / "reminder" / "reminder_tools.cc").read_text(encoding="utf-8")
         self.assertIn('PropertyList({Property("include_completed", kPropertyTypeBoolean, false)})',
