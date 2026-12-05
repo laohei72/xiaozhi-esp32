@@ -180,8 +180,8 @@ private:
     MusicHistoryManager music_history_manager_;
     MusicLibraryClient music_library_client_;
     std::vector<MusicPlayer::Track> music_test_songs_;
-    // A successful background/explicit fetch is consumed by one MCP list reply.
-    // The next list request starts a fresh server scan instead of returning stale data.
+    // Keep the latest successful song snapshot available across MCP list calls.
+    // Do not force every new music request through another asynchronous loading cycle.
     bool music_library_list_ready_for_mcp_ = false;
     // Avoid hammering an unavailable music server after a failed on-demand library fetch.
     uint64_t music_library_retry_not_before_ms_ = 0;
