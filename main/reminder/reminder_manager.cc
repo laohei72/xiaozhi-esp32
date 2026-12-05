@@ -1024,6 +1024,69 @@ bool ReminderManager::TakeNextDueTask(ReminderTask& out) {
     return true;
 }
 
+bool ReminderManager::TakeDueMusicFollowup(ReminderTask& out) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const uint64_t now_ms = NowMonotonicMs();
+    const ReminderTask* spoken = nullptr;
+    for (const auto& task : tasks_) {
+        if (task.state == ReminderState::kAwaitingResponse &&
+            task.action == ReminderAction::kSpeak) {
+            spoken = &task;
+            break;
+        }
+    }
+    if (spoken == nullptr) return false;
+
+    ReminderTask* music = nullptr;
+    for (auto& candidate : tasks_) {
+        if (candidate.state != ReminderState::kDue ||
+            candidate.action != ReminderAction::kPlayMusic ||
+            candidate.retry_not_before_ms > now_ms ||
+            candidate.type != spoken->type) {
+            continue;
+        }
+
+        bool same_schedule = false;
+        switch (spoken->type) {
+            case ReminderType::kRelative: {
+                const uint64_t a = candidate.trigger_ms;
+                const uint64_t b = spoken->trigger_ms;
+                same_schedule = a > b ? a - b <= 10000 : b - a <= 10000;
+                break;
+            }
+            case ReminderType::kAbsolute:
+                same_schedule = candidate.trigger_unix == spoken->trigger_unix;
+                break;
+            case ReminderType::kDaily:
+                same_schedule = candidate.daily_hour == spoken->daily_hour &&
+                                candidate.daily_minute == spoken->daily_minute;
+                break;
+            case ReminderType::kWeekly:
+                same_schedule = candidate.weekly_weekday == spoken->weekly_weekday &&
+                                candidate.weekly_hour == spoken->weekly_hour &&
+                                candidate.weekly_minute == spoken->weekly_minute;
+                break;
+        }
+        if (same_schedule && (music == nullptr || candidate.id < music->id)) {
+            music = &candidate;
+        }
+    }
+    if (music == nullptr) return false;
+
+    music->state = ReminderState::kPlaying;
+    music->retry_not_before_ms = 0;
+    const int64_t now_unix = NowUnixSeconds();
+    if (now_unix > kMinTrustedUnix) music->last_fired_unix = now_unix;
+    if (!SaveLocked()) {
+        ESP_LOGE(TAG, "Failed to persist paired music reminder %u as playing; runtime state retained",
+                 music->id);
+    }
+    out = *music;
+    ESP_LOGI(TAG, "Claimed music follow-up %u for spoken reminder %u",
+             music->id, spoken->id);
+    return true;
+}
+
 void ReminderManager::MarkPlaying(uint32_t id) {
     std::lock_guard<std::mutex> lock(mutex_);
     ReminderTask* task = FindLocked(id);
