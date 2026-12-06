@@ -29,38 +29,35 @@ void RegisterMusicTools() {
     auto& mcp_server = McpServer::GetInstance();
     auto& app = Application::GetInstance();
 
+    Property query("query", kPropertyTypeString, std::string());
+    query.SetMaxLength(128);
+
     mcp_server.AddTool(
         "self.music.list",
-        "List songs available from the user's home music server. This is the user's primary "
-        "music source. Whenever the user asks to play a named song, search the local library with "
-        "this tool FIRST, before using any internet, web, or external music-search tool. Compare "
-        "the requested title with the returned local song titles, including plausible speech-"
-        "recognition homophones or small transcription errors. If one local title is a plausible "
-        "match but not an unambiguous exact match, ask the user to confirm that candidate instead "
-        "of searching the internet. If the requested song is not in the local library, say so and "
-        "ask whether the user wants an external search; do not start an external search unless "
-        "the user explicitly asks for one. If the user says 'in my library' or equivalent, never "
-        "use an external search. Each song includes an opaque song_id and title. Use the exact "
-        "song_id returned here when calling self.music.control with action=play; never invent or "
-        "modify an ID. If the result status is 'loading', the ESP32 is completing an asynchronous "
-        "first fetch. Retry self.music.list once within the same user request before telling the "
-        "user to wait. Do not call self.music.control or create a music reminder until a "
-        "status='ready' result supplies the exact song_id. Do not retry in an unbounded loop. If "
-        "the second result is still 'loading', explain that lookup is still in progress and ask "
-        "the user to try again. If the result status is 'unavailable', do not retry during the "
-        "cooldown and tell the user the home music server is temporarily unavailable. Do not "
-        "claim a song is "
-        "available until it appears in a status='ready' result. "
-        "For a casual request such as 'play a song', choose one available song yourself and "
-        "immediately call self.music.control(action='play') with its exact song_id. Do not ask "
-        "the user to choose, do not read song titles aloud, and do not narrate the full list. "
-        "Only report the number of songs when the user asks how large the library is. Read song "
-        "titles only when the user explicitly asks to hear or see the full list.",
-        PropertyList(),
-        [&app](const PropertyList&) -> ToolResult {
+        "Read the local music-library snapshot without transferring the full catalogue. "
+        "With query omitted or empty, return only status and total count. For a named-song request, "
+        "call this tool with query set to the requested title; it returns at most five matching "
+        "candidates, each with the exact opaque song_id and title. Match plausible speech-recognition "
+        "homophones or small transcription errors against those candidates. If one candidate is "
+        "plausible but ambiguous, ask the user to confirm it. If no candidate is returned, say the "
+        "song was not found in the local library and ask whether the user wants an external search; "
+        "never search externally unless explicitly asked. If the user says 'in my library', never "
+        "use external search. For a casual request such as 'play a song', call with query='*' to "
+        "receive one randomly selected local song. Use only the exact song_id returned here when "
+        "calling self.music.control or creating a music reminder; never invent or modify an ID. "
+        "If status is 'loading', retry self.music.list once within the same user request. Do not "
+        "call control or create a music reminder until status='ready' supplies the exact song_id. "
+        "Do not retry in an unbounded loop. If the second result is still loading, explain that "
+        "lookup is in progress and ask the user to try again. If status is 'unavailable', respect "
+        "the cooldown and report that the home music server is temporarily unavailable. "
+        "Only report the total count when the user asks how many songs are in the library. "
+        "Do not narrate or transmit the full catalogue.",
+        PropertyList({query}),
+        [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
             std::string error;
-            const bool success = app.MusicMcpList(result, error);
+            const bool success = app.MusicMcpList(
+                properties["query"].value<std::string>(), result, error);
             return ParseApplicationResult(success, result, error);
         });
 
