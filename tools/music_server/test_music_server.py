@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -208,6 +210,47 @@ class MusicServerProtocolTests(unittest.TestCase):
             urlopen(self.base_url + "/api/v1/songs/ffffffffffffffff/audio", timeout=3)
         self.assertEqual(raised.exception.code, 404)
 
+
+
+    def test_wma_source_is_scanned_transcoded_and_cached(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            music_dir = root / "music"
+            cache_dir = root / "cache"
+            music_dir.mkdir()
+            source = music_dir / "经典歌曲.wma"
+            source.write_bytes(b"fake WMA source; FFmpeg is mocked")
+            expected_pcm = bytes(range(256)) * 20
+            calls = []
+
+            def fake_ffmpeg(command, **kwargs):
+                calls.append(command)
+                self.assertIn(str(source), command)
+                self.assertEqual(command[command.index("-ac") + 1], "1")
+                self.assertEqual(command[command.index("-ar") + 1], "24000")
+                self.assertEqual(command[command.index("-c:a") + 1], "pcm_s16le")
+                Path(command[-1]).write_bytes(expected_pcm)
+                return subprocess.CompletedProcess(
+                    command, 0, stdout="", stderr=""
+                )
+
+            library = MusicLibrary(music_dir, cache_dir, "fake-ffmpeg")
+            with patch("music_server.subprocess.run", side_effect=fake_ffmpeg):
+                songs = library.refresh()
+                self.assertEqual(len(songs), 1)
+                song = songs[0]
+                self.assertEqual(song["title"], "经典歌曲")
+                self.assertEqual(song["size_bytes"], len(expected_pcm))
+                pcm_path = library.get_pcm_path(song["id"])
+                self.assertIsNotNone(pcm_path)
+                self.assertEqual(pcm_path.read_bytes(), expected_pcm)
+                self.assertEqual(len(calls), 1)
+
+                # An unchanged WMA source must reuse its PCM cache.
+                refreshed = library.refresh()
+                self.assertEqual(len(refreshed), 1)
+                self.assertEqual(refreshed[0]["id"], song["id"])
+                self.assertEqual(len(calls), 1)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
