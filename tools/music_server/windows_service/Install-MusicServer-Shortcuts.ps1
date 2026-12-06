@@ -2,7 +2,6 @@
 param()
 
 $ErrorActionPreference = "Stop"
-
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $manager = Join-Path $scriptDir "Manage-MusicServer.ps1"
 $taskNames = @("MusicServer-Startup", "MusicServer-Wake", "MusicServer-HealthCheck")
@@ -34,11 +33,6 @@ foreach ($requiredPath in @($python, $ffmpeg, $music, $server)) {
 $desktop = [Environment]::GetFolderPath("Desktop")
 $wsh = New-Object -ComObject WScript.Shell
 
-function Get-ShortcutLabel {
-    param([string]$Base64Text)
-    return [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Base64Text))
-}
-
 function New-MusicServerShortcut {
     param(
         [string]$Name,
@@ -58,14 +52,14 @@ function New-MusicServerShortcut {
     $shortcut.Save()
 }
 
-New-MusicServerShortcut -Name (Get-ShortcutLabel "5bCP5p2w6Z2i6Zmp5pyN5Yqh566h55CG") -Action "Menu" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
-New-MusicServerShortcut -Name (Get-ShortcutLabel "5bCP5p2w6Z2i6Zmp5pyN5Yqh5py65Yqh5bqU") -Action "Start" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
-New-MusicServerShortcut -Name (Get-ShortcutLabel "5bCP5p2w6Z2i6Zmp5pyN5Yqh5YWz6Z2i") -Action "Stop" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
-New-MusicServerShortcut -Name (Get-ShortcutLabel "5bCP5p2w6Z2i6Zmp5pyN5Yqh5o6l5Lu25py65bqU") -Action "Status" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
+New-MusicServerShortcut -Name "Xiaozhi Music Server Manager" -Action "Menu" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
+New-MusicServerShortcut -Name "Start Xiaozhi Music Server" -Action "Start" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
+New-MusicServerShortcut -Name "Stop Xiaozhi Music Server" -Action "Stop" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
+New-MusicServerShortcut -Name "Xiaozhi Music Server Status" -Action "Status" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
 
 Write-Host ""
 Write-Host "Deployment completed." -ForegroundColor Green
-Write-Host "Four desktop shortcuts were created: menu, start, stop, and status."
+Write-Host "Four desktop shortcuts were created: manager, start, stop, and status."
 Write-Host "Python: $python"
 Write-Host "FFmpeg: $ffmpeg"
 Write-Host "Music directory: $music"
