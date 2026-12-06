@@ -1,24 +1,20 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param()
 
 $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $manager = Join-Path $scriptDir "Manage-MusicServer.ps1"
-$tasks = @(
-    "MusicServer-Startup",
-    "MusicServer-Wake",
-    "MusicServer-HealthCheck"
-)
+$taskNames = @("MusicServer-Startup", "MusicServer-Wake", "MusicServer-HealthCheck")
 
 if (-not (Test-Path -LiteralPath $manager)) {
-    throw "缺少管理脚本：$manager"
+    throw "Required manager script is missing: $manager"
 }
 
-foreach ($taskName in $tasks) {
-    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    if ($null -eq $task) {
-        throw "缺少原有计划任务：$taskName。安装程序不会擅自创建或重写任务。"
+foreach ($taskName in $taskNames) {
+    $scheduledTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($null -eq $scheduledTask) {
+        throw "Required existing scheduled task is missing: $taskName. No tasks will be created or modified."
     }
 }
 
@@ -29,57 +25,52 @@ $serverDir = Split-Path -Parent $scriptDir
 $server = Join-Path $serverDir "music_server.py"
 $cache = "D:\project\doubaoreminder\xiaozhi-esp32\.xiaozhi_music_cache"
 
-$requiredPaths = @($python, $ffmpeg, $music, $server)
-foreach ($requiredPath in $requiredPaths) {
+foreach ($requiredPath in @($python, $ffmpeg, $music, $server)) {
     if (-not (Test-Path -LiteralPath $requiredPath)) {
-        throw "环境检查失败，路径不存在：$requiredPath"
+        throw "Required path does not exist: $requiredPath"
     }
 }
 
 $desktop = [Environment]::GetFolderPath("Desktop")
 $wsh = New-Object -ComObject WScript.Shell
 
+function Get-ShortcutLabel {
+    param([string]$Base64Text)
+    return [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Base64Text))
+}
+
 function New-MusicServerShortcut {
     param(
-        [Parameter(Mandatory = $true)]
         [string]$Name,
-
-        [Parameter(Mandatory = $true)]
         [string]$Action,
-
-        [Parameter(Mandatory = $true)]
         [string]$ManagerPath,
-
-        [Parameter(Mandatory = $true)]
         [string]$WorkingDirectory,
-
-        [Parameter(Mandatory = $true)]
-        $Shell
+        $WshObject
     )
 
     $shortcutPath = Join-Path $desktop ($Name + ".lnk")
-    $shortcut = $Shell.CreateShortcut($shortcutPath)
+    $shortcut = $WshObject.CreateShortcut($shortcutPath)
     $shortcut.TargetPath = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
     $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $ManagerPath + '" -Action ' + $Action
     $shortcut.WorkingDirectory = $WorkingDirectory
-    $shortcut.Description = "小智局域网音乐服务器管理"
+    $shortcut.Description = "Xiaozhi music server management"
     $shortcut.IconLocation = "$env:SystemRoot\System32\shell32.dll,137"
     $shortcut.Save()
 }
 
-New-MusicServerShortcut -Name "小智音乐服务管理" -Action "Menu" -ManagerPath $manager -WorkingDirectory $scriptDir -Shell $wsh
-New-MusicServerShortcut -Name "启动小智音乐服务" -Action "Start" -ManagerPath $manager -WorkingDirectory $scriptDir -Shell $wsh
-New-MusicServerShortcut -Name "关闭小智音乐服务" -Action "Stop" -ManagerPath $manager -WorkingDirectory $scriptDir -Shell $wsh
-New-MusicServerShortcut -Name "查看小智音乐服务状态" -Action "Status" -ManagerPath $manager -WorkingDirectory $scriptDir -Shell $wsh
+New-MusicServerShortcut -Name (Get-ShortcutLabel "5bCP5p2w6Z2i6Zmp5pyN5Yqh566h55CG") -Action "Menu" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
+New-MusicServerShortcut -Name (Get-ShortcutLabel "5bCP5p2w6Z2i6Zmp5pyN5Yqh5py65Yqh5bqU") -Action "Start" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
+New-MusicServerShortcut -Name (Get-ShortcutLabel "5bCP5p2w6Z2i6Zmp5pyN5Yqh5YWz6Z2i") -Action "Stop" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
+New-MusicServerShortcut -Name (Get-ShortcutLabel "5bCP5p2w6Z2i6Zmp5pyN5Yqh5o6l5Lu25py65bqU") -Action "Status" -ManagerPath $manager -WorkingDirectory $scriptDir -WshObject $wsh
 
 Write-Host ""
-Write-Host "部署完成。" -ForegroundColor Green
-Write-Host "桌面已创建管理、启动、关闭、状态四个快捷方式。"
-Write-Host "Python：$python"
-Write-Host "FFmpeg：$ffmpeg"
-Write-Host "音乐目录：$music"
-Write-Host "PCM缓存：$cache"
-Write-Host "三个计划任务的触发条件、执行内容和参数未作任何修改。"
-Write-Host "安装程序没有启动、关闭或刷新音乐服务。"
+Write-Host "Deployment completed." -ForegroundColor Green
+Write-Host "Four desktop shortcuts were created: menu, start, stop, and status."
+Write-Host "Python: $python"
+Write-Host "FFmpeg: $ffmpeg"
+Write-Host "Music directory: $music"
+Write-Host "PCM cache: $cache"
+Write-Host "Existing scheduled task triggers, actions, and arguments were not changed."
+Write-Host "The installer did not start, stop, or refresh the music server."
 
-Read-Host "按回车退出" | Out-Null
+Read-Host "Press Enter to exit" | Out-Null
