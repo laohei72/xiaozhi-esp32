@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet("Menu", "Start", "Stop", "Status")]
     [string]$Action = "Menu"
