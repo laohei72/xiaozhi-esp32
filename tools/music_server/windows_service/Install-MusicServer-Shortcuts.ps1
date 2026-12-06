@@ -45,7 +45,7 @@ function New-MusicServerShortcut {
     $shortcutPath = Join-Path $desktop ($Name + ".lnk")
     $shortcut = $WshObject.CreateShortcut($shortcutPath)
     $shortcut.TargetPath = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-    $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $ManagerPath + '" -Action ' + $Action
+    $shortcut.Arguments = '-NoExit -NoProfile -ExecutionPolicy Bypass -File "' + $ManagerPath + '" -Action ' + $Action
     $shortcut.WorkingDirectory = $WorkingDirectory
     $shortcut.Description = "Xiaozhi music server management"
     $shortcut.IconLocation = "$env:SystemRoot\System32\shell32.dll,137"
@@ -60,6 +60,7 @@ New-MusicServerShortcut -Name "Xiaozhi Music Server Status" -Action "Status" -Ma
 Write-Host ""
 Write-Host "Deployment completed." -ForegroundColor Green
 Write-Host "Four desktop shortcuts were created: manager, start, stop, and status."
+Write-Host "PowerShell windows will remain open after each shortcut action."
 Write-Host "Python: $python"
 Write-Host "FFmpeg: $ffmpeg"
 Write-Host "Music directory: $music"
