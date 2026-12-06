@@ -23,6 +23,8 @@ CHANNELS = 1
 BYTES_PER_SECOND = SAMPLE_RATE * CHANNELS * 2
 MAX_TRACKS = 64
 CHUNK_BYTES = 64 * 1024
+# WMA is a source format only: FFmpeg decodes it into the same cached PCM
+# stream used by the ESP32; the device never receives the original WMA bytes.
 SUPPORTED_EXTENSIONS = {
     ".pcm", ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus",
     ".wma", ".aiff", ".ape"
