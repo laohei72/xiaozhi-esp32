@@ -16,7 +16,7 @@ function Show-Status {
  Write-Host "`n========== 小智音乐服务状态 ==========" -ForegroundColor Cyan
  foreach($name in $TaskNames) {
   $task=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-  if($task) { $info=Get-ScheduledTaskInfo -TaskName $name -ErrorAction SilentlyContinue; Write-Host ("{0,-24} 启用={1,-5} 状态={2}" -f $name,[bool]$task.Settings.Enabled,$info.State) }
+  if($task) { $state=(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue).State; Write-Host ("{0,-24} 启用={1,-5} 状态={2}" -f $name,[bool]$task.Settings.Enabled,$state) }
   else { Write-Host "$name : 不存在" -ForegroundColor Red }
  }
  $procs=@(Get-MusicServerProcesses); Write-Host "服务器进程数：$($procs.Count)"
@@ -37,7 +37,11 @@ function Start-Service {
 }
 function Stop-Service {
  Assert-Tasks
- foreach($name in $TaskNames) { Disable-ScheduledTask -TaskName $name | Out-Null }
+ foreach($name in $TaskNames) {
+  Disable-ScheduledTask -TaskName $name | Out-Null
+  $running=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+  if($running -and $running.State -eq "Running") { Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue }
+ }
  Start-Sleep -Seconds 2
  foreach($proc in @(Get-MusicServerProcesses)) { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue }
  $deadline=(Get-Date).AddSeconds(20)
