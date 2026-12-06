@@ -2092,7 +2092,7 @@ bool Application::MusicMcpRefresh(std::string& result, std::string& error) {
         "已开始从音乐服务器刷新曲库。刷新成功后会更新本地快照；失败时保留原有曲库。稍后调用 self.music.list 查看当前曲库。");
 }
 
-bool Application::MusicMcpList(const std::string& query, std::string& result, std::string& error) {
+bool Application::MusicMcpList(const std::string& query, int offset, int limit, std::string& result, std::string& error) {
     if (music_library_client_.IsFetching()) {
         CJsonUniquePtr root(cJSON_CreateObject());
         if (!root) {
@@ -2203,8 +2203,8 @@ bool Application::MusicMcpList(const std::string& query, std::string& result, st
     }
 
     // Keep the last successful snapshot available for subsequent MCP calls.
-    // Never send the whole library over MQTT: the default response is count-only.
-    // A title query returns at most five exact/substring candidates with their opaque IDs.
+    // Catalogue listing is paginated to keep each MQTT/MCP response bounded.
+    // Named-song lookup remains capped at five candidates; query="*" remains random selection.
     CJsonUniquePtr root(cJSON_CreateObject());
     CJsonUniquePtr songs(cJSON_CreateArray());
     if (!root || !songs) {
@@ -2214,6 +2214,20 @@ bool Application::MusicMcpList(const std::string& query, std::string& result, st
     cJSON_AddStringToObject(root.get(), "status", "ready");
     cJSON_AddNumberToObject(root.get(), "count",
                              static_cast<double>(music_test_songs_.size()));
+
+    auto add_song = [&songs, &error](const MusicPlayer::Track& track) -> bool {
+        CJsonUniquePtr item(cJSON_CreateObject());
+        if (!item) {
+            error = "曲库响应内存不足。";
+            return false;
+        }
+        cJSON_AddStringToObject(item.get(), "id", track.id.c_str());
+        cJSON_AddStringToObject(item.get(), "title", track.title.c_str());
+        cJSON_AddNumberToObject(item.get(), "duration_ms",
+                                static_cast<double>(track.duration_ms));
+        cJSON_AddItemToArray(songs.get(), item.release());
+        return true;
+    };
 
     if (!query.empty()) {
         auto ascii_lower = [](std::string value) {
@@ -2240,23 +2254,34 @@ bool Application::MusicMcpList(const std::string& query, std::string& result, st
                 continue;
             }
             ++matched_count;
-            if (cJSON_GetArraySize(songs.get()) >= 5) {
-                continue;
-            }
-            CJsonUniquePtr item(cJSON_CreateObject());
-            if (!item) {
-                error = "曲库响应内存不足。";
+            if (cJSON_GetArraySize(songs.get()) < 5 && !add_song(track)) {
                 return false;
             }
-            cJSON_AddStringToObject(item.get(), "id", track.id.c_str());
-            cJSON_AddStringToObject(item.get(), "title", track.title.c_str());
-            cJSON_AddNumberToObject(item.get(), "duration_ms",
-                                    static_cast<double>(track.duration_ms));
-            cJSON_AddItemToArray(songs.get(), item.release());
         }
         cJSON_AddNumberToObject(root.get(), "matched", static_cast<double>(matched_count));
-        cJSON_AddItemToObject(root.get(), "songs", songs.release());
+    } else {
+        constexpr size_t kCataloguePageSize = 10;
+        const size_t total = music_test_songs_.size();
+        const size_t start = std::min(offset, total);
+        const size_t end = std::min(start + limit, total);
+        for (size_t i = start; i < end; ++i) {
+            if (!add_song(music_test_songs_[i])) {
+                return false;
+            }
+        }
+        cJSON_AddNumberToObject(root.get(), "offset", static_cast<double>(start));
+        cJSON_AddNumberToObject(root.get(), "limit", static_cast<double>(limit));
+        cJSON_AddNumberToObject(root.get(), "page",
+                                static_cast<double>(start / kCataloguePageSize + 1));
+        const bool has_more = end < total;
+        cJSON_AddBoolToObject(root.get(), "has_more", has_more);
+        if (has_more) {
+            cJSON_AddNumberToObject(root.get(), "next_offset", static_cast<double>(end));
+        } else {
+            cJSON_AddNullToObject(root.get(), "next_offset");
+        }
     }
+    cJSON_AddItemToObject(root.get(), "songs", songs.release());
 
     CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
     if (!encoded) {
