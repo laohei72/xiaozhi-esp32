@@ -21,6 +21,7 @@
 #include <arpa/inet.h>
 #include <cJSON.h>
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <vector>
 #include <cstdlib>
@@ -2091,7 +2092,7 @@ bool Application::MusicMcpRefresh(std::string& result, std::string& error) {
         "已开始从音乐服务器刷新曲库。刷新成功后会更新本地快照；失败时保留原有曲库。稍后调用 self.music.list 查看当前曲库。");
 }
 
-bool Application::MusicMcpList(std::string& result, std::string& error) {
+bool Application::MusicMcpList(const std::string& query, std::string& result, std::string& error) {
     if (music_library_client_.IsFetching()) {
         CJsonUniquePtr root(cJSON_CreateObject());
         if (!root) {
@@ -2202,9 +2203,8 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
     }
 
     // Keep the last successful snapshot available for subsequent MCP calls.
-    // Starting a new async fetch on every list request caused later workflows
-    // (especially scheduled music) to receive "loading" instead of song IDs.
-
+    // Never send the whole library over MQTT: the default response is count-only.
+    // A title query returns at most five exact/substring candidates with their opaque IDs.
     CJsonUniquePtr root(cJSON_CreateObject());
     CJsonUniquePtr songs(cJSON_CreateArray());
     if (!root || !songs) {
@@ -2214,19 +2214,50 @@ bool Application::MusicMcpList(std::string& result, std::string& error) {
     cJSON_AddStringToObject(root.get(), "status", "ready");
     cJSON_AddNumberToObject(root.get(), "count",
                              static_cast<double>(music_test_songs_.size()));
-    for (const auto& track : music_test_songs_) {
-        CJsonUniquePtr item(cJSON_CreateObject());
-        if (!item) {
-            error = "曲库响应内存不足。";
-            return false;
+
+    if (!query.empty()) {
+        auto ascii_lower = [](std::string value) {
+            std::transform(value.begin(), value.end(), value.begin(),
+                           [](unsigned char ch) {
+                               return static_cast<char>(std::tolower(ch));
+                           });
+            return value;
+        };
+        const std::string normalized_query = ascii_lower(query);
+        size_t matched_count = 0;
+        const bool random_request = query == "*";
+        size_t random_index = 0;
+        if (random_request && !music_test_songs_.empty()) {
+            random_index = static_cast<size_t>(std::rand()) % music_test_songs_.size();
         }
-        cJSON_AddStringToObject(item.get(), "id", track.id.c_str());
-        cJSON_AddStringToObject(item.get(), "title", track.title.c_str());
-        cJSON_AddNumberToObject(item.get(), "duration_ms",
-                                static_cast<double>(track.duration_ms));
-        cJSON_AddItemToArray(songs.get(), item.release());
+
+        for (size_t i = 0; i < music_test_songs_.size(); ++i) {
+            const auto& track = music_test_songs_[i];
+            const bool matched = random_request
+                ? i == random_index
+                : ascii_lower(track.title).find(normalized_query) != std::string::npos;
+            if (!matched) {
+                continue;
+            }
+            ++matched_count;
+            if (cJSON_GetArraySize(songs.get()) >= 5) {
+                continue;
+            }
+            CJsonUniquePtr item(cJSON_CreateObject());
+            if (!item) {
+                error = "曲库响应内存不足。";
+                return false;
+            }
+            cJSON_AddStringToObject(item.get(), "id", track.id.c_str());
+            cJSON_AddStringToObject(item.get(), "title", track.title.c_str());
+            cJSON_AddNumberToObject(item.get(), "duration_ms",
+                                    static_cast<double>(track.duration_ms));
+            cJSON_AddItemToArray(songs.get(), item.release());
+        }
+        cJSON_AddNumberToObject(root.get(), "matched", static_cast<double>(matched_count));
+        cJSON_AddItemToObject(root.get(), "songs", songs.release());
     }
-    cJSON_AddItemToObject(root.get(), "songs", songs.release());
+
     CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
     if (!encoded) {
         error = "无法编码曲库响应。";
