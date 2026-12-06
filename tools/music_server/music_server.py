@@ -21,7 +21,7 @@ from urllib.parse import unquote, urlsplit
 SAMPLE_RATE = 24000
 CHANNELS = 1
 BYTES_PER_SECOND = SAMPLE_RATE * CHANNELS * 2
-MAX_TRACKS = 64
+# Do not cap the library: every supported source file must be eligible for indexing.
 CHUNK_BYTES = 64 * 1024
 # WMA is a source format only: FFmpeg decodes it into the same cached PCM
 # stream used by the ESP32; the device never receives the original WMA bytes.
@@ -50,9 +50,6 @@ class MusicLibrary:
                  if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS),
                 key=lambda p: p.relative_to(self.music_dir).as_posix().casefold(),
             )
-            if len(candidates) > MAX_TRACKS:
-                print(f"[WARN] 找到 {len(candidates)} 首歌曲，只提供前 {MAX_TRACKS} 首")
-                candidates = candidates[:MAX_TRACKS]
 
             updated: dict[str, dict] = {}
             for source in candidates:
