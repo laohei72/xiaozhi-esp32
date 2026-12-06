@@ -1,0 +1,27 @@
+name: Music Server Tests
+
+on:
+  push:
+    branches:
+      - feature/music-playback
+    paths:
+      - "tools/music_server/**"
+      - ".github/workflows/test-music-server.yml"
+  pull_request:
+    paths:
+      - "tools/music_server/**"
+      - ".github/workflows/test-music-server.yml"
+  workflow_dispatch:
+
+jobs:
+  music-server-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run music server tests
+        run: python tools/music_server/test_music_server.py
