@@ -31,33 +31,38 @@ void RegisterMusicTools() {
 
     Property query("query", kPropertyTypeString, std::string());
     query.SetMaxLength(128);
+    Property offset("offset", kPropertyTypeInteger, 0, 0, 100000);
+    Property limit("limit", kPropertyTypeInteger, 10, 1, 10);
 
     mcp_server.AddTool(
         "self.music.list",
-        "Read the local music-library snapshot without transferring the full catalogue. "
-        "With query omitted or empty, return only status and total count. For a named-song request, "
-        "call this tool with query set to the requested title; it returns at most five matching "
-        "candidates, each with the exact opaque song_id and title. Match plausible speech-recognition "
+        "Read the local music-library snapshot. For a request to list/show the catalogue or song names, "
+        "call with query omitted and use the default page (offset=0, limit=10). Each response contains "
+        "up to ten songs, total count, offset, page, has_more, and next_offset. If has_more is true, "
+        "continue by calling this tool again with offset set to the exact next_offset returned and "
+        "limit=10; repeat until has_more=false. Never request more than ten catalogue entries in one "
+        "call. Present the pages to the user in order and do not skip or duplicate entries. When the "
+        "user only asks how many songs are in the library, report count and do not read out the page. "
+        "For a named-song request, call with query set to the requested title; this returns at most "
+        "five matching candidates with exact opaque song IDs. Match plausible speech-recognition "
         "homophones or small transcription errors against those candidates. If one candidate is "
         "plausible but ambiguous, ask the user to confirm it. If no candidate is returned, say the "
         "song was not found in the local library and ask whether the user wants an external search; "
-        "never search externally unless explicitly asked. If the user says 'in my library', never "
-        "use external search. For a casual request such as 'play a song', call with query='*' to "
-        "receive one randomly selected local song. Use only the exact song_id returned here when "
-        "calling self.music.control or creating a music reminder; never invent or modify an ID. "
-        "If status is 'loading', retry self.music.list once within the same user request. Do not "
-        "call control or create a music reminder until status='ready' supplies the exact song_id. "
-        "Do not retry in an unbounded loop. If the second result is still loading, explain that "
-        "lookup is in progress and ask the user to try again. If status is 'unavailable', respect "
-        "the cooldown and report that the home music server is temporarily unavailable. "
-        "Only report the total count when the user asks how many songs are in the library. "
-        "Do not narrate or transmit the full catalogue.",
-        PropertyList({query}),
+        "never search externally unless explicitly asked. If the user says 'in my library', never use "
+        "external search. For a casual request such as 'play a song', call with query='*' to receive "
+        "one randomly selected local song. Use only exact song IDs returned here when calling "
+        "self.music.control or creating a music reminder; never invent or modify an ID. If status is "
+        "'loading', retry self.music.list once within the same user request. Do not call control or "
+        "create a music reminder until status='ready' supplies the exact song ID. If status is "
+        "'unavailable', respect the cooldown and report that the home music server is temporarily unavailable.",
+        PropertyList({query, offset, limit}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
             std::string error;
             const bool success = app.MusicMcpList(
-                properties["query"].value<std::string>(), result, error);
+                properties["query"].value<std::string>(),
+                properties["offset"].value<int>(),
+                properties["limit"].value<int>(), result, error);
             return ParseApplicationResult(success, result, error);
         });
 
