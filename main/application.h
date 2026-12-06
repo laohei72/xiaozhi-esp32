@@ -141,7 +141,7 @@ public:
     void MusicStopTest();
     void MusicStatusTest();
     // MCP music operations are invoked on the Application main task by McpServer.
-    bool MusicMcpList(const std::string& query, std::string& result, std::string& error);
+    bool MusicMcpList(const std::string& query, int offset, int limit, std::string& result, std::string& error);
     bool MusicMcpRefresh(std::string& result, std::string& error);
     bool MusicMcpControl(const std::string& action, const std::string& song_id,
                          const std::string& song_ids, int repeat_count, bool loop,
