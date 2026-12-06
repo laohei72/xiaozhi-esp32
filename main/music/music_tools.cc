@@ -64,6 +64,17 @@ void RegisterMusicTools() {
             return ParseApplicationResult(success, result, error);
         });
 
+    mcp_server.AddTool(
+        "self.music.refresh",
+        "Explicitly refresh the home music library from the music server. Use this tool only when the user asks to refresh or update the library, or explicitly asks to check for newly added songs. This starts one asynchronous refresh and returns immediately. On success, the firmware replaces the in-memory song snapshot; on failure, the previous snapshot is kept. Do not call self.music.refresh for ordinary song lookup or playback. After starting a refresh, tell the user it is in progress; a later self.music.list call reads the latest completed snapshot.",
+        PropertyList(),
+        [&app](const PropertyList&) -> ToolResult {
+            std::string result;
+            std::string error;
+            const bool success = app.MusicMcpRefresh(result, error);
+            return ParseApplicationResult(success, result, error);
+        });
+
     Property action("action", kPropertyTypeString);
     action.SetMaxLength(16);
     Property song_id("song_id", kPropertyTypeString, std::string());

@@ -2010,6 +2010,87 @@ void Application::MusicStatusTest() {
 }
 
 
+bool Application::MusicMcpRefresh(std::string& result, std::string& error) {
+    auto make_status_result = [&result, &error](const char* status,
+                                                 const char* message) -> bool {
+        CJsonUniquePtr root(cJSON_CreateObject());
+        if (!root) {
+            error = "无法创建曲库刷新响应。";
+            return false;
+        }
+        cJSON_AddStringToObject(root.get(), "status", status);
+        cJSON_AddStringToObject(root.get(), "message", message);
+        CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
+        if (!encoded) {
+            error = "无法编码曲库刷新响应。";
+            return false;
+        }
+        result = encoded.get();
+        return true;
+    };
+
+    if (music_library_client_.IsFetching()) {
+        return make_status_result(
+            "loading", "已有曲库读取或刷新请求正在进行，请稍后再查询曲库。");
+    }
+
+    const bool started = music_library_client_.FetchAsync(
+        kMusicServerBaseUrl,
+        [this](bool success, const std::vector<MusicPlayer::Track>& songs,
+               const std::string& fetch_error) {
+            Schedule([this, success, songs, fetch_error]() {
+                if (success) {
+                    music_test_songs_ = songs;
+                    music_library_list_ready_for_mcp_ = true;
+                    music_library_retry_not_before_ms_ = 0;
+                    music_library_last_error_.clear();
+                    ESP_LOGI(TAG, "Explicit MCP music library refresh ready: %u song(s)",
+                             static_cast<unsigned>(music_test_songs_.size()));
+
+                    if (pending_music_alarm_) {
+                        const uint32_t reminder_id = pending_music_alarm_->id;
+                        if (music_test_songs_.empty()) {
+                            pending_music_alarm_.reset();
+                            reminder_manager_.MarkPlaybackFailed(reminder_id);
+                            reminder_retry_not_before_ms_ =
+                                NowMonotonicMs() + kReminderRetryDelayMs;
+                            ESP_LOGW(TAG, "Music library is empty; music alarm %lu remains retryable",
+                                     static_cast<unsigned long>(reminder_id));
+                        } else {
+                            ReminderTask alarm = std::move(*pending_music_alarm_);
+                            pending_music_alarm_.reset();
+                            StartMusicAlarm(alarm);
+                        }
+                    }
+                } else {
+                    music_library_last_error_ = fetch_error.empty()
+                        ? "音乐服务器暂时不可用。" : fetch_error;
+                    music_library_retry_not_before_ms_ =
+                        NowMonotonicMs() + 30 * 1000;
+                    ESP_LOGW(TAG, "Explicit MCP music library refresh failed: %s",
+                             music_library_last_error_.c_str());
+
+                    if (pending_music_alarm_) {
+                        const uint32_t reminder_id = pending_music_alarm_->id;
+                        pending_music_alarm_.reset();
+                        reminder_manager_.MarkPlaybackFailed(reminder_id);
+                        reminder_retry_not_before_ms_ =
+                            NowMonotonicMs() + kReminderRetryDelayMs;
+                    }
+                }
+            });
+        });
+
+    if (!started && !music_library_client_.IsFetching()) {
+        error = "无法启动曲库刷新任务，请稍后重试。";
+        return false;
+    }
+
+    return make_status_result(
+        "refreshing",
+        "已开始从音乐服务器刷新曲库。刷新成功后会更新本地快照；失败时保留原有曲库。稍后调用 self.music.list 查看当前曲库。");
+}
+
 bool Application::MusicMcpList(std::string& result, std::string& error) {
     if (music_library_client_.IsFetching()) {
         CJsonUniquePtr root(cJSON_CreateObject());
