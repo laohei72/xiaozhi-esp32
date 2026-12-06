@@ -149,4 +149,4 @@ Range 起点必须是偶数，以保持 16-bit PCM sample 对齐。无效范围�
 py .\tools\music_server\test_music_server.py
 ```
 
-测试覆盖曲库 JSON、完整 PCM 响应、HTTP Range 206、奇数字节偏移 416、不存在歌曲 404，以及原始源文件删除后 PCM 缓存仍可作为独立曲目提供。
+测试覆盖曲库 JSON、完整 PCM 响应、HTTP Range 206、奇数字节偏移 416、不存在歌曲 404、原始源文件删除后 PCM 缓存仍可作为独立曲目提供，以及 WMA 文件扫描、FFmpeg 转码参数和 PCM 缓存复用（WMA 转码测试使用模拟 FFmpeg，不要求测试机安装 FFmpeg）。
