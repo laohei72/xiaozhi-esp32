@@ -2260,19 +2260,20 @@ bool Application::MusicMcpList(const std::string& query, int offset, int limit, 
         }
         cJSON_AddNumberToObject(root.get(), "matched", static_cast<double>(matched_count));
     } else {
-        constexpr size_t kCataloguePageSize = 10;
         const size_t total = music_test_songs_.size();
-        const size_t start = std::min(offset, total);
-        const size_t end = std::min(start + limit, total);
+        const size_t page_limit = static_cast<size_t>(std::max(1, std::min(limit, 10)));
+        const size_t requested_offset = static_cast<size_t>(std::max(offset, 0));
+        const size_t start = std::min(requested_offset, total);
+        const size_t end = std::min(start + page_limit, total);
         for (size_t i = start; i < end; ++i) {
             if (!add_song(music_test_songs_[i])) {
                 return false;
             }
         }
         cJSON_AddNumberToObject(root.get(), "offset", static_cast<double>(start));
-        cJSON_AddNumberToObject(root.get(), "limit", static_cast<double>(limit));
+        cJSON_AddNumberToObject(root.get(), "limit", static_cast<double>(page_limit));
         cJSON_AddNumberToObject(root.get(), "page",
-                                static_cast<double>(start / kCataloguePageSize + 1));
+                                static_cast<double>(start / page_limit + 1));
         const bool has_more = end < total;
         cJSON_AddBoolToObject(root.get(), "has_more", has_more);
         if (has_more) {
