@@ -77,11 +77,11 @@ std::string DFPlayerController::ResultLocked(const char* s, bool confirmed, cons
  char b[512];
  if (code) {
   std::snprintf(b, sizeof(b),
-                "{\\"status\\":\\"%s\\",\\"confirmed\\":%s,\\"message\\":\\"%s\\",\\"code\\":\\"%s\\",\\"last_command\\":\\"%s\\"}",
+                "{\"status\":\"%s\",\"confirmed\":%s,\"message\":\"%s\",\"code\":\"%s\",\"last_command\":\"%s\"}",
                 s, confirmed ? "true" : "false", msg, code, last_command_.c_str());
  } else {
   std::snprintf(b, sizeof(b),
-                "{\\"status\\":\\"%s\\",\\"confirmed\\":%s,\\"message\\":\\"%s\\",\\"last_command\\":\\"%s\\"}",
+                "{\"status\":\"%s\",\"confirmed\":%s,\"message\":\"%s\",\"last_command\":\"%s\"}",
                 s, confirmed ? "true" : "false", msg, last_command_.c_str());
  }
  return b;
