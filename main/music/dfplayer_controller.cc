@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <esp_err.h>
 #include <esp_log.h>
+#include <esp_log_buffer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "settings.h"
@@ -49,7 +50,7 @@ bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback)
  int n=uart_write_bytes(kUart,f.data(),f.size());
  if(n!=static_cast<int>(f.size())){last_status_="failed";last_confirmed_=false;return false;}
  ESP_LOGI(TAG,"TX command=0x%02X feedback=%u param=0x%04X, frame:",cmd,fb,p);
- esp_log_buffer_hex(TAG,f.data(),f.size());
+ ESP_LOG_BUFFER_HEX(TAG,f.data(),f.size());
  esp_err_t tx_wait=uart_wait_tx_done(kUart,pdMS_TO_TICKS(100));
  if(tx_wait!=ESP_OK){ESP_LOGW(TAG,"uart_wait_tx_done: %s",esp_err_to_name(tx_wait));}
  last_status_="sent";last_confirmed_=false;return true;
@@ -69,12 +70,12 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t ti
    if(f[7]!=(sum>>8)||f[8]!=(sum&255))continue;
    value=static_cast<uint16_t>((f[5]<<8)|f[6]);
    ESP_LOGI(TAG,"RX query 0x%02X valid response value=%u; raw bytes=%u",cmd,value,(unsigned)raw_used);
-   if(raw_used)esp_log_buffer_hex(TAG,raw.data(),raw_used);
+   if(raw_used)ESP_LOG_BUFFER_HEX(TAG,raw.data(),raw_used);
    return true;
   }
  }
  ESP_LOGW(TAG,"RX query 0x%02X timeout after %u ms; received %u byte(s)",cmd,(unsigned)timeout,(unsigned)raw_used);
- if(raw_used)esp_log_buffer_hex(TAG,raw.data(),raw_used);
+ if(raw_used)ESP_LOG_BUFFER_HEX(TAG,raw.data(),raw_used);
  else ESP_LOGW(TAG,"RX query 0x%02X: no UART bytes received",cmd);
  return false;
 }
