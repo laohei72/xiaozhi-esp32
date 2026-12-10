@@ -51,22 +51,34 @@ bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback)
  uart_wait_tx_done(kUart,pdMS_TO_TICKS(100));last_status_="sent";last_confirmed_=false;return true;
 }
 bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t timeout){
- std::array<uint8_t,10> f{};size_t used=0;TickType_t start=xTaskGetTickCount(),limit=pdMS_TO_TICKS(timeout);
+ std::array<uint8_t,10> f{};std::array<uint8_t,64> raw{};size_t used=0,raw_used=0;
+ TickType_t start=xTaskGetTickCount(),limit=pdMS_TO_TICKS(timeout);
  while(xTaskGetTickCount()-start<limit){
   uint8_t b=0;if(uart_read_bytes(kUart,&b,1,pdMS_TO_TICKS(20))!=1)continue;
-  if (used == 0 && b != kStart) {
-   continue;
-  }
-  f[used++] = b;
-  if(used==10){used=0;if(f[9]!=kEnd||f[1]!=kVersion||f[2]!=kLength||f[3]!=cmd)continue;
+  if(raw_used<raw.size())raw[raw_used++]=b;
+  if(used==0&&b!=kStart)continue;
+  f[used++]=b;
+  if(used==10){
+   used=0;
+   if(f[9]!=kEnd||f[1]!=kVersion||f[2]!=kLength||f[3]!=cmd)continue;
    uint16_t sum=static_cast<uint16_t>(0U-(f[1]+f[2]+f[3]+f[4]+f[5]+f[6]));
    if(f[7]!=(sum>>8)||f[8]!=(sum&255))continue;
-   value=static_cast<uint16_t>((f[5]<<8)|f[6]);return true;
+   value=static_cast<uint16_t>((f[5]<<8)|f[6]);
+   ESP_LOGI(TAG,"RX query 0x%02X valid response value=%u; raw bytes=%u",cmd,value,(unsigned)raw_used);
+   if(raw_used)esp_log_buffer_hex(TAG,raw.data(),raw_used);
+   return true;
   }
- }return false;
+ }
+ ESP_LOGW(TAG,"RX query 0x%02X timeout after %u ms; received %u byte(s)",cmd,(unsigned)timeout,(unsigned)raw_used);
+ if(raw_used)esp_log_buffer_hex(TAG,raw.data(),raw_used);
+ else ESP_LOGW(TAG,"RX query 0x%02X: no UART bytes received",cmd);
+ return false;
 }
 bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value){
- uart_flush_input(kUart);return SendCommandLocked(cmd,0,true)&&ReadFrameLocked(cmd,value,kResponseMs);
+ uart_flush_input(kUart);
+ ESP_LOGI(TAG,"TX query 0x%02X feedback=1",cmd);
+ if(!SendCommandLocked(cmd,0,true)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
+ return ReadFrameLocked(cmd,value,kResponseMs);
 }
 int DFPlayerController::CheckCardLocked(){
  uint16_t devices=0;
