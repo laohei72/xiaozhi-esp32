@@ -1,15 +1,12 @@
 #include "music_tools.h"
 
 #include <string>
-#include <functional>
-#include <utility>
-
-#include "dfplayer_controller.h"
 
 #include <cJSON.h>
 
 #include "application.h"
 #include "cjson_utils.h"
+#include "dfplayer_controller.h"
 #include "mcp_server.h"
 
 namespace {
@@ -25,8 +22,14 @@ ToolResult ParseApplicationResult(bool success, const std::string& json,
         return std::unexpected("The music subsystem returned an invalid result.");
     }
     return root.release();
+}
 
-
+ToolResult ParseLocalPlayerResult(const std::string& json) {
+    CJsonUniquePtr root(cJSON_Parse(json.c_str()));
+    if (root == nullptr || !cJSON_IsObject(root.get())) {
+        return std::unexpected("本地播放器返回了无效结果");
+    }
+    return root.release();
 }
 
 }  // namespace
@@ -94,7 +97,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.control",
-        "Control music playback from the home music server. Supported actions are play, pause, resume, and stop. For every named-song request, call self.music.list with query set to the requested title and use only exact song_id values returned by that query. Never guess IDs or silently substitute another song. For play, provide either song_id for one song or song_ids as an ordered comma-separated list of up to 20 exact IDs; do not provide both. repeat_count is the number of complete list rounds (1-99, default 1). For example, three songs A,B,C with repeat_count=2 play A,B,C,A,B,C. A single song with repeat_count=3 plays it three times. Set loop=true only when the user explicitly asks for continuous looping; loop=true requires repeat_count=1. A new play plan replaces the previous plan, including a currently playing or paused plan. Pause and resume preserve the current track position and remaining plan. Stop cancels the entire plan. Music shares the speaker with Xiaozhi and reminders; firmware arbitrates audio ownership. A plan starts only after the current voice conversation and higher-priority reminder/audio work have finished. After accepting a play request, give at most one short confirmation and do not continue the conversation. The firmware closes the current voice session after that confirmation and starts playback after reaching Idle. For a generic request, choose one song from the returned list. The plan holds up to 20 ordered songs; finite repeat is limited to 99 rounds. Do not simulate looping by repeatedly calling this tool. A successful result means the plan was accepted, not that playback has completed. Do not repeatedly call the tool for the same accepted request.",
+        "Control music playback from the home music server. Supported actions are play, pause, resume, and stop. For every named-song request, call self.music.list with query set to the requested title and use only exact song_id values returned by that query. Never guess IDs or silently substitute another song. For play, provide either song_id for one song or song_ids as an ordered comma-separated list of up to 20 exact IDs; do not provide both. repeat_count is the number of complete list rounds (1-99, default 1). For example, three songs A,B,C with repeat_count=2 play A,B,C,A,B,C. A single song with repeat_count=3 plays it three times. Set loop=true only when the user explicitly asks for continuous looping; loop=true requires repeat_count=1. A new play plan replaces the previous plan, including a currently playing or paused plan. Pause and resume preserve the current track position and remaining plan. Stop cancels the entire plan. Music shares the speaker with Xiaozhi and reminders; firmware arbitrates audio ownership. A plan starts only after the current voice conversation and higher-priority reminder/audio work have finished. After accepting a play request, give at most one short confirmation and do not continue the conversation. The firmware closes the current voice session after that confirmation and starts playback after reaching Idle. For a generic request, choose one song from the returned list. The plan holds up to 20 ordered songs; finite repeat is limited to 99 rounds. Do not simulate looping by repeatedly calling this tool. A successful result means the plan was accepted, not that playback has completed. Do not repeatedly call the tool for the same accepted request. This tool controls network/server music only; never use it for the DFPlayer Mini TF-card player. Use self.music.local_control for local TF-card playback.",
         PropertyList({action, song_id, song_ids, repeat_count, loop}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -110,7 +113,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.status",
-        "Get the current music playback state, current song, confirmed resume offset, and playback-plan progress. Use this when the user asks whether music is playing, paused, or stopped, or asks about the active playlist/repeat count. The resume offset is a confirmed byte position saved after the audio output queue drains, not a live elapsed-time counter. Status includes plan_active, playlist_size, current_track_index, completed_rounds, repeat_count, and loop. Use self.music.history for recent playback records, including completed, stopped, failed, and interrupted tracks.",
+        "Get the current network/server music playback state, current song, confirmed resume offset, and playback-plan progress. Use this when the user asks whether network music is playing, paused, or stopped, or asks about the active network playlist/repeat count. This does not report the DFPlayer Mini local TF-card player; use self.music.local_status for that. The resume offset is a confirmed byte position saved after the audio output queue drains, not a live elapsed-time counter. Status includes plan_active, playlist_size, current_track_index, completed_rounds, repeat_count, and loop. Use self.music.history for recent network playback records, including completed, stopped, failed, and interrupted tracks.",
         PropertyList(),
         [&app](const PropertyList&) -> ToolResult {
             std::string result;
@@ -118,10 +121,11 @@ void RegisterMusicTools() {
             const bool success = app.MusicMcpStatus(result, error);
             return ParseApplicationResult(success, result, error);
         });
+
     Property history_limit("limit", kPropertyTypeInteger, 20, 1, 100);
     mcp_server.AddTool(
         "self.music.history",
-        "Read recent local music playback history, newest first. Returns up to 100 records with song title, start/end Unix timestamps, actual played duration in milliseconds, result, and counts of reminder interruptions, voice-conversation interruptions, and manual pauses. Pause/resume, wake-word conversations, and reminder interruptions remain one logical record; paused time is excluded. Use this tool when the user asks what songs were played or requests playback history. This is historical data, not the current playback state; use self.music.status for current state.",
+        "Read recent network/server music playback history, newest first. Returns up to 100 records with song title, start/end Unix timestamps, actual played duration in milliseconds, result, and counts of reminder interruptions, voice-conversation interruptions, and manual pauses. Pause/resume, wake-word conversations, and reminder interruptions remain one logical record; paused time is excluded. Use this tool when the user asks what network songs were played or requests network playback history. This is historical data, not the current playback state; use self.music.status for current network music state.",
         PropertyList({history_limit}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -130,36 +134,44 @@ void RegisterMusicTools() {
                 properties["limit"].value<int>(), result, error);
             return ParseApplicationResult(success, result, error);
         });
-    auto add_local_tool = [&mcp_server](const std::string& name, const std::string& description,
-                                        const PropertyList& properties,
-                                        std::function<std::string(const PropertyList&)> action) {
-        mcp_server.AddTool(name, description, properties,
-            [action = std::move(action)](const PropertyList& args) -> ToolResult {
-                const std::string json = action(args);
-                CJsonUniquePtr root(cJSON_Parse(json.c_str()));
-                if (root == nullptr || !cJSON_IsObject(root.get())) return std::unexpected("本地播放器返回了无效结果");
-                return root.release();
-            });
-    };
-    Property local_track("track", kPropertyTypeInteger, 1, 1, 3000);
-    add_local_tool("self.music.play_local",
-        "Play a numbered track from the DFPlayer Mini local TF card. Separate from network/server music and self.music.play.",
-        PropertyList({local_track}), [](const PropertyList& p) { return DFPlayerController::GetInstance().Play(static_cast<uint16_t>(p["track"].value<int>())); });
-    add_local_tool("self.music.pause_local", "Pause the DFPlayer Mini local TF-card player; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Pause(); });
-    add_local_tool("self.music.resume_local", "Resume the DFPlayer Mini local TF-card player; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Resume(); });
-    add_local_tool("self.music.stop_local", "Stop (not pause) the DFPlayer Mini local TF-card player; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Stop(); });
-    add_local_tool("self.music.next_local", "Play the next DFPlayer Mini local TF-card track; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Next(); });
-    add_local_tool("self.music.previous_local", "Play the previous DFPlayer Mini local TF-card track; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Previous(); });
-    Property local_volume("volume", kPropertyTypeInteger, 15, 0, 30);
-    add_local_tool("self.music.volume_local", "Set DFPlayer Mini local TF-card volume (0-30); does not change I2S/network music volume.",
-        PropertyList({local_volume}), [](const PropertyList& p) { return DFPlayerController::GetInstance().SetVolume(p["volume"].value<int>()); });
-    add_local_tool("self.music.status_local", "Query DFPlayer Mini local TF-card presence, BUSY pin and player state; separate from network/server music status.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Status(); });
 
+    Property local_action("action", kPropertyTypeString);
+    local_action.SetMaxLength(16);
+    Property local_value("value", kPropertyTypeInteger, 1, 0, 3000);
+    mcp_server.AddTool(
+        "self.music.local_control",
+        "Control the DFPlayer Mini local TF-card player only; this is separate from network/server music controlled by self.music.control. Supported action values: play, pause, resume, stop, next, previous, set_volume. For play, value is the track number (1-3000). For set_volume, value is the volume (0-30). For pause, resume, stop, next, and previous, value is ignored. Do not use this tool for songs in the home network music server. A successful command response may mean the command was sent, not that playback completion was confirmed.",
+        PropertyList({local_action, local_value}),
+        [](const PropertyList& properties) -> ToolResult {
+            const std::string action = properties["action"].value<std::string>();
+            const int value = properties["value"].value<int>();
+            auto& player = DFPlayerController::GetInstance();
 
+            if (action == "play") {
+                if (value < 1 || value > 3000) {
+                    return std::unexpected("play 的 value 必须是 1 到 3000 之间的曲目编号");
+                }
+                return ParseLocalPlayerResult(player.Play(static_cast<uint16_t>(value)));
+            }
+            if (action == "pause") return ParseLocalPlayerResult(player.Pause());
+            if (action == "resume") return ParseLocalPlayerResult(player.Resume());
+            if (action == "stop") return ParseLocalPlayerResult(player.Stop());
+            if (action == "next") return ParseLocalPlayerResult(player.Next());
+            if (action == "previous") return ParseLocalPlayerResult(player.Previous());
+            if (action == "set_volume") {
+                if (value < 0 || value > 30) {
+                    return std::unexpected("set_volume 的 value 必须是 0 到 30 之间的音量");
+                }
+                return ParseLocalPlayerResult(player.SetVolume(value));
+            }
+            return std::unexpected("不支持的本地音乐 action；可用值：play、pause、resume、stop、next、previous、set_volume");
+        });
+
+    mcp_server.AddTool(
+        "self.music.local_status",
+        "Query the DFPlayer Mini local TF-card player only. Returns initialization state, TF-card presence, online-device count, BUSY pin/player state and volume. This does not report network/server music; use self.music.status for network playback state.",
+        PropertyList(),
+        [](const PropertyList&) -> ToolResult {
+            return ParseLocalPlayerResult(DFPlayerController::GetInstance().Status());
+        });
 }
