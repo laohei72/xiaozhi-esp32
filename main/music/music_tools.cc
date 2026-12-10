@@ -59,7 +59,7 @@ void RegisterMusicTools() {
         "song was not found in the home LAN music server catalogue and ask whether the user wants an external search; "
         "never search externally unless explicitly asked. If the user says 'in my library', never use "
         "external search. For a casual request such as 'play a song', call with query='*' to receive "
-        "one randomly selected local song. Use only exact song IDs returned here when calling "
+        "one randomly selected song from the home LAN music server. Use only exact song IDs returned here when calling "
         "self.music.control or creating a music reminder; never invent or modify an ID. If status is "
         "'loading', retry self.music.list once within the same user request. Do not call control or "
         "create a music reminder until status='ready' supplies the exact song ID. If status is "
@@ -169,7 +169,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.dfplayer.status",
-        "Query the DFPlayer Mini local TF-card player only. Returns initialization state, TF-card presence, online-device count, BUSY pin/player state and volume. This does not report network/server music; use self.music.status for home LAN network-server playback state.",
+        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态，包括初始化状态、TF 卡是否识别、在线设备数量、BUSY 引脚/播放状态和 DFPlayer 自身音量。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具。绝不能用 self.music.status 或设备总音量代替；self.music.status 只查询电脑局域网音乐服务器的网络播放状态。",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
             return ParseLocalPlayerResult(DFPlayerController::GetInstance().Status());
