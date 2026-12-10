@@ -2,6 +2,7 @@
 #define DFPLAYER_CONTROLLER_H_
 
 #include <cstdint>
+#include <array>
 #include <string>
 #include <mutex>
 
@@ -28,7 +29,7 @@ private:
 
     bool SendCommandLocked(uint8_t command, uint16_t parameter, bool feedback = false);
     bool QueryLocked(uint8_t command, uint16_t& value);
-    bool ReadFrameLocked(uint8_t expected_command, uint16_t& value, uint32_t timeout_ms);
+    bool ReadFrameLocked(uint8_t expected_command, const std::array<uint8_t, 10>& transmitted_frame, uint16_t& value, uint32_t timeout_ms);
     int CheckCardLocked();
     std::string ResultLocked(const char* status, bool confirmed, const char* message,
                              const char* code = nullptr) const;
