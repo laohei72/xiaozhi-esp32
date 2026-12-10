@@ -13,7 +13,7 @@
 namespace {
 constexpr uart_port_t kUart=UART_NUM_2;
 constexpr gpio_num_t kTx=GPIO_NUM_17, kRx=GPIO_NUM_21, kBusy=GPIO_NUM_38;
-constexpr uint32_t kLockMs=250, kResponseMs=350;
+constexpr uint32_t kLockMs=250, kResponseMs=1000;
 constexpr uint8_t kStart=0x7E,kVersion=0xFF,kLength=0x06,kEnd=0xEF;
 }
 DFPlayerController& DFPlayerController::GetInstance(){static DFPlayerController v;return v;}
@@ -26,32 +26,72 @@ bool DFPlayerController::Initialize(){
  esp_err_t e=uart_param_config(kUart,&c);
  if(e!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"uart config: %s",esp_err_to_name(e));return false;}
  e=uart_set_pin(kUart,kTx,kRx,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE);
- if(e!=ESP_OK){last_status_="failed";return false;}
+ if(e!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"uart set pin: %s",esp_err_to_name(e));return false;}
  e=uart_driver_install(kUart,1024,0,0,nullptr,0);
- if(e!=ESP_OK&&e!=ESP_ERR_INVALID_STATE){last_status_="failed";return false;}
+ if(e!=ESP_OK&&e!=ESP_ERR_INVALID_STATE){last_status_="failed";ESP_LOGE(TAG,"uart driver install: %s",esp_err_to_name(e));return false;}
+ if(e==ESP_ERR_INVALID_STATE)ESP_LOGW(TAG,"UART driver already installed; reusing UART2");
+ if(uart_flush_input(kUart)!=ESP_OK)ESP_LOGW(TAG,"Initial UART RX buffer flush failed");
  gpio_config_t g={};g.pin_bit_mask=1ULL<<kBusy;g.mode=GPIO_MODE_INPUT;
  g.pull_up_en=GPIO_PULLUP_ENABLE;g.pull_down_en=GPIO_PULLDOWN_DISABLE;g.intr_type=GPIO_INTR_DISABLE;
- if(gpio_config(&g)!=ESP_OK){last_status_="failed";return false;}
+ if(gpio_config(&g)!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"BUSY GPIO configuration failed");return false;}
  busy_pin_configured_=true;
  Settings s("dfplayer", false);
- volume_ = static_cast<int>(std::clamp<int32_t>(s.GetInt("volume", 15), 0, 30));
+ volume_=static_cast<int>(std::clamp<int32_t>(s.GetInt("volume",15),0,30));
 
- // DFPlayer reports its available media asynchronously with command 0x3F.
- // Wait for that report (up to 3 seconds) before sending any control command.
- ESP_LOGI(TAG,"Waiting up to 3000 ms for DFPlayer power-on initialization report (0x3F)");
- uint16_t devices=0;
- bool init_report=ReadFrameLocked(0x3F,devices,3000);
- if(init_report){
-  last_device_count_=devices;
-  tf_card_present_=(devices&0x0002)!=0;
-  ESP_LOGI(TAG,"DFPlayer initialization complete, online device mask=0x%04X, TF=%s",
-           devices,tf_card_present_?"present":"absent");
- }else{
-  ESP_LOGW(TAG,"No 0x3F initialization report received within 3000 ms; continuing after startup wait");
+ // UART readiness is separate from successful communication with the module.
+ initialized_=true;
+ last_command_="initialize";
+ last_status_="communication_unverified";
+ last_confirmed_=false;
+ ESP_LOGI(TAG,"step 1 UART2 ready: 9600 8N1, TX=%d RX=%d BUSY=%d",(int)kTx,(int)kRx,(int)kBusy);
+ ESP_LOGI(TAG,"step 2 waiting 2000 ms for DFPlayer startup");
+ vTaskDelay(pdMS_TO_TICKS(2000));
+
+ auto reset_and_wait=[&](int round){
+  ESP_LOGI(TAG,"round %d: sending reset 0x0C, feedback=0",round);
+  if(!SendCommandLocked(0x0C,0,false)){ESP_LOGE(TAG,"round %d: reset TX failed",round);return false;}
+  ESP_LOGI(TAG,"round %d: reset sent; waiting 1500 ms for restart",round);
+  std::array<uint8_t,64> raw{};size_t used=0;
+  TickType_t start=xTaskGetTickCount(),limit=pdMS_TO_TICKS(1500);
+  while(xTaskGetTickCount()-start<limit){
+   uint8_t byte=0;
+   if(uart_read_bytes(kUart,&byte,1,pdMS_TO_TICKS(20))==1&&used<raw.size())raw[used++]=byte;
+  }
+  if(used){ESP_LOGI(TAG,"round %d: %u unsolicited UART byte(s) during reset wait:",round,(unsigned)used);ESP_LOG_BUFFER_HEX(TAG,raw.data(),used);}
+  else ESP_LOGI(TAG,"round %d: no unsolicited UART bytes during reset wait",round);
+  ESP_LOGI(TAG,"round %d: BUSY level after reset=%d",round,busy_pin_configured_?gpio_get_level(kBusy):-1);
+  return true;
+ };
+ auto configure_tf=[&](int round){
+  ESP_LOGI(TAG,"round %d: selecting TF 0x09 param=0x0002 feedback=0",round);
+  if(!SendCommandLocked(0x09,0x0002,false)){ESP_LOGE(TAG,"round %d: select TF TX failed",round);return false;}
+  vTaskDelay(pdMS_TO_TICKS(200));
+  ESP_LOGI(TAG,"round %d: setting volume 0x06 param=%d feedback=0",round,volume_);
+  if(!SendCommandLocked(0x06,static_cast<uint16_t>(volume_),false)){ESP_LOGE(TAG,"round %d: set volume TX failed",round);return false;}
+  vTaskDelay(pdMS_TO_TICKS(200));
+  return true;
+ };
+
+ bool verified=false;uint16_t file_count=0;
+ for(int round=1;round<=2&&!verified;++round){
+  if(round==1)ESP_LOGI(TAG,"step 3 first reset/wake experiment");
+  else ESP_LOGW(TAG,"step 7 first query failed; performing the only retry");
+  if(!reset_and_wait(round)||!configure_tf(round))continue;
+  ESP_LOGI(TAG,"round %d: querying TF file count 0x48 feedback=0 timeout=1000 ms",round);
+  if(QueryLocked(0x48,file_count)){
+   verified=true;last_device_count_=file_count;tf_card_present_=file_count>0;
+   last_status_="confirmed";last_confirmed_=true;
+   ESP_LOGI(TAG,"round %d: query 0x48 VALID response, file_count=%u, TF=%s",
+            round,file_count,tf_card_present_?"present":"empty_or_absent");
+  }else{
+   ESP_LOGW(TAG,"round %d: query 0x48 timeout/invalid response; BUSY=%d",
+            round,busy_pin_configured_?gpio_get_level(kBusy):-1);
+  }
  }
- initialized_=true;last_command_="initialize";last_status_="sent";
- SendCommandLocked(0x06,static_cast<uint16_t>(volume_));
- ESP_LOGI(TAG,"DFPlayer UART initialized, baud=9600, TX=17, RX=21, BUSY=38, volume=%d",volume_);
+ if(!verified){last_status_="timeout";last_confirmed_=false;
+  ESP_LOGE(TAG,"UART is ready, but DFPlayer communication was NOT verified after two rounds");
+ }else ESP_LOGI(TAG,"DFPlayer communication verified by valid 0x48 response; file_count=%u",file_count);
+ ESP_LOGI(TAG,"initialization finished: uart_ready=true module_verified=%s volume=%d",verified?"true":"false",volume_);
  return true;
 }
 bool DFPlayerController::ReadyLocked()const{return initialized_;}
@@ -95,15 +135,15 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t ti
 }
 bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value){
  uart_flush_input(kUart);
- ESP_LOGI(TAG,"TX query 0x%02X feedback=1",cmd);
- if(!SendCommandLocked(cmd,0,true)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
+ ESP_LOGI(TAG,"TX query 0x%02X feedback=0, timeout=%u ms",cmd,(unsigned)kResponseMs);
+ if(!SendCommandLocked(cmd,0,false)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
  return ReadFrameLocked(cmd,value,kResponseMs);
 }
 int DFPlayerController::CheckCardLocked(){
  // 0x3F is an unsolicited power-on device bitmask, not a query command.
- // 0x47 is the documented TF-card file-count query.
+ // 0x48 is the MP3-TF-16P TF-card file-count query.
  uint16_t file_count=0;
- if(!QueryLocked(0x47,file_count)){last_status_="timeout";return -1;}
+ if(!QueryLocked(0x48,file_count)){last_status_="timeout";return -1;}
  last_device_count_=file_count;
  tf_card_present_=file_count>0;
  return tf_card_present_?1:0;
@@ -165,7 +205,7 @@ std::string DFPlayerController::Status(){
  last_command_="status";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  uint16_t state=0,file_count=0;
  if(!QueryLocked(0x42,state)){last_status_="timeout";return ResultLocked("timeout",false,"查询播放器状态超时","local_player_command_timeout");}
- if(!QueryLocked(0x47,file_count)){last_status_="timeout";return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
+ if(!QueryLocked(0x48,file_count)){last_status_="timeout";return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
  last_player_state_=state;last_device_count_=file_count;tf_card_present_=file_count>0;
  int busy=busy_pin_configured_?gpio_get_level(kBusy):1;
  char b[512];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":%s,\"tf_file_count\":%u,\"busy\":%s,\"player_state\":%u,\"volume\":%d,\"last_command\":\"status\"}",tf_card_present_?"true":"false",file_count,busy==0?"true":"false",state,volume_);
