@@ -32,7 +32,8 @@ bool DFPlayerController::Initialize(){
  g.pull_up_en=GPIO_PULLUP_ENABLE;g.pull_down_en=GPIO_PULLDOWN_DISABLE;g.intr_type=GPIO_INTR_DISABLE;
  if(gpio_config(&g)!=ESP_OK){last_status_="failed";return false;}
  busy_pin_configured_=true;
- Settings s("dfplayer",false);volume_=std::clamp(s.GetInt("volume",15),0,30);
+ Settings s("dfplayer", false);
+ volume_ = static_cast<int>(std::clamp<int32_t>(s.GetInt("volume", 15), 0, 30));
  initialized_=true;last_command_="initialize";last_status_="sent";
  SendCommandLocked(0x06,static_cast<uint16_t>(volume_));
  ESP_LOGI(TAG,"UART2 initialized TX=%d RX=%d BUSY=%d volume=%d",kTx,kRx,kBusy,volume_);
@@ -53,7 +54,10 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t ti
  std::array<uint8_t,10> f{};size_t used=0;TickType_t start=xTaskGetTickCount(),limit=pdMS_TO_TICKS(timeout);
  while(xTaskGetTickCount()-start<limit){
   uint8_t b=0;if(uart_read_bytes(kUart,&b,1,pdMS_TO_TICKS(20))!=1)continue;
-  if(used==0&&b!=kStart)continue;f[used++]=b;
+  if (used == 0 && b != kStart) {
+   continue;
+  }
+  f[used++] = b;
   if(used==10){used=0;if(f[9]!=kEnd||f[1]!=kVersion||f[2]!=kLength||f[3]!=cmd)continue;
    uint16_t sum=static_cast<uint16_t>(0U-(f[1]+f[2]+f[3]+f[4]+f[5]+f[6]));
    if(f[7]!=(sum>>8)||f[8]!=(sum&255))continue;
@@ -71,7 +75,10 @@ int DFPlayerController::CheckCardLocked(){
 }
 std::string DFPlayerController::ResultLocked(const char* s,bool confirmed,const char* msg,const char* code)const{
  char b[512];if(code)std::snprintf(b,sizeof(b),"{\"status\":\"%s\",\"confirmed\":%s,\"message\":\"%s\",\"code\":\"%s\",\"last_command\":\"%s\"}",s,confirmed?"true":"false",msg,code,last_command_.c_str());
- else std::snprintf(b,sizeof(b),"{\"status\":\"%s\",\"confirmed\":%s,\"message\":\"%s\",\"last_command\":\"%s\"}",s,confirmed?"true":"false",msg,last_command_.c_str());return b;
+ else {
+  else std::snprintf(b,sizeof(b),"{\"status\":\"%s\",\"confirmed\":%s,\"message\":\"%s\",\"last_command\":\"%s\"}",s,confirmed?"true":"false",msg,last_command_.c_str());
+ }
+ return b;
 }
 std::string DFPlayerController::Play(uint16_t t){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\",\"message\":\"本地播放器正忙\"}";
