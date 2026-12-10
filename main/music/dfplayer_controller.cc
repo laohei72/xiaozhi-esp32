@@ -83,7 +83,7 @@ std::string DFPlayerController::Play(uint16_t t){
 }
 std::string DFPlayerController::TogglePlayPause(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
- if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"code\\":\\"local_player_command_failed\\"}";
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  const bool playing=busy_pin_configured_&&gpio_get_level(kBusy)==0;
@@ -93,9 +93,8 @@ std::string DFPlayerController::TogglePlayPause(){
 }
 #define DFPLAYER_SIMPLE_METHOD(Method,Name,Cmd,Message) \
 std::string DFPlayerController::Method(){std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);\
-if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"code\\":\\"local_player_command_failed\\"}";\
-last_command_=Name;if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");\
-if(Cmd != 0x16){int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");}\
+if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";\
+last_command_=Name;if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");\\nif(Cmd != 0x16){int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");}\\
 if(!SendCommandLocked(Cmd,0))return ResultLocked("failed",false,Message,"local_player_command_failed");\
 return ResultLocked("sent",false,Message "命令已发送，尚未收到播放器确认");}
 DFPLAYER_SIMPLE_METHOD(Pause,"pause",0x0E,"暂停")

@@ -26,36 +26,6 @@ ToolResult ParseApplicationResult(bool success, const std::string& json,
     }
     return root.release();
 
-    auto add_local_tool = [&mcp_server](const std::string& name, const std::string& description,
-                                        const PropertyList& properties,
-                                        std::function<std::string(const PropertyList&)> action) {
-        mcp_server.AddTool(name, description, properties,
-            [action = std::move(action)](const PropertyList& args) -> ToolResult {
-                const std::string json = action(args);
-                CJsonUniquePtr root(cJSON_Parse(json.c_str()));
-                if (root == nullptr || !cJSON_IsObject(root.get())) return std::unexpected("本地播放器返回了无效结果");
-                return root.release();
-            });
-    };
-    Property local_track("track", kPropertyTypeInteger, 1, 1, 3000);
-    add_local_tool("self.music.play_local",
-        "Play a numbered track from the DFPlayer Mini local TF card. Separate from network/server music and self.music.play.",
-        PropertyList({local_track}), [](const PropertyList& p) { return DFPlayerController::GetInstance().Play(static_cast<uint16_t>(p["track"].value<int>())); });
-    add_local_tool("self.music.pause_local", "Pause the DFPlayer Mini local TF-card player; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Pause(); });
-    add_local_tool("self.music.resume_local", "Resume the DFPlayer Mini local TF-card player; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Resume(); });
-    add_local_tool("self.music.stop_local", "Stop (not pause) the DFPlayer Mini local TF-card player; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Stop(); });
-    add_local_tool("self.music.next_local", "Play the next DFPlayer Mini local TF-card track; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Next(); });
-    add_local_tool("self.music.previous_local", "Play the previous DFPlayer Mini local TF-card track; separate from network/server music.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Previous(); });
-    Property local_volume("volume", kPropertyTypeInteger, 15, 0, 30);
-    add_local_tool("self.music.volume_local", "Set DFPlayer Mini local TF-card volume (0-30); does not change I2S/network music volume.",
-        PropertyList({local_volume}), [](const PropertyList& p) { return DFPlayerController::GetInstance().SetVolume(p["volume"].value<int>()); });
-    add_local_tool("self.music.status_local", "Query DFPlayer Mini local TF-card presence, BUSY pin and player state; separate from network/server music status.",
-        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Status(); });
 
 }
 
@@ -160,4 +130,36 @@ void RegisterMusicTools() {
                 properties["limit"].value<int>(), result, error);
             return ParseApplicationResult(success, result, error);
         });
+    auto add_local_tool = [&mcp_server](const std::string& name, const std::string& description,
+                                        const PropertyList& properties,
+                                        std::function<std::string(const PropertyList&)> action) {
+        mcp_server.AddTool(name, description, properties,
+            [action = std::move(action)](const PropertyList& args) -> ToolResult {
+                const std::string json = action(args);
+                CJsonUniquePtr root(cJSON_Parse(json.c_str()));
+                if (root == nullptr || !cJSON_IsObject(root.get())) return std::unexpected("本地播放器返回了无效结果");
+                return root.release();
+            });
+    };
+    Property local_track("track", kPropertyTypeInteger, 1, 1, 3000);
+    add_local_tool("self.music.play_local",
+        "Play a numbered track from the DFPlayer Mini local TF card. Separate from network/server music and self.music.play.",
+        PropertyList({local_track}), [](const PropertyList& p) { return DFPlayerController::GetInstance().Play(static_cast<uint16_t>(p["track"].value<int>())); });
+    add_local_tool("self.music.pause_local", "Pause the DFPlayer Mini local TF-card player; separate from network/server music.",
+        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Pause(); });
+    add_local_tool("self.music.resume_local", "Resume the DFPlayer Mini local TF-card player; separate from network/server music.",
+        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Resume(); });
+    add_local_tool("self.music.stop_local", "Stop (not pause) the DFPlayer Mini local TF-card player; separate from network/server music.",
+        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Stop(); });
+    add_local_tool("self.music.next_local", "Play the next DFPlayer Mini local TF-card track; separate from network/server music.",
+        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Next(); });
+    add_local_tool("self.music.previous_local", "Play the previous DFPlayer Mini local TF-card track; separate from network/server music.",
+        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Previous(); });
+    Property local_volume("volume", kPropertyTypeInteger, 15, 0, 30);
+    add_local_tool("self.music.volume_local", "Set DFPlayer Mini local TF-card volume (0-30); does not change I2S/network music volume.",
+        PropertyList({local_volume}), [](const PropertyList& p) { return DFPlayerController::GetInstance().SetVolume(p["volume"].value<int>()); });
+    add_local_tool("self.music.status_local", "Query DFPlayer Mini local TF-card presence, BUSY pin and player state; separate from network/server music status.",
+        PropertyList(), [](const PropertyList&) { return DFPlayerController::GetInstance().Status(); });
+
+
 }
