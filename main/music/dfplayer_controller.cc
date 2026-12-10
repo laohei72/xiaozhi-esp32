@@ -73,10 +73,16 @@ int DFPlayerController::CheckCardLocked(){
  if(!QueryLocked(0x3F,devices)){last_status_="timeout";return -1;}
  last_device_count_=devices;tf_card_present_=devices>0;return tf_card_present_?1:0;
 }
-std::string DFPlayerController::ResultLocked(const char* s,bool confirmed,const char* msg,const char* code)const{
- char b[512];if(code)std::snprintf(b,sizeof(b),"{\"status\":\"%s\",\"confirmed\":%s,\"message\":\"%s\",\"code\":\"%s\",\"last_command\":\"%s\"}",s,confirmed?"true":"false",msg,code,last_command_.c_str());
- else {
-  else std::snprintf(b,sizeof(b),"{\"status\":\"%s\",\"confirmed\":%s,\"message\":\"%s\",\"last_command\":\"%s\"}",s,confirmed?"true":"false",msg,last_command_.c_str());
+std::string DFPlayerController::ResultLocked(const char* s, bool confirmed, const char* msg, const char* code) const {
+ char b[512];
+ if (code) {
+  std::snprintf(b, sizeof(b),
+                "{\\"status\\":\\"%s\\",\\"confirmed\\":%s,\\"message\\":\\"%s\\",\\"code\\":\\"%s\\",\\"last_command\\":\\"%s\\"}",
+                s, confirmed ? "true" : "false", msg, code, last_command_.c_str());
+ } else {
+  std::snprintf(b, sizeof(b),
+                "{\\"status\\":\\"%s\\",\\"confirmed\\":%s,\\"message\\":\\"%s\\",\\"last_command\\":\\"%s\\"}",
+                s, confirmed ? "true" : "false", msg, last_command_.c_str());
  }
  return b;
 }
