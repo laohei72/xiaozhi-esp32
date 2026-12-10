@@ -36,7 +36,7 @@ bool DFPlayerController::Initialize(){
  volume_ = static_cast<int>(std::clamp<int32_t>(s.GetInt("volume", 15), 0, 30));
  initialized_=true;last_command_="initialize";last_status_="sent";
  SendCommandLocked(0x06,static_cast<uint16_t>(volume_));
- ESP_LOGI(TAG,"UART2 initialized TX=%d RX=%d BUSY=%d volume=%d",kTx,kRx,kBusy,volume_);
+ ESP_LOGI(TAG,"DFPlayer UART initialized, baud=9600, TX=17, RX=21, BUSY=38, volume=%d",volume_);
  return true;
 }
 bool DFPlayerController::ReadyLocked()const{return initialized_;}
@@ -48,7 +48,7 @@ bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback)
   static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&255),kEnd};
  int n=uart_write_bytes(kUart,f.data(),f.size());
  if(n!=static_cast<int>(f.size())){last_status_="failed";last_confirmed_=false;return false;}
- uart_wait_tx_done(kUart,pdMS_TO_TICKS(100));last_status_="sent";last_confirmed_=false;return true;
+ ESP_LOGI(TAG,"TX command=0x%02X feedback=%u param=0x%04X, frame:",cmd,fb,p);\n esp_log_buffer_hex(TAG,f.data(),f.size());\n esp_err_t tx_wait=uart_wait_tx_done(kUart,pdMS_TO_TICKS(100));\n if(tx_wait!=ESP_OK){ESP_LOGW(TAG,"uart_wait_tx_done: %s",esp_err_to_name(tx_wait));}\n last_status_="sent";last_confirmed_=false;return true;
 }
 bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t timeout){
  std::array<uint8_t,10> f{};std::array<uint8_t,64> raw{};size_t used=0,raw_used=0;
