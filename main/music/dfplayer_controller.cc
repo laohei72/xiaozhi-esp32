@@ -48,7 +48,11 @@ bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback)
   static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&255),kEnd};
  int n=uart_write_bytes(kUart,f.data(),f.size());
  if(n!=static_cast<int>(f.size())){last_status_="failed";last_confirmed_=false;return false;}
- ESP_LOGI(TAG,"TX command=0x%02X feedback=%u param=0x%04X, frame:",cmd,fb,p);\n esp_log_buffer_hex(TAG,f.data(),f.size());\n esp_err_t tx_wait=uart_wait_tx_done(kUart,pdMS_TO_TICKS(100));\n if(tx_wait!=ESP_OK){ESP_LOGW(TAG,"uart_wait_tx_done: %s",esp_err_to_name(tx_wait));}\n last_status_="sent";last_confirmed_=false;return true;
+ ESP_LOGI(TAG,"TX command=0x%02X feedback=%u param=0x%04X, frame:",cmd,fb,p);
+ esp_log_buffer_hex(TAG,f.data(),f.size());
+ esp_err_t tx_wait=uart_wait_tx_done(kUart,pdMS_TO_TICKS(100));
+ if(tx_wait!=ESP_OK){ESP_LOGW(TAG,"uart_wait_tx_done: %s",esp_err_to_name(tx_wait));}
+ last_status_="sent";last_confirmed_=false;return true;
 }
 bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t timeout){
  std::array<uint8_t,10> f{};std::array<uint8_t,64> raw{};size_t used=0,raw_used=0;
