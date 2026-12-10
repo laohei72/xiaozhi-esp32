@@ -21,6 +21,17 @@ bool DFPlayerController::Initialize(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
  if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return false;
  if(initialized_)return true;
+ // DFPlayer owns UART2. Remove any stale driver instance instead of
+ // silently reusing another module's RX ring buffer or ISR state.
+ if(uart_is_driver_installed(kUart)){
+  esp_err_t delete_err=uart_driver_delete(kUart);
+  if(delete_err!=ESP_OK){
+   last_status_="failed";
+   ESP_LOGE(TAG,"uart driver delete failed: %s",esp_err_to_name(delete_err));
+   return false;
+  }
+  ESP_LOGW(TAG,"Removed pre-existing UART2 driver before DFPlayer initialization");
+ }
  uart_config_t c={}; c.baud_rate=9600;c.data_bits=UART_DATA_8_BITS;c.parity=UART_PARITY_DISABLE;
  c.stop_bits=UART_STOP_BITS_1;c.flow_ctrl=UART_HW_FLOWCTRL_DISABLE;c.source_clk=UART_SCLK_DEFAULT;
  esp_err_t e=uart_param_config(kUart,&c);
@@ -28,8 +39,7 @@ bool DFPlayerController::Initialize(){
  e=uart_set_pin(kUart,kTx,kRx,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE);
  if(e!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"uart set pin: %s",esp_err_to_name(e));return false;}
  e=uart_driver_install(kUart,1024,0,0,nullptr,0);
- if(e!=ESP_OK&&e!=ESP_ERR_INVALID_STATE){last_status_="failed";ESP_LOGE(TAG,"uart driver install: %s",esp_err_to_name(e));return false;}
- if(e==ESP_ERR_INVALID_STATE)ESP_LOGW(TAG,"UART driver already installed; reusing UART2");
+ if(e!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"uart driver install: %s",esp_err_to_name(e));return false;}
  if(uart_flush_input(kUart)!=ESP_OK)ESP_LOGW(TAG,"Initial UART RX buffer flush failed");
  gpio_config_t g={};g.pin_bit_mask=1ULL<<kBusy;g.mode=GPIO_MODE_INPUT;
  g.pull_up_en=GPIO_PULLUP_ENABLE;g.pull_down_en=GPIO_PULLDOWN_DISABLE;g.intr_type=GPIO_INTR_DISABLE;
@@ -158,7 +168,7 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10
    // Some UART paths expose the transmitted bytes on RX. An exact byte-for-byte
    // copy of this query is a TX echo, not proof that the DFPlayer answered.
    if(std::equal(frame.begin(),frame.end(),transmitted_frame.begin())){
-    ESP_LOGW(TAG,"RX query 0x%02X discarded exact TX echo; continuing to wait for module response",cmd);
+    ESP_LOGW(TAG,"WARNING! TX echo received, check wiring or uart_set_pin! (query=0x%02X); discarding echo and waiting for module response",cmd);
     used=0;
     continue;
    }
