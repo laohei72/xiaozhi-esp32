@@ -35,6 +35,20 @@ bool DFPlayerController::Initialize(){
  busy_pin_configured_=true;
  Settings s("dfplayer", false);
  volume_ = static_cast<int>(std::clamp<int32_t>(s.GetInt("volume", 15), 0, 30));
+
+ // DFPlayer reports its available media asynchronously with command 0x3F.
+ // Wait for that report (up to 3 seconds) before sending any control command.
+ ESP_LOGI(TAG,"Waiting up to 3000 ms for DFPlayer power-on initialization report (0x3F)");
+ uint16_t devices=0;
+ bool init_report=ReadFrameLocked(0x3F,devices,3000);
+ if(init_report){
+  last_device_count_=devices;
+  tf_card_present_=(devices&0x0002)!=0;
+  ESP_LOGI(TAG,"DFPlayer initialization complete, online device mask=0x%04X, TF=%s",
+           devices,tf_card_present_?"present":"absent");
+ }else{
+  ESP_LOGW(TAG,"No 0x3F initialization report received within 3000 ms; continuing after startup wait");
+ }
  initialized_=true;last_command_="initialize";last_status_="sent";
  SendCommandLocked(0x06,static_cast<uint16_t>(volume_));
  ESP_LOGI(TAG,"DFPlayer UART initialized, baud=9600, TX=17, RX=21, BUSY=38, volume=%d",volume_);
@@ -86,9 +100,13 @@ bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value){
  return ReadFrameLocked(cmd,value,kResponseMs);
 }
 int DFPlayerController::CheckCardLocked(){
- uint16_t devices=0;
- if(!QueryLocked(0x3F,devices)){last_status_="timeout";return -1;}
- last_device_count_=devices;tf_card_present_=devices>0;return tf_card_present_?1:0;
+ // 0x3F is an unsolicited power-on device bitmask, not a query command.
+ // 0x47 is the documented TF-card file-count query.
+ uint16_t file_count=0;
+ if(!QueryLocked(0x47,file_count)){last_status_="timeout";return -1;}
+ last_device_count_=file_count;
+ tf_card_present_=file_count>0;
+ return tf_card_present_?1:0;
 }
 std::string DFPlayerController::ResultLocked(const char* s, bool confirmed, const char* msg, const char* code) const {
  char b[512];
@@ -145,10 +163,11 @@ std::string DFPlayerController::SetVolume(int v){
 std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
- uint16_t devices=0,state=0;if(!QueryLocked(0x3F,devices)){last_status_="timeout";return ResultLocked("timeout",false,"查询TF卡状态超时","local_player_command_timeout");}
- last_device_count_=devices;tf_card_present_=devices>0;
+ uint16_t state=0,file_count=0;
  if(!QueryLocked(0x42,state)){last_status_="timeout";return ResultLocked("timeout",false,"查询播放器状态超时","local_player_command_timeout");}
- last_player_state_=state;int busy=busy_pin_configured_?gpio_get_level(kBusy):1;
- char b[512];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":%s,\"online_devices\":%u,\"busy\":%s,\"player_state\":%u,\"volume\":%d,\"last_command\":\"status\"}",tf_card_present_?"true":"false",devices,busy==0?"true":"false",state,volume_);
+ if(!QueryLocked(0x47,file_count)){last_status_="timeout";return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
+ last_player_state_=state;last_device_count_=file_count;tf_card_present_=file_count>0;
+ int busy=busy_pin_configured_?gpio_get_level(kBusy):1;
+ char b[512];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":%s,\"tf_file_count\":%u,\"busy\":%s,\"player_state\":%u,\"volume\":%d,\"last_command\":\"status\"}",tf_card_present_?"true":"false",file_count,busy==0?"true":"false",state,volume_);
  last_status_="confirmed";last_confirmed_=true;if(!tf_card_present_)return "{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}";return b;
 }
