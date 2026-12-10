@@ -109,7 +109,7 @@ bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback)
  if(tx_wait!=ESP_OK){ESP_LOGW(TAG,"uart_wait_tx_done: %s",esp_err_to_name(tx_wait));}
  last_status_="sent";last_confirmed_=false;return true;
 }
-bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t timeout){
+bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10>& transmitted_frame,uint16_t& value,uint32_t timeout){
  // DFPlayer replies use a fixed 10-byte frame. Read byte-by-byte so fragmented
  // UART deliveries are assembled independently of driver packet boundaries.
  constexpr size_t kFrameSize=10;
@@ -155,6 +155,13 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t ti
       frame[7]==static_cast<uint8_t>(expected_sum>>8)&&
       frame[8]==static_cast<uint8_t>(expected_sum&0xFF);
   if(valid){
+   // Some UART paths expose the transmitted bytes on RX. An exact byte-for-byte
+   // copy of this query is a TX echo, not proof that the DFPlayer answered.
+   if(std::equal(frame.begin(),frame.end(),transmitted_frame.begin())){
+    ESP_LOGW(TAG,"RX query 0x%02X discarded exact TX echo; continuing to wait for module response",cmd);
+    used=0;
+    continue;
+   }
    value=static_cast<uint16_t>((static_cast<uint16_t>(frame[5])<<8)|frame[6]);
    ESP_LOGI(TAG,"RX query 0x%02X valid 10-byte response value=%u; raw bytes=%u",
             cmd,value,(unsigned)raw_used);
@@ -173,10 +180,17 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t ti
  return false;
 }
 bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value){
+ constexpr uint8_t feedback=0;
+ constexpr uint16_t parameter=0;
+ const uint16_t sum=static_cast<uint16_t>(0U-(kVersion+kLength+cmd+feedback+
+     static_cast<uint8_t>(parameter>>8)+static_cast<uint8_t>(parameter&0xFF)));
+ const std::array<uint8_t,10> transmitted_frame={
+     kStart,kVersion,kLength,cmd,feedback,0,0,
+     static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&0xFF),kEnd};
  uart_flush_input(kUart);
  ESP_LOGI(TAG,"TX query 0x%02X feedback=0, timeout=%u ms",cmd,(unsigned)kResponseMs);
- if(!SendCommandLocked(cmd,0,false)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
- return ReadFrameLocked(cmd,value,kResponseMs);
+ if(!SendCommandLocked(cmd,parameter,false)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
+ return ReadFrameLocked(cmd,transmitted_frame,value,kResponseMs);
 }
 int DFPlayerController::CheckCardLocked(){
  // 0x3F is an unsolicited power-on device bitmask, not a query command.
