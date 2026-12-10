@@ -115,7 +115,7 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t ti
  constexpr size_t kFrameSize=10;
  constexpr uint32_t kInterByteTimeoutMs=50;
  std::array<uint8_t,kFrameSize> frame{};
- std::array<uint8_t,128> raw{};
+ std::array<uint8_t,1024> raw{};
  size_t used=0,raw_used=0;
  TickType_t start=xTaskGetTickCount(),last_byte=0,limit=pdMS_TO_TICKS(timeout);
  const TickType_t inter_byte_limit=pdMS_TO_TICKS(kInterByteTimeoutMs);
