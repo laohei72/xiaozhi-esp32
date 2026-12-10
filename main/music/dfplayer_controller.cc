@@ -110,25 +110,64 @@ bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback)
  last_status_="sent";last_confirmed_=false;return true;
 }
 bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t timeout){
- std::array<uint8_t,10> f{};std::array<uint8_t,64> raw{};size_t used=0,raw_used=0;
- TickType_t start=xTaskGetTickCount(),limit=pdMS_TO_TICKS(timeout);
+ // DFPlayer replies use a fixed 10-byte frame. Read byte-by-byte so fragmented
+ // UART deliveries are assembled independently of driver packet boundaries.
+ constexpr size_t kFrameSize=10;
+ constexpr uint32_t kInterByteTimeoutMs=50;
+ std::array<uint8_t,kFrameSize> frame{};
+ std::array<uint8_t,128> raw{};
+ size_t used=0,raw_used=0;
+ TickType_t start=xTaskGetTickCount(),last_byte=0,limit=pdMS_TO_TICKS(timeout);
+ const TickType_t inter_byte_limit=pdMS_TO_TICKS(kInterByteTimeoutMs);
  while(xTaskGetTickCount()-start<limit){
-  uint8_t b=0;if(uart_read_bytes(kUart,&b,1,pdMS_TO_TICKS(20))!=1)continue;
-  if(raw_used<raw.size())raw[raw_used++]=b;
-  if(used==0&&b!=kStart)continue;
-  f[used++]=b;
-  if(used==10){
-   used=0;
-   if(f[9]!=kEnd||f[1]!=kVersion||f[2]!=kLength||f[3]!=cmd)continue;
-   uint16_t sum=static_cast<uint16_t>(0U-(f[1]+f[2]+f[3]+f[4]+f[5]+f[6]));
-   if(f[7]!=(sum>>8)||f[8]!=(sum&255))continue;
-   value=static_cast<uint16_t>((f[5]<<8)|f[6]);
-   ESP_LOGI(TAG,"RX query 0x%02X valid response value=%u; raw bytes=%u",cmd,value,(unsigned)raw_used);
+  uint8_t byte=0;
+  if(uart_read_bytes(kUart,&byte,1,pdMS_TO_TICKS(20))!=1)continue;
+  const TickType_t now=xTaskGetTickCount();
+  if(raw_used<raw.size())raw[raw_used++]=byte;
+
+  // Discard an incomplete frame after an inter-byte gap, then reconsider
+  // the current byte as a possible new frame header.
+  if(used>0&&now-last_byte>inter_byte_limit)used=0;
+  last_byte=now;
+
+  if(used==0){
+   if(byte==kStart)frame[used++]=byte;
+   continue;
+  }
+
+  frame[used++]=byte;
+  if(used==2&&frame[1]!=kVersion){
+   used=(byte==kStart)?1:0;
+   if(used==1)frame[0]=byte;
+   continue;
+  }
+  if(used==3&&frame[2]!=kLength){
+   used=(byte==kStart)?1:0;
+   if(used==1)frame[0]=byte;
+   continue;
+  }
+  if(used!=kFrameSize)continue;
+
+  const uint16_t expected_sum=static_cast<uint16_t>(
+      0U-(frame[1]+frame[2]+frame[3]+frame[4]+frame[5]+frame[6]));
+  const bool valid=frame[0]==kStart&&frame[1]==kVersion&&
+      frame[2]==kLength&&frame[3]==cmd&&frame[9]==kEnd&&
+      frame[7]==static_cast<uint8_t>(expected_sum>>8)&&
+      frame[8]==static_cast<uint8_t>(expected_sum&0xFF);
+  if(valid){
+   value=static_cast<uint16_t>((static_cast<uint16_t>(frame[5])<<8)|frame[6]);
+   ESP_LOGI(TAG,"RX query 0x%02X valid 10-byte response value=%u; raw bytes=%u",
+            cmd,value,(unsigned)raw_used);
    if(raw_used)ESP_LOG_BUFFER_HEX(TAG,raw.data(),raw_used);
    return true;
   }
+
+  ESP_LOGW(TAG,"RX query 0x%02X discarded invalid 10-byte frame:",cmd);
+  ESP_LOG_BUFFER_HEX(TAG,frame.data(),frame.size());
+  used=0;
  }
- ESP_LOGW(TAG,"RX query 0x%02X timeout after %u ms; received %u byte(s)",cmd,(unsigned)timeout,(unsigned)raw_used);
+ ESP_LOGW(TAG,"RX query 0x%02X timeout after %u ms; received %u byte(s)",
+          cmd,(unsigned)timeout,(unsigned)raw_used);
  if(raw_used)ESP_LOG_BUFFER_HEX(TAG,raw.data(),raw_used);
  else ESP_LOGW(TAG,"RX query 0x%02X: no UART bytes received",cmd);
  return false;
@@ -203,11 +242,12 @@ std::string DFPlayerController::SetVolume(int v){
 std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
- uint16_t state=0,file_count=0;
- if(!QueryLocked(0x42,state)){last_status_="timeout";return ResultLocked("timeout",false,"查询播放器状态超时","local_player_command_timeout");}
- if(!QueryLocked(0x48,file_count)){last_status_="timeout";return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
- last_player_state_=state;last_device_count_=file_count;tf_card_present_=file_count>0;
+ // Use the verified MP3-TF-16P 0x48 TF file-count query as the communication
+ // check. Do not gate this status call on the problematic 0x42 response.
+ uint16_t file_count=0;
+ if(!QueryLocked(0x48,file_count)){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
+ last_player_state_=-1;last_device_count_=file_count;tf_card_present_=file_count>0;
  int busy=busy_pin_configured_?gpio_get_level(kBusy):1;
- char b[512];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":%s,\"tf_file_count\":%u,\"busy\":%s,\"player_state\":%u,\"volume\":%d,\"last_command\":\"status\"}",tf_card_present_?"true":"false",file_count,busy==0?"true":"false",state,volume_);
+ char b[512];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":%s,\"tf_file_count\":%u,\"busy\":%s,\"player_state\":null,\"volume\":%d,\"last_command\":\"status\"}",tf_card_present_?"true":"false",file_count,busy==0?"true":"false",volume_);
  last_status_="confirmed";last_confirmed_=true;if(!tf_card_present_)return "{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}";return b;
 }
