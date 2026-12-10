@@ -1,0 +1,124 @@
+#include "dfplayer_controller.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <esp_err.h>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include "settings.h"
+#define TAG "DFPlayer"
+namespace {
+constexpr uart_port_t kUart=UART_NUM_2;
+constexpr gpio_num_t kTx=GPIO_NUM_17, kRx=GPIO_NUM_21, kBusy=GPIO_NUM_38;
+constexpr uint32_t kLockMs=250, kResponseMs=350;
+constexpr uint8_t kStart=0x7E,kVersion=0xFF,kLength=0x06,kEnd=0xEF;
+}
+DFPlayerController& DFPlayerController::GetInstance(){static DFPlayerController v;return v;}
+bool DFPlayerController::Initialize(){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return false;
+ if(initialized_)return true;
+ uart_config_t c={}; c.baud_rate=9600;c.data_bits=UART_DATA_8_BITS;c.parity=UART_PARITY_DISABLE;
+ c.stop_bits=UART_STOP_BITS_1;c.flow_ctrl=UART_HW_FLOWCTRL_DISABLE;c.source_clk=UART_SCLK_DEFAULT;
+ esp_err_t e=uart_param_config(kUart,&c);
+ if(e!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"uart config: %s",esp_err_to_name(e));return false;}
+ e=uart_set_pin(kUart,kTx,kRx,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE);
+ if(e!=ESP_OK){last_status_="failed";return false;}
+ e=uart_driver_install(kUart,1024,0,0,nullptr,0);
+ if(e!=ESP_OK&&e!=ESP_ERR_INVALID_STATE){last_status_="failed";return false;}
+ gpio_config_t g={};g.pin_bit_mask=1ULL<<kBusy;g.mode=GPIO_MODE_INPUT;
+ g.pull_up_en=GPIO_PULLUP_ENABLE;g.pull_down_en=GPIO_PULLDOWN_DISABLE;g.intr_type=GPIO_INTR_DISABLE;
+ if(gpio_config(&g)!=ESP_OK){last_status_="failed";return false;}
+ busy_pin_configured_=true;
+ Settings s("dfplayer",false);volume_=std::clamp(s.GetInt("volume",15),0,30);
+ initialized_=true;last_command_="initialize";last_status_="sent";
+ SendCommandLocked(0x06,static_cast<uint16_t>(volume_));
+ ESP_LOGI(TAG,"UART2 initialized TX=%d RX=%d BUSY=%d volume=%d",kTx,kRx,kBusy,volume_);
+ return true;
+}
+bool DFPlayerController::ReadyLocked()const{return initialized_;}
+bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback){
+ if(!initialized_)return false;
+ uint8_t hi=p>>8,lo=p&255,fb=feedback?1:0;
+ uint16_t sum=static_cast<uint16_t>(0U-(kVersion+kLength+cmd+fb+hi+lo));
+ std::array<uint8_t,10> f={kStart,kVersion,kLength,cmd,fb,hi,lo,
+  static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&255),kEnd};
+ int n=uart_write_bytes(kUart,f.data(),f.size());
+ if(n!=static_cast<int>(f.size())){last_status_="failed";last_confirmed_=false;return false;}
+ uart_wait_tx_done(kUart,pdMS_TO_TICKS(100));last_status_="sent";last_confirmed_=false;return true;
+}
+bool DFPlayerController::ReadFrameLocked(uint8_t cmd,uint16_t& value,uint32_t timeout){
+ std::array<uint8_t,10> f{};size_t used=0;TickType_t start=xTaskGetTickCount(),limit=pdMS_TO_TICKS(timeout);
+ while(xTaskGetTickCount()-start<limit){
+  uint8_t b=0;if(uart_read_bytes(kUart,&b,1,pdMS_TO_TICKS(20))!=1)continue;
+  if(used==0&&b!=kStart)continue;f[used++]=b;
+  if(used==10){used=0;if(f[9]!=kEnd||f[1]!=kVersion||f[2]!=kLength||f[3]!=cmd)continue;
+   uint16_t sum=static_cast<uint16_t>(0U-(f[1]+f[2]+f[3]+f[4]+f[5]+f[6]));
+   if(f[7]!=(sum>>8)||f[8]!=(sum&255))continue;
+   value=static_cast<uint16_t>((f[5]<<8)|f[6]);return true;
+  }
+ }return false;
+}
+bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value){
+ uart_flush_input(kUart);return SendCommandLocked(cmd,0,true)&&ReadFrameLocked(cmd,value,kResponseMs);
+}
+int DFPlayerController::CheckCardLocked(){
+ uint16_t devices=0;
+ if(!QueryLocked(0x3F,devices)){last_status_="timeout";return -1;}
+ last_device_count_=devices;tf_card_present_=devices>0;return tf_card_present_?1:0;
+}
+std::string DFPlayerController::ResultLocked(const char* s,bool confirmed,const char* msg,const char* code)const{
+ char b[512];if(code)std::snprintf(b,sizeof(b),"{\"status\":\"%s\",\"confirmed\":%s,\"message\":\"%s\",\"code\":\"%s\",\"last_command\":\"%s\"}",s,confirmed?"true":"false",msg,code,last_command_.c_str());
+ else std::snprintf(b,sizeof(b),"{\"status\":\"%s\",\"confirmed\":%s,\"message\":\"%s\",\"last_command\":\"%s\"}",s,confirmed?"true":"false",msg,last_command_.c_str());return b;
+}
+std::string DFPlayerController::Play(uint16_t t){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\",\"message\":\"本地播放器正忙\"}";
+ last_command_="play";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ if(t<1||t>3000)return ResultLocked("rejected",false,"曲目编号必须为1到3000","local_player_command_rejected");
+ int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
+ if(!SendCommandLocked(0x03,t))return ResultLocked("failed",false,"播放命令发送失败","local_player_command_failed");
+ return ResultLocked("sent",false,"播放命令已发送，尚未收到播放器确认");
+}
+std::string DFPlayerController::TogglePlayPause(){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"code\\":\\"local_player_command_failed\\"}";
+ if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
+ const bool playing=busy_pin_configured_&&gpio_get_level(kBusy)==0;
+ last_command_=playing?"pause":"resume";
+ if(!SendCommandLocked(playing?0x0E:0x0D,0))return ResultLocked("failed",false,"播放/暂停命令发送失败","local_player_command_failed");
+ return ResultLocked("sent",false,playing?"暂停命令已发送，尚未收到播放器确认":"继续命令已发送，尚未收到播放器确认");
+}
+#define DFPLAYER_SIMPLE_METHOD(Method,Name,Cmd,Message) \
+std::string DFPlayerController::Method(){std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);\
+if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"code\\":\\"local_player_command_failed\\"}";\
+last_command_=Name;if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");\
+if(Cmd != 0x16){int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");}\
+if(!SendCommandLocked(Cmd,0))return ResultLocked("failed",false,Message,"local_player_command_failed");\
+return ResultLocked("sent",false,Message "命令已发送，尚未收到播放器确认");}
+DFPLAYER_SIMPLE_METHOD(Pause,"pause",0x0E,"暂停")
+DFPLAYER_SIMPLE_METHOD(Resume,"resume",0x0D,"继续")
+DFPLAYER_SIMPLE_METHOD(Stop,"stop",0x16,"停止")
+DFPLAYER_SIMPLE_METHOD(Next,"next",0x01,"下一首")
+DFPLAYER_SIMPLE_METHOD(Previous,"previous",0x02,"上一首")
+#undef DFPLAYER_SIMPLE_METHOD
+std::string DFPlayerController::SetVolume(int v){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
+ last_command_="volume";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
+ if(v<0||v>30)return ResultLocked("rejected",false,"音量范围必须为0到30","local_player_command_rejected");
+ if(!SendCommandLocked(0x06,v))return ResultLocked("failed",false,"音量命令发送失败","local_player_command_failed");
+ volume_=v;Settings s("dfplayer",true);s.SetInt("volume",v);return ResultLocked("sent",false,"音量命令已发送，尚未收到播放器确认");
+}
+std::string DFPlayerController::Status(){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
+ last_command_="status";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ uint16_t devices=0,state=0;if(!QueryLocked(0x3F,devices)){last_status_="timeout";return ResultLocked("timeout",false,"查询TF卡状态超时","local_player_command_timeout");}
+ last_device_count_=devices;tf_card_present_=devices>0;
+ if(!QueryLocked(0x42,state)){last_status_="timeout";return ResultLocked("timeout",false,"查询播放器状态超时","local_player_command_timeout");}
+ last_player_state_=state;int busy=busy_pin_configured_?gpio_get_level(kBusy):1;
+ char b[512];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":%s,\"online_devices\":%u,\"busy\":%s,\"player_state\":%u,\"volume\":%d,\"last_command\":\"status\"}",tf_card_present_?"true":"false",devices,busy==0?"true":"false",state,volume_);
+ last_status_="confirmed";last_confirmed_=true;if(!tf_card_present_)return "{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}";return b;
+}

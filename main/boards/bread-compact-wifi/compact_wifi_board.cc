@@ -9,6 +9,7 @@
 #include "lamp_controller.h"
 #include "led/single_led.h"
 #include "assets/lang_config.h"
+#include "music/dfplayer_controller.h"
 
 #include <esp_log.h>
 #include <driver/i2c_master.h>
@@ -31,6 +32,9 @@ private:
     Button touch_button_;
     Button volume_up_button_;
     Button volume_down_button_;
+    Button local_music_play_button_;
+    Button local_music_previous_button_;
+    Button local_music_next_button_;
 
     void InitializeDisplayI2c() {
         i2c_master_bus_config_t bus_config = {
@@ -101,6 +105,9 @@ private:
     }
 
     void InitializeButtons() {
+        local_music_play_button_.OnClick([]() { DFPlayerController::GetInstance().TogglePlayPause(); });
+        local_music_previous_button_.OnClick([]() { DFPlayerController::GetInstance().Previous(); });
+        local_music_next_button_.OnClick([]() { DFPlayerController::GetInstance().Next(); });
         boot_button_.OnClick([this]() {
             auto& app = Application::GetInstance();
             if (app.GetDeviceState() == kDeviceStateStarting) {
@@ -167,9 +174,13 @@ public:
         boot_button_(BOOT_BUTTON_GPIO, false, 2000),
         touch_button_(TOUCH_BUTTON_GPIO),
         volume_up_button_(VOLUME_UP_BUTTON_GPIO),
-        volume_down_button_(VOLUME_DOWN_BUTTON_GPIO) {
+        volume_down_button_(VOLUME_DOWN_BUTTON_GPIO),
+        local_music_play_button_(LOCAL_MUSIC_PLAY_BUTTON_GPIO),
+        local_music_previous_button_(LOCAL_MUSIC_PREVIOUS_BUTTON_GPIO),
+        local_music_next_button_(LOCAL_MUSIC_NEXT_BUTTON_GPIO) {
         InitializeDisplayI2c();
         InitializeSsd1306Display();
+        DFPlayerController::GetInstance().Initialize();
         InitializeButtons();
         InitializeTools();
     }

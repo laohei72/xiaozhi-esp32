@@ -1,0 +1,28 @@
+#ifndef DFPLAYER_CONTROLLER_H_
+#define DFPLAYER_CONTROLLER_H_
+#include <cstdint>
+#include <string>
+#include <mutex>
+#include <driver/gpio.h>
+#include <driver/uart.h>
+class DFPlayerController {
+public:
+ static DFPlayerController& GetInstance();
+ bool Initialize();
+ std::string Play(uint16_t track); std::string TogglePlayPause(); std::string Pause(); std::string Resume();
+ std::string Stop(); std::string Next(); std::string Previous();
+ std::string SetVolume(int volume); std::string Status();
+private:
+ DFPlayerController() = default;
+ bool SendCommandLocked(uint8_t command, uint16_t parameter, bool feedback=false);
+ bool QueryLocked(uint8_t command, uint16_t& value);
+ bool ReadFrameLocked(uint8_t expected_command, uint16_t& value, uint32_t timeout_ms);
+ std::string ResultLocked(const char* status, bool confirmed, const char* message, const char* code=nullptr) const;
+ bool ReadyLocked() const;
+ std::timed_mutex mutex_;
+ bool initialized_=false, tf_card_present_=false, busy_pin_configured_=false;
+ int volume_=15, last_player_state_=-1, last_device_count_=-1;
+ std::string last_command_="none", last_status_="not_initialized";
+ bool last_confirmed_=false;
+};
+#endif

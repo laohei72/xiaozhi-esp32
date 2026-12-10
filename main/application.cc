@@ -10,6 +10,7 @@
 #include "mqtt_protocol.h"
 #include "reminder/reminder_tools.h"
 #include "music/music_tools.h"
+#include "music/dfplayer_controller.h"
 #include "water/water_tools.h"
 #include "settings.h"
 #include "system_info.h"
@@ -2799,6 +2800,9 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
     // Reuse Xiaozhi's built-in popup Ding. The playback-drained event starts TTS only after
     // the OGG sound has completely left the shared audio output queue.
     pending_reminder_after_chime_ = task;
+    // Reminders preempt the independent DFPlayer speaker. Do not stop it from generic PCM TTS.
+    const std::string local_stop_result = DFPlayerController::GetInstance().Stop();
+    ESP_LOGI(TAG, "DFPlayer reminder preemption: %s", local_stop_result.c_str());
     audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
     return true;
 }
