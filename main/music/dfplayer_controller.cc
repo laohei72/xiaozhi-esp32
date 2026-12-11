@@ -392,21 +392,22 @@ std::string DFPlayerController::TogglePlayPause(){
  if(state==1){
   last_command_="pause";
   if(!SendCommandLocked(0x0E,0))return ResultLocked("failed",false,"暂停命令发送失败","local_player_command_failed");
+  FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
   playback_state_=2;
-  return ResultLocked("sent",false,"暂停命令已发送，尚未收到播放器确认");
+  return ResultLocked("sent",false,"暂停命令已发送，播放计时已冻结");
  }
  if(state==2){
   last_command_="resume";
   if(!SendCommandLocked(0x0D,0))return ResultLocked("failed",false,"继续命令发送失败","local_player_command_failed");
   playback_state_=1;
-  return ResultLocked("sent",false,"继续命令已发送，尚未收到播放器确认");
+  return ResultLocked("sent",false,"继续命令已发送，播放计时将继续累计");
  }
  if(current_track_>0){
   last_command_="play";
   const uint8_t command=current_folder_>0?0x0F:0x03;
   const uint16_t parameter=current_folder_>0?static_cast<uint16_t>((current_folder_<<8)|current_track_):static_cast<uint16_t>(current_track_);
   if(!SendCommandLocked(command,parameter))return ResultLocked("failed",false,"重新播放命令发送失败","local_player_command_failed");
-  playback_state_=1;
+  playback_state_=1;StartPlaybackTrackingLocked(1);
   return ResultLocked("sent",false,"已从上次曲目重新开始播放");
  }
  return ResultLocked("error",false,"播放器当前已停止，没有可继续的上一首曲目","local_player_nothing_to_resume");
@@ -415,7 +416,8 @@ std::string DFPlayerController::Pause(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="pause";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(!SendCommandLocked(0x0E,0))return ResultLocked("failed",false,"暂停命令发送失败","local_player_command_failed");
- playback_state_=2;return ResultLocked("sent",false,"暂停命令已发送，尚未收到播放器确认");
+ FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ playback_state_=2;return ResultLocked("sent",false,"暂停命令已发送，播放计时已冻结");
 }
 std::string DFPlayerController::Resume(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
@@ -425,14 +427,17 @@ std::string DFPlayerController::Resume(){
  const uint8_t command=restart?(current_folder_>0?0x0F:0x03):0x0D;
  const uint16_t parameter=restart?(current_folder_>0?static_cast<uint16_t>((current_folder_<<8)|current_track_):static_cast<uint16_t>(current_track_)):0;
  if(!SendCommandLocked(command,parameter))return ResultLocked("failed",false,"继续播放命令发送失败","local_player_command_failed");
+ if(restart)StartPlaybackTrackingLocked(1);
  playback_state_=1;
- return ResultLocked("sent",false,restart?"已从上次曲目重新开始播放":"继续播放命令已发送，尚未收到播放器确认");
+ return ResultLocked("sent",false,restart?"已从上次曲目重新开始播放":"继续播放命令已发送，播放计时将继续累计");
 }
 std::string DFPlayerController::Stop(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="stop";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"停止命令发送失败","local_player_command_failed");
- playback_state_=0;return ResultLocked("sent",false,"停止命令已发送，保留上一首曲目供再次继续");
+ FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ playback_monitor_active_=false;playback_state_=0;
+ return ResultLocked("sent",false,"停止命令已发送，保留上一首曲目供再次继续");
 }
 std::string DFPlayerController::Next(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
@@ -448,7 +453,7 @@ std::string DFPlayerController::Next(){
   if(!SendCommandLocked(0x01,0))return ResultLocked("failed",false,"下一首命令发送失败","local_player_command_failed");
   if(current_track_>0&&last_device_count_>0)current_track_=current_track_%last_device_count_+1;
  }
- playback_state_=1;return ResultLocked("sent",false,"下一首播放命令已发送，尚未收到播放器确认");
+ playback_state_=1;StartPlaybackTrackingLocked(1);return ResultLocked("sent",false,"下一首播放命令已发送");
 }
 std::string DFPlayerController::Previous(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
@@ -464,7 +469,7 @@ std::string DFPlayerController::Previous(){
   if(!SendCommandLocked(0x02,0))return ResultLocked("failed",false,"上一首命令发送失败","local_player_command_failed");
   if(current_track_>1)current_track_--;else if(last_device_count_>0)current_track_=last_device_count_;
  }
- playback_state_=1;return ResultLocked("sent",false,"上一首播放命令已发送，尚未收到播放器确认");
+ playback_state_=1;StartPlaybackTrackingLocked(1);return ResultLocked("sent",false,"上一首播放命令已发送");
 }
 std::string DFPlayerController::SetVolume(int v){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
@@ -479,7 +484,8 @@ std::string DFPlayerController::Sleep(){
  last_command_="sleep";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  // Stop playback first, then enter the DFPlayer low-power state.
  if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"休眠前停止播放命令发送失败","local_player_command_failed");
- playback_state_=0;
+ FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ playback_monitor_active_=false;playback_state_=0;
  if(!SendCommandLocked(0x0A,0))return ResultLocked("failed",false,"DFPlayer休眠命令发送失败","local_player_command_failed");
  sleeping_=true;
  return ResultLocked("sent",false,"已发送停止和休眠命令；请观察电流表变化");
