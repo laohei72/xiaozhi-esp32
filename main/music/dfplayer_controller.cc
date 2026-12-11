@@ -300,26 +300,28 @@ std::string DFPlayerController::ResultLocked(const char* s, bool confirmed, cons
  }
  return b;
 }
-std::string DFPlayerController::Play(uint16_t t){
+std::string DFPlayerController::Play(uint16_t t, uint8_t repeat_count){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\",\"message\":\"本地播放器正忙\"}";
  last_command_="play";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(t<1||t>3000)return ResultLocked("rejected",false,"根目录曲目编号必须为1到3000","local_player_command_rejected");
+ if(repeat_count<1||repeat_count>99)return ResultLocked("rejected",false,"播放次数必须为1到99","local_player_command_rejected");
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  if(!SendCommandLocked(0x03,t))return ResultLocked("failed",false,"播放命令发送失败","local_player_command_failed");
- current_track_=t;current_folder_=0;playback_state_=1;
- return ResultLocked("sent",false,"根目录播放命令已发送，尚未收到播放器确认");
+ current_track_=t;current_folder_=0;playback_state_=1;StartPlaybackTrackingLocked(repeat_count);
+ return ResultLocked("sent",false,"根目录播放命令已发送；有限次数播放与进度按BUSY引脚估算");
 }
-std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track){
+std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t repeat_count){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\",\"message\":\"本地播放器正忙\"}";
  last_command_="play_folder";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
  if(track==0)return ResultLocked("rejected",false,"文件夹内曲目编号必须为001到255","local_player_command_rejected");
+ if(repeat_count<1||repeat_count>99)return ResultLocked("rejected",false,"播放次数必须为1到99","local_player_command_rejected");
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|track);
  ESP_LOGI(TAG,"play folder=%02u track=%03u using command 0x0F parameter=0x%04X",folder,track,parameter);
  if(!SendCommandLocked(0x0F,parameter))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
- current_folder_=folder;current_track_=track;playback_state_=1;
- return ResultLocked("sent",false,"文件夹播放命令已发送，尚未收到播放器确认");
+ current_folder_=folder;current_track_=track;playback_state_=1;StartPlaybackTrackingLocked(repeat_count);
+ return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数播放与进度按BUSY引脚估算");
 }
 std::string DFPlayerController::QueryFolderCount(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
