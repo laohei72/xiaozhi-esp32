@@ -141,7 +141,7 @@ void RegisterMusicTools() {
     static Property local_folder("folder", kPropertyTypeInteger, 0, 0, 99);
     mcp_server.AddTool(
         "self.dfplayer.control",
-        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、play_folder、pause、resume、stop、next、previous、set_volume、sleep、wake。play 用于根目录，value 是曲目编号（1-3000）；play_folder 用于数字前缀目录，folder 是目录名前两位数字（01-99），value 是文件名前三位数字（001-255），例如 01_GUSHI/002-春晓.mp3 调用 action=play_folder、folder=1、value=2；set_volume 时 value 是音量（0-30）；其他 action 忽略 value 和 folder。sleep 用于用户明确要求 DFPlayer 进入低功耗休眠：先停止TF卡播放，再发送0x0A休眠命令；该操作仅确认命令已发送，实际功耗变化以用户电流表读数为准。wake 发送0x0B唤醒命令，等待模块恢复并查询TF卡数量确认响应；唤醒后才能继续播放。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
+        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、play_folder、folder_count、folder_tracks、pause、resume、stop、next、previous、set_volume、sleep、wake。play 用于根目录，value 是曲目编号（1-3000）；play_folder 用于数字前缀目录，folder 是目录名前两位数字（01-99），value 是文件名前三位数字（001-255），例如 01_GUSHI/002-春晓.mp3 调用 action=play_folder、folder=1、value=2；folder_count 查询TF卡根目录下的文件夹总数；folder_tracks 查询 folder 指定目录内的曲目数量；next/previous 在文件夹模式下按当前目录曲目数量计算下一首/上一首，并通过0x0F重新指定播放；set_volume 时 value 是音量（0-30）；其他 action 忽略 value 和 folder。sleep 用于用户明确要求 DFPlayer 进入低功耗休眠：先停止TF卡播放，再发送0x0A休眠命令；该操作仅确认命令已发送，实际功耗变化以用户电流表读数为准。wake 发送0x0B唤醒命令，等待模块恢复并查询TF卡数量确认响应；唤醒后才能继续播放。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
         PropertyList({local_action, local_value, local_folder}),
         [](const PropertyList& properties) -> ToolResult {
             const std::string action = properties["action"].value<std::string>();
@@ -159,6 +159,11 @@ void RegisterMusicTools() {
                 if (folder < 1 || folder > 99) return std::unexpected("play_folder 的 folder 必须是 1 到 99");
                 if (value < 1 || value > 255) return std::unexpected("play_folder 的 value 必须是 1 到 255");
                 return ParseLocalPlayerResult(player.PlayFolder(static_cast<uint8_t>(folder), static_cast<uint8_t>(value)));
+            }
+            if (action == "folder_count") return ParseLocalPlayerResult(player.QueryFolderCount());
+            if (action == "folder_tracks") {
+                if (folder < 1 || folder > 99) return std::unexpected("folder_tracks 的 folder 必须是 1 到 99");
+                return ParseLocalPlayerResult(player.QueryFolderTrackCount(static_cast<uint8_t>(folder)));
             }
             if (action == "pause") return ParseLocalPlayerResult(player.Pause());
             if (action == "resume") return ParseLocalPlayerResult(player.Resume());
