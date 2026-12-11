@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <esp_err.h>
+#include <esp_timer.h>
 #include <esp_log.h>
 #include <esp_log_buffer.h>
 #include <freertos/FreeRTOS.h>
@@ -103,6 +104,11 @@ bool DFPlayerController::Initialize(){
   ESP_LOGE(TAG,"UART is ready, but DFPlayer communication was NOT verified after two rounds");
  }else ESP_LOGI(TAG,"DFPlayer communication verified by valid 0x48 response; file_count=%u",file_count);
  ESP_LOGI(TAG,"initialization finished: uart_ready=true module_verified=%s volume=%d",verified?"true":"false",volume_);
+ if (playback_monitor_task_ == nullptr) {
+  const BaseType_t task_result = xTaskCreate(&DFPlayerController::PlaybackMonitorTask, "dfp_play_mon", 3072, this, 4, &playback_monitor_task_);
+  if (task_result != pdPASS) { playback_monitor_task_ = nullptr; ESP_LOGE(TAG, "failed to create DFPlayer playback monitor task"); }
+  else ESP_LOGI(TAG, "DFPlayer playback monitor task started (10 ms BUSY polling)");
+ }
  return true;
 }
 bool DFPlayerController::ReadyLocked()const{return initialized_;}
