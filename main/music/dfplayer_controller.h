@@ -23,7 +23,6 @@ public:
     std::string Previous();
     std::string SetVolume(int volume);
     std::string Status();
-    std::string Catalog(uint16_t track = 0) const;
 
 private:
     DFPlayerController() = default;
