@@ -16,6 +16,8 @@ public:
 
     std::string Play(uint16_t track);
     std::string PlayFolder(uint8_t folder, uint8_t track);
+    std::string QueryFolderCount();
+    std::string QueryFolderTrackCount(uint8_t folder);
     std::string TogglePlayPause();
     std::string Pause();
     std::string Resume();
