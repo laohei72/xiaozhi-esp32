@@ -527,6 +527,7 @@ std::string DFPlayerController::Status(){
   char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"busy_pin_level\":%d,\"message\":\"TF卡正常，但播放器返回了无法识别的状态\"}",file_count,busy);return partial;
  }
  playback_state_=static_cast<int>(state);last_player_state_=static_cast<int>(state);
+ if(state==2)FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
  if(QueryLocked(0x4C,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
