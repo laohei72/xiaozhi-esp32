@@ -529,6 +529,10 @@ std::string DFPlayerController::Status(){
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
  const int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
- char b[640];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"folder_count_confirmed\":false,\"folder_count\":-1,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_folder\":%d,\"current_track\":%d,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"busy_pin_level\":%d,\"volume\":%d,\"last_command\":\"status\"}",file_count,state,state_label,state==1?"true":"false",current_folder_,current_track_,current_folder_>0?current_track_:0,tf_current_track,busy,volume_);
+ const int64_t now_ms=esp_timer_get_time()/1000;
+ const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_&&state==1?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
+ const int remaining=std::max<int>(0,static_cast<int>(repeat_count_)-static_cast<int>(completed_play_count_));
+ const int current_repeat=state==1?std::min<int>(repeat_count_,completed_play_count_+1):completed_play_count_;
+ char b[1024];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"folder_count_confirmed\":false,\"folder_count\":-1,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_folder\":%d,\"current_track\":%d,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"busy_pin_level\":%d,\"busy_pin_active_low_assumed\":true,\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\"}",file_count,state,state_label,state==1?"true":"false",current_folder_,current_track_,current_folder_>0?current_track_:0,tf_current_track,busy,static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
  last_status_="confirmed";last_confirmed_=true;return b;
 }
