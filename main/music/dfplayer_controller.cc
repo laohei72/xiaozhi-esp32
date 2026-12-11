@@ -142,6 +142,32 @@ bool DFPlayerController::ReplayCurrentTrackLocked() {
  const uint16_t parameter = current_folder_ > 0 ? static_cast<uint16_t>((current_folder_ << 8) | current_track_) : static_cast<uint16_t>(current_track_);
  return SendCommandLocked(command, parameter);
 }
+
+// Folder-count queries are deliberately forbidden while audio is playing.
+// A confirmed cache hit needs no UART query and is safe in every playback state.
+bool DFPlayerController::EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& count,
+                                                       bool& playing, bool& folder_not_found) {
+ playing = false;
+ folder_not_found = false;
+ if (folder < 1 || folder > 99) return false;
+ count = folder_track_cache_[folder];
+ if (count > 0) return true;
+
+ uint16_t raw_state = 0;
+ if (!QueryLocked(0x42, raw_state)) return false;
+ const uint8_t device = static_cast<uint8_t>(raw_state >> 8);
+ const uint8_t state = static_cast<uint8_t>(raw_state & 0xFF);
+ if (device != 0x02 || state > 2) return false;
+ playback_state_ = state;
+ if (state == 1) {
+  playing = true;
+  return false;
+ }
+
+ if (!QueryLocked(0x4E, count, static_cast<uint16_t>(folder), &folder_not_found)) return false;
+ if (count > 0) folder_track_cache_[folder] = count;
+ return true;
+}
 void DFPlayerController::PlaybackMonitorTask(void* context) {
  auto* self = static_cast<DFPlayerController*>(context);
  for (;;) { self->MonitorPlayback(); vTaskDelay(pdMS_TO_TICKS(1000)); }
@@ -430,8 +456,9 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
 
  uint16_t track_count=0;
- bool folder_not_found=false;
- if(!QueryLocked(0x4E,track_count,static_cast<uint16_t>(folder),&folder_not_found)){
+ bool playing=false, folder_not_found=false;
+ if(!EnsureFolderTrackCountLocked(folder,track_count,playing,folder_not_found)){
+  if(playing)return ResultLocked("error",false,"该目录曲目数量尚未缓存，当前正在播放；为避免干扰播放，本次不查询0x4E","track_count_not_cached_while_playing");
   if(folder_not_found)return ResultLocked("not_found",true,"TF卡中不存在该编号文件夹或文件夹内没有可识别曲目","local_player_folder_not_found");
   return ResultLocked("timeout",false,"查询指定文件夹曲目数量失败","local_player_command_timeout");
  }
@@ -464,10 +491,17 @@ std::string DFPlayerController::QueryFolderCount(){
  if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"message\":\"本地播放器正忙\"}";
  last_command_="folder_count";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ uint16_t raw_state=0;
+ if(!QueryLocked(0x42,raw_state))return ResultLocked("timeout",false,"无法确认播放器状态，未执行目录数量扫描","local_player_command_timeout");
+ const uint8_t state_device=static_cast<uint8_t>(raw_state>>8);
+ const uint8_t player_state=static_cast<uint8_t>(raw_state&0xFF);
+ if(state_device!=0x02||player_state>2)return ResultLocked("error",false,"播放器返回了无法识别的状态，未执行目录数量扫描","local_player_command_failed");
+ playback_state_=player_state;
+ if(player_state==1)return ResultLocked("error",false,"当前正在播放，暂不扫描目录数量；停止或暂停后再查询","folder_count_scan_while_playing");
  uint16_t count=0;
  for(uint8_t folder=1;folder<=99;++folder){
-  uint16_t track_count=0;bool folder_not_found=false;
-  if(!QueryLocked(0x4E,track_count,folder,&folder_not_found)){
+  uint16_t track_count=folder_track_cache_[folder];bool folder_not_found=false;
+  if(track_count==0&&!QueryLocked(0x4E,track_count,folder,&folder_not_found)){
    if(folder_not_found){
     count=static_cast<uint16_t>(folder-1);
     char result[256];
@@ -485,6 +519,7 @@ std::string DFPlayerController::QueryFolderCount(){
    last_status_="confirmed";last_confirmed_=true;
    return result;
   }
+  folder_track_cache_[folder]=track_count;
   count=folder;
  }
  char result[256];
@@ -498,8 +533,9 @@ std::string DFPlayerController::QueryFolderTrackCount(uint8_t folder){
  last_command_="folder_tracks";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
- uint16_t count=0;bool folder_not_found=false;
- if(!QueryLocked(0x4E,count,static_cast<uint16_t>(folder),&folder_not_found)){
+ uint16_t count=0;bool playing=false,folder_not_found=false;
+ if(!EnsureFolderTrackCountLocked(folder,count,playing,folder_not_found)){
+  if(playing)return ResultLocked("error",false,"该目录曲目数量尚未缓存，当前正在播放；未发送0x4E","track_count_not_cached_while_playing");
   if(folder_not_found){
    last_status_="not_found";last_confirmed_=true;
    char missing[256];
@@ -580,8 +616,12 @@ std::string DFPlayerController::Next(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="next";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(current_folder_>0){
-  uint16_t folder_count=0;
-  if(!QueryLocked(0x4E,folder_count,static_cast<uint16_t>(current_folder_)))return ResultLocked("timeout",false,"无法查询当前文件夹曲目数量","local_player_command_timeout");
+  uint16_t folder_count=0;bool playing=false,folder_not_found=false;
+  if(!EnsureFolderTrackCountLocked(static_cast<uint8_t>(current_folder_),folder_count,playing,folder_not_found)){
+   if(playing)return ResultLocked("error",false,"当前目录曲目数量尚未缓存且播放器正在播放；未发送0x4E","track_count_not_cached_while_playing");
+   if(folder_not_found)return ResultLocked("not_found",true,"当前文件夹不存在","local_player_folder_not_found");
+   return ResultLocked("timeout",false,"无法安全取得当前文件夹曲目数量","local_player_command_timeout");
+  }
   if(folder_count==0)return ResultLocked("error",true,"当前文件夹没有可播放曲目","local_player_empty_folder");
   current_track_=current_track_>0?current_track_%folder_count+1:1;
   const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|current_track_);
@@ -596,8 +636,12 @@ std::string DFPlayerController::Previous(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="previous";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(current_folder_>0){
-  uint16_t folder_count=0;
-  if(!QueryLocked(0x4E,folder_count,static_cast<uint16_t>(current_folder_)))return ResultLocked("timeout",false,"无法查询当前文件夹曲目数量","local_player_command_timeout");
+  uint16_t folder_count=0;bool playing=false,folder_not_found=false;
+  if(!EnsureFolderTrackCountLocked(static_cast<uint8_t>(current_folder_),folder_count,playing,folder_not_found)){
+   if(playing)return ResultLocked("error",false,"当前目录曲目数量尚未缓存且播放器正在播放；未发送0x4E","track_count_not_cached_while_playing");
+   if(folder_not_found)return ResultLocked("not_found",true,"当前文件夹不存在","local_player_folder_not_found");
+   return ResultLocked("timeout",false,"无法安全取得当前文件夹曲目数量","local_player_command_timeout");
+  }
   if(folder_count==0)return ResultLocked("error",true,"当前文件夹没有可播放曲目","local_player_empty_folder");
   current_track_=current_track_>1?current_track_-1:folder_count;
   const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|current_track_);
@@ -635,6 +679,7 @@ std::string DFPlayerController::Wake(){
  // Allow the module to leave sleep before querying its TF card.
  vTaskDelay(pdMS_TO_TICKS(1000));
  sleeping_=false;
+ folder_track_cache_.fill(0);  // Rebuild folder metadata after the module wakes.
  uint16_t file_count=0;
  if(!QueryLocked(0x48,file_count)){
   last_status_="timeout";last_confirmed_=false;
