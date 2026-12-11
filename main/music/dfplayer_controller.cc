@@ -190,9 +190,8 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10
  else ESP_LOGW(TAG,"RX query 0x%02X: no UART bytes received",cmd);
  return false;
 }
-bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value){
+bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parameter){
  constexpr uint8_t feedback=1;
- constexpr uint16_t parameter=0;
  const uint16_t sum=static_cast<uint16_t>(0U-(kVersion+kLength+cmd+feedback+
      static_cast<uint8_t>(parameter>>8)+static_cast<uint8_t>(parameter&0xFF)));
  const std::array<uint8_t,10> transmitted_frame={
@@ -305,15 +304,21 @@ std::string DFPlayerController::Stop(){
 std::string DFPlayerController::Next(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="next";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ uint16_t folder_count=0;
+ if(current_folder_>0&&!QueryLocked(0x4E,folder_count,static_cast<uint16_t>(current_folder_)))return ResultLocked("timeout",false,"无法查询当前文件夹曲目数量","local_player_command_timeout");
  if(!SendCommandLocked(0x01,0))return ResultLocked("failed",false,"下一首命令发送失败","local_player_command_failed");
- if(current_track_>0&&last_device_count_>0)current_track_=current_track_%last_device_count_+1;
+ if(current_folder_>0&&folder_count>0&&current_track_>0)current_track_=current_track_%folder_count+1;
+ else if(current_folder_==0&&current_track_>0&&last_device_count_>0)current_track_=current_track_%last_device_count_+1;
  playback_state_=1;return ResultLocked("sent",false,"下一首命令已发送，尚未收到播放器确认");
 }
 std::string DFPlayerController::Previous(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="previous";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ uint16_t folder_count=0;
+ if(current_folder_>0&&!QueryLocked(0x4E,folder_count,static_cast<uint16_t>(current_folder_)))return ResultLocked("timeout",false,"无法查询当前文件夹曲目数量","local_player_command_timeout");
  if(!SendCommandLocked(0x02,0))return ResultLocked("failed",false,"上一首命令发送失败","local_player_command_failed");
- if(current_track_>1)current_track_--;else if(last_device_count_>0)current_track_=last_device_count_;
+ if(current_folder_>0&&folder_count>0)current_track_=current_track_>1?current_track_-1:folder_count;
+ else if(current_folder_==0){if(current_track_>1)current_track_--;else if(last_device_count_>0)current_track_=last_device_count_;}
  playback_state_=1;return ResultLocked("sent",false,"上一首命令已发送，尚未收到播放器确认");
 }
 std::string DFPlayerController::SetVolume(int v){
