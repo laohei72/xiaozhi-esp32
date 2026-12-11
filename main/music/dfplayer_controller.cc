@@ -397,7 +397,7 @@ std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(sleeping_)return "{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}";
- uint16_t file_count=0,raw_state=0,tf_current_track=0,folder_count=0;
+ uint16_t file_count=0,raw_state=0,tf_current_track=0;
  if(!QueryLocked(0x48,file_count)){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
  last_device_count_=file_count;tf_card_present_=file_count>0;
  if(!tf_card_present_)return "{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}";
@@ -413,9 +413,9 @@ std::string DFPlayerController::Status(){
  }
  playback_state_=static_cast<int>(state);last_player_state_=static_cast<int>(state);
  if(QueryLocked(0x4C,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
- const bool folder_count_confirmed=QueryLocked(0x4F,folder_count);
+ // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
  const int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
- char b[640];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"folder_count_confirmed\":%s,\"folder_count\":%d,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_folder\":%d,\"current_track\":%d,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"busy_pin_level\":%d,\"volume\":%d,\"last_command\":\"status\"}",file_count,folder_count_confirmed?"true":"false",folder_count_confirmed?static_cast<int>(folder_count):-1,state,state_label,state==1?"true":"false",current_folder_,current_track_,current_folder_>0?current_track_:0,tf_current_track,busy,volume_);
+ char b[640];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"folder_count_confirmed\":false,\"folder_count\":-1,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_folder\":%d,\"current_track\":%d,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"busy_pin_level\":%d,\"volume\":%d,\"last_command\":\"status\"}",file_count,state,state_label,state==1?"true":"false",current_folder_,current_track_,current_folder_>0?current_track_:0,tf_current_track,busy,volume_);
  last_status_="confirmed";last_confirmed_=true;return b;
 }
