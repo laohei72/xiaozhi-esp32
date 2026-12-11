@@ -167,9 +167,23 @@ void RegisterMusicTools() {
             return std::unexpected("不支持的本地音乐 action；可用值：play、pause、resume、stop、next、previous、set_volume");
         });
 
+    Property catalog_track("track", kPropertyTypeInteger, 0, 0, 3000);
+    mcp_server.AddTool(
+        "self.dfplayer.catalog",
+        "查询 DFPlayer TF 卡歌曲名称索引。用户问某个编号对应什么歌时，传入 track=N，只返回该曲目名称；用户要求查看全部本地歌曲目录时，track=0 返回完整编号和歌名列表。名称来自TF卡根目录文件名（去掉扩展名），编号按TF卡实际目录顺序建立。若 status=not_configured，说明尚未从TF卡生成索引，不能猜测歌名。",
+        PropertyList({catalog_track}),
+        [](const PropertyList& properties) -> ToolResult {
+            const int track = properties["track"].value<int>();
+            if (track < 0 || track > 3000) {
+                return std::unexpected("track 必须为 0 到 3000；0 表示全部歌曲");
+            }
+            return ParseLocalPlayerResult(
+                DFPlayerController::GetInstance().Catalog(static_cast<uint16_t>(track)));
+        });
+
     mcp_server.AddTool(
         "self.dfplayer.status",
-        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态，包括初始化状态、TF 卡是否识别、TF卡歌曲数量、DFPlayer自身查询得到的播放状态（播放/暂停/停止）、当前曲目编号和音量。播放状态以0x42查询结果为准，不能仅根据BUSY引脚或软件缓存判断。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具。绝不能用 self.music.status 或设备总音量代替；self.music.status 只查询电脑局域网音乐服务器的网络播放状态。",
+        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态，包括初始化状态、TF 卡是否识别、TF卡歌曲数量、DFPlayer自身查询得到的播放状态（播放/暂停/停止）、当前曲目编号、当前歌曲名称和音量。song_title 只有在0x4C成功确认当前曲目编号且本地歌曲索引已生成时才提供；为null时不得猜测歌名。播放状态以0x42查询结果为准，不能仅根据BUSY引脚或软件缓存判断。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具。绝不能用 self.music.status 或设备总音量代替；self.music.status 只查询电脑局域网音乐服务器的网络播放状态。",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
             return ParseLocalPlayerResult(DFPlayerController::GetInstance().Status());
