@@ -75,6 +75,8 @@ private:
     bool folder_sequence_active_ = false;
     uint16_t folder_sequence_track_count_ = 0;
     uint16_t folder_sequence_completed_ = 0;
+    uint8_t folder_stopped_confirmations_ = 0;
+    int64_t folder_track_started_ms_ = 0;
     // Zero means unknown; cache only confirmed non-empty folder counts.
     std::array<uint16_t, 100> folder_track_cache_{};
 };
