@@ -15,6 +15,7 @@ public:
     bool Initialize();
 
     std::string Play(uint16_t track);
+    std::string PlayFolder(uint8_t folder, uint8_t track);
     std::string TogglePlayPause();
     std::string Pause();
     std::string Resume();
@@ -49,6 +50,7 @@ private:
     std::string last_status_ = "not_initialized";
     bool last_confirmed_ = false;
     int current_track_ = 0;
+    int current_folder_ = 0;  // 0=root directory, 1-99=numbered TF-card folder
     int playback_state_ = -1;  // 0=stopped, 1=playing, 2=paused, -1=unknown
 };
 
