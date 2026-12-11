@@ -12,7 +12,7 @@
 #define TAG "DFPlayer"
 namespace {
 constexpr uart_port_t kUart=UART_NUM_2;
-constexpr gpio_num_t kTx=GPIO_NUM_17, kRx=GPIO_NUM_21, kBusy=GPIO_NUM_38;
+constexpr gpio_num_t kTx=GPIO_NUM_17, kRx=GPIO_NUM_14, kBusy=GPIO_NUM_38;
 constexpr uint32_t kLockMs=250, kResponseMs=1000;
 constexpr uint8_t kStart=0x7E,kVersion=0xFF,kLength=0x06,kEnd=0xEF;
 }
