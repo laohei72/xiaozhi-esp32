@@ -120,7 +120,7 @@ bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback)
  if(tx_wait!=ESP_OK){ESP_LOGW(TAG,"uart_wait_tx_done: %s",esp_err_to_name(tx_wait));}
  last_status_="sent";last_confirmed_=false;return true;
 }
-bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10>& transmitted_frame,uint16_t& value,uint32_t timeout){
+bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10>& transmitted_frame,uint16_t& value,uint32_t timeout,bool* folder_not_found){
  // DFPlayer replies use a fixed 10-byte frame. Read byte-by-byte so fragmented
  // UART deliveries are assembled independently of driver packet boundaries.
  constexpr size_t kFrameSize=10;
@@ -162,18 +162,37 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10
   const uint16_t expected_sum=static_cast<uint16_t>(
       0U-(frame[1]+frame[2]+frame[3]+frame[4]+frame[5]+frame[6]));
   const bool valid=frame[0]==kStart&&frame[1]==kVersion&&
-      frame[2]==kLength&&frame[3]==cmd&&frame[9]==kEnd&&
+      frame[2]==kLength&&frame[9]==kEnd&&
       frame[7]==static_cast<uint8_t>(expected_sum>>8)&&
       frame[8]==static_cast<uint8_t>(expected_sum&0xFF);
   if(valid){
+   // 0x41 is the module's generic ACK, not the requested query result.
+   if(frame[3]==0x41){
+    ESP_LOGI(TAG,"RX query 0x%02X: generic ACK 0x41 ignored; waiting for query result",cmd);
+    used=0;
+    continue;
+   }
+   const bool expected_response=frame[3]==cmd;
+   const bool folder_error_response=(cmd==0x4E&&frame[3]==0x40);
+   if(!expected_response&&!folder_error_response){
+    ESP_LOGW(TAG,"RX query 0x%02X: unrelated valid response command=0x%02X ignored",cmd,frame[3]);
+    used=0;
+    continue;
+   }
    // Some UART paths expose the transmitted bytes on RX. An exact byte-for-byte
    // copy of this query is a TX echo, not proof that the DFPlayer answered.
-   if(std::equal(frame.begin(),frame.end(),transmitted_frame.begin())){
+   if(expected_response&&std::equal(frame.begin(),frame.end(),transmitted_frame.begin())){
     ESP_LOGW(TAG,"WARNING! TX echo received, check wiring or uart_set_pin! (query=0x%02X); discarding echo and waiting for module response",cmd);
     used=0;
     continue;
    }
    value=static_cast<uint16_t>((static_cast<uint16_t>(frame[5])<<8)|frame[6]);
+   if(folder_error_response){
+    ESP_LOGW(TAG,"RX folder-count query 0x4E error response 0x40, error_code=0x%04X",value);
+    if(value==0x0006&&folder_not_found)*folder_not_found=true;
+    if(raw_used)ESP_LOG_BUFFER_HEX(TAG,raw.data(),raw_used);
+    return false;
+   }
    ESP_LOGI(TAG,"RX query 0x%02X valid 10-byte response value=%u; raw bytes=%u",
             cmd,value,(unsigned)raw_used);
    if(raw_used)ESP_LOG_BUFFER_HEX(TAG,raw.data(),raw_used);
@@ -190,7 +209,7 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10
  else ESP_LOGW(TAG,"RX query 0x%02X: no UART bytes received",cmd);
  return false;
 }
-bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parameter){
+bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parameter,bool* folder_not_found){
  constexpr uint8_t feedback=1;
  const uint16_t sum=static_cast<uint16_t>(0U-(kVersion+kLength+cmd+feedback+
      static_cast<uint8_t>(parameter>>8)+static_cast<uint8_t>(parameter&0xFF)));
@@ -201,7 +220,7 @@ bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parame
  uart_flush_input(kUart);
  ESP_LOGI(TAG,"TX query 0x%02X feedback=1, timeout=%u ms",cmd,(unsigned)kResponseMs);
  if(!SendCommandLocked(cmd,parameter,true)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
- return ReadFrameLocked(cmd,transmitted_frame,value,kResponseMs);
+ return ReadFrameLocked(cmd,transmitted_frame,value,kResponseMs,folder_not_found);
 }
 int DFPlayerController::CheckCardLocked(){
  // 0x3F is an unsolicited power-on device bitmask, not a query command.
@@ -252,9 +271,30 @@ std::string DFPlayerController::QueryFolderCount(){
  last_command_="folder_count";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  uint16_t count=0;
- if(!QueryLocked(0x4F,count)){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询TF卡文件夹总数超时","local_player_command_timeout");}
+ for(uint8_t folder=1;folder<=99;++folder){
+  uint16_t track_count=0;bool folder_not_found=false;
+  if(!QueryLocked(0x4E,track_count,folder,&folder_not_found)){
+   if(folder_not_found){
+    count=static_cast<uint16_t>(folder-1);
+    char result[256];
+    std::snprintf(result,sizeof(result),"{\"status\":\"confirmed\",\"confirmed\":true,\"folder_count\":%u,\"message\":\"已通过逐个查询文件夹曲目数量确认TF卡文件夹总数\"}",count);
+    last_status_="confirmed";last_confirmed_=true;
+    return result;
+   }
+   last_status_="timeout";last_confirmed_=false;
+   return ResultLocked("timeout",false,"查询TF卡文件夹数量时通信失败","local_player_command_timeout");
+  }
+  if(track_count==0){
+   count=static_cast<uint16_t>(folder-1);
+   char result[256];
+   std::snprintf(result,sizeof(result),"{\"status\":\"confirmed\",\"confirmed\":true,\"folder_count\":%u,\"message\":\"已通过逐个查询文件夹曲目数量确认TF卡文件夹总数\"}",count);
+   last_status_="confirmed";last_confirmed_=true;
+   return result;
+  }
+  count=folder;
+ }
  char result[256];
- std::snprintf(result,sizeof(result),"{\"status\":\"confirmed\",\"confirmed\":true,\"folder_count\":%u,\"message\":\"TF卡根目录文件夹总数查询成功\"}",count);
+ std::snprintf(result,sizeof(result),"{\"status\":\"confirmed\",\"confirmed\":true,\"folder_count\":%u,\"message\":\"已查询到编号连续的TF卡文件夹\"}",count);
  last_status_="confirmed";last_confirmed_=true;
  return result;
 }
@@ -264,8 +304,17 @@ std::string DFPlayerController::QueryFolderTrackCount(uint8_t folder){
  last_command_="folder_tracks";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
- uint16_t count=0;
- if(!QueryLocked(0x4E,count,static_cast<uint16_t>(folder))){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询指定文件夹曲目数量超时","local_player_command_timeout");}
+ uint16_t count=0;bool folder_not_found=false;
+ if(!QueryLocked(0x4E,count,static_cast<uint16_t>(folder),&folder_not_found)){
+  if(folder_not_found){
+   last_status_="not_found";last_confirmed_=true;
+   char missing[256];
+   std::snprintf(missing,sizeof(missing),"{\"status\":\"not_found\",\"confirmed\":true,\"folder\":%u,\"track_count\":0,\"code\":\"local_player_folder_not_found\",\"message\":\"TF卡中不存在该编号文件夹或文件夹内没有可识别曲目\"}",folder);
+   return missing;
+  }
+  last_status_="timeout";last_confirmed_=false;
+  return ResultLocked("timeout",false,"查询指定文件夹曲目数量通信失败","local_player_command_timeout");
+ }
  char result[256];
  std::snprintf(result,sizeof(result),"{\"status\":\"confirmed\",\"confirmed\":true,\"folder\":%u,\"track_count\":%u,\"message\":\"指定文件夹曲目数量查询成功\"}",folder,count);
  last_status_="confirmed";last_confirmed_=true;
