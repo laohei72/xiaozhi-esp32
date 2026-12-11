@@ -107,7 +107,7 @@ bool DFPlayerController::Initialize(){
  if (playback_monitor_task_ == nullptr) {
   const BaseType_t task_result = xTaskCreate(&DFPlayerController::PlaybackMonitorTask, "dfp_play_mon", 3072, this, 4, &playback_monitor_task_);
   if (task_result != pdPASS) { playback_monitor_task_ = nullptr; ESP_LOGE(TAG, "failed to create DFPlayer playback monitor task"); }
-  else ESP_LOGI(TAG, "DFPlayer playback monitor task started (10 ms BUSY polling)");
+  else ESP_LOGI(TAG, "DFPlayer playback monitor task started (1 s 0x42 status polling; GPIO38 BUSY is diagnostic only)");
  }
  return true;
 }
@@ -141,21 +141,26 @@ void DFPlayerController::MonitorPlayback() {
  std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
  if (!lock.try_lock_for(std::chrono::milliseconds(20))) return;
  if (!playback_monitor_active_ || !initialized_ || sleeping_ || playback_state_ == 2) return;
+ const int busy_before = busy_pin_configured_ ? gpio_get_level(kBusy) : -1;
 
  // Use the DFPlayer's documented 0x42 status query instead of assuming
  // the electrical polarity/timing of BUSY. Values observed on this module:
  // 0x0201=playing, 0x0202=paused, 0x0200=stopped.
  uint16_t raw_state = 0;
  if (!QueryLocked(0x42, raw_state)) {
-  ESP_LOGW(TAG, "playback monitor: query 0x42 failed; will retry");
+  const int busy_after = busy_pin_configured_ ? gpio_get_level(kBusy) : -1;
+  ESP_LOGW(TAG, "playback monitor: query 0x42 failed; BUSY GPIO38 raw=%d (before=%d); will retry", busy_after, busy_before);
   return;
  }
  const uint8_t device = static_cast<uint8_t>(raw_state >> 8);
  const uint8_t state = static_cast<uint8_t>(raw_state & 0xFF);
+ const int busy_after = busy_pin_configured_ ? gpio_get_level(kBusy) : -1;
  if (device != 0x02 || state > 2) {
-  ESP_LOGW(TAG, "playback monitor: unexpected 0x42 value=0x%04X", raw_state);
+  ESP_LOGW(TAG, "playback monitor: unexpected 0x42 value=0x%04X; BUSY GPIO38 raw=%d (before=%d)", raw_state, busy_after, busy_before);
   return;
  }
+ const char* state_label = state == 0 ? "stopped" : (state == 1 ? "playing" : "paused");
+ ESP_LOGI(TAG, "playback monitor: 0x42=0x%04X (%s), BUSY GPIO38 raw=%d (before=%d)", raw_state, state_label, busy_after, busy_before);
 
  const int64_t now_ms = esp_timer_get_time() / 1000;
  if (state == 1) {
@@ -352,7 +357,7 @@ std::string DFPlayerController::Play(uint16_t t, uint8_t repeat_count){
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  if(!SendCommandLocked(0x03,t))return ResultLocked("failed",false,"播放命令发送失败","local_player_command_failed");
  current_track_=t;current_folder_=0;playback_state_=1;StartPlaybackTrackingLocked(repeat_count);
- return ResultLocked("sent",false,"根目录播放命令已发送；有限次数播放与进度按BUSY引脚估算");
+ return ResultLocked("sent",false,"根目录播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
 }
 std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t repeat_count){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\",\"message\":\"本地播放器正忙\"}";
@@ -365,7 +370,7 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  ESP_LOGI(TAG,"play folder=%02u track=%03u using command 0x0F parameter=0x%04X",folder,track,parameter);
  if(!SendCommandLocked(0x0F,parameter))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
  current_folder_=folder;current_track_=track;playback_state_=1;StartPlaybackTrackingLocked(repeat_count);
- return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数播放与进度按BUSY引脚估算");
+ return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
 }
 std::string DFPlayerController::QueryFolderCount(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
@@ -554,6 +559,7 @@ std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";
  int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
+ ESP_LOGI(TAG,"status request: BUSY GPIO38 raw level=%d",busy);
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(sleeping_){char sleeping[192];std::snprintf(sleeping,sizeof(sleeping),"{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"busy_pin_level\":%d,\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}",busy);return sleeping;}
  uint16_t file_count=0,raw_state=0,tf_current_track=0;
@@ -576,6 +582,7 @@ std::string DFPlayerController::Status(){
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
  busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
+ ESP_LOGI(TAG,"status response: DFPlayer 0x42=0x%04X (%s), BUSY GPIO38 raw level=%d",raw_state,state_label,busy);
  const int64_t now_ms=esp_timer_get_time()/1000;
  const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
  const int remaining=std::max<int>(0,static_cast<int>(repeat_count_)-static_cast<int>(completed_play_count_));
