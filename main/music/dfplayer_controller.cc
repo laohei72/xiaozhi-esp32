@@ -112,6 +112,56 @@ bool DFPlayerController::Initialize(){
  return true;
 }
 bool DFPlayerController::ReadyLocked()const{return initialized_;}
+void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
+ repeat_count_ = std::clamp<uint8_t>(repeat_count, 1, 99);
+ completed_play_count_ = 0;
+ playback_elapsed_ms_ = 0;
+ playback_segment_start_ms_ = 0;
+ playback_segment_active_ = false;
+ playback_monitor_active_ = true;
+}
+void DFPlayerController::FreezePlaybackTimerLocked(int64_t now_ms) {
+ if (playback_segment_active_) {
+  playback_elapsed_ms_ += std::max<int64_t>(0, now_ms - playback_segment_start_ms_);
+  playback_segment_active_ = false;
+ }
+}
+bool DFPlayerController::ReplayCurrentTrackLocked() {
+ if (current_track_ <= 0) return false;
+ const uint8_t command = current_folder_ > 0 ? 0x0F : 0x03;
+ const uint16_t parameter = current_folder_ > 0 ? static_cast<uint16_t>((current_folder_ << 8) | current_track_) : static_cast<uint16_t>(current_track_);
+ return SendCommandLocked(command, parameter);
+}
+void DFPlayerController::PlaybackMonitorTask(void* context) {
+ auto* self = static_cast<DFPlayerController*>(context);
+ for (;;) { self->MonitorPlayback(); vTaskDelay(pdMS_TO_TICKS(10)); }
+}
+void DFPlayerController::MonitorPlayback() {
+ std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
+ if (!lock.try_lock_for(std::chrono::milliseconds(5))) return;
+ if (!playback_monitor_active_ || !initialized_ || sleeping_ || !busy_pin_configured_ || playback_state_ != 1) return;
+ const int busy = gpio_get_level(kBusy);
+ const int64_t now_ms = esp_timer_get_time() / 1000;
+ // BUSY is assumed active-low. Ignore idle HIGH until playback has entered LOW.
+ if (busy == 0) {
+  if (!playback_segment_active_) { playback_segment_active_ = true; playback_segment_start_ms_ = now_ms; }
+  return;
+ }
+ if (busy == 1 && playback_segment_active_) {
+  FreezePlaybackTimerLocked(now_ms);
+  if (completed_play_count_ < repeat_count_) ++completed_play_count_;
+  ESP_LOGI(TAG, "track end detected by BUSY HIGH; completed=%u/%u", completed_play_count_, repeat_count_);
+  if (completed_play_count_ >= repeat_count_) {
+   if (SendCommandLocked(0x16, 0)) { playback_state_ = 0; ESP_LOGI(TAG, "finite playback completed; sent stop command 0x16"); }
+   else ESP_LOGE(TAG, "finite playback completed but stop command 0x16 failed");
+   playback_monitor_active_ = false;
+   return;
+  }
+  if (!ReplayCurrentTrackLocked()) { playback_monitor_active_ = false; playback_state_ = 0; ESP_LOGE(TAG, "repeat playback restart command failed"); return; }
+  playback_state_ = 1;
+  ESP_LOGI(TAG, "restarting current track for repeat %u/%u", completed_play_count_ + 1, repeat_count_);
+ }
+}
 bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback){
  if(!initialized_)return false;
  uint8_t hi=p>>8,lo=p&255,fb=feedback?1:0;
