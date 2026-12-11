@@ -191,7 +191,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.dfplayer.status",
-        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态，包括初始化状态、TF卡是否识别、TF卡歌曲数量、根目录文件夹总数（逐个查询0x4E并在首个不存在的目录处停止）、DFPlayer自身查询得到的播放状态（播放/暂停/停止）、当前目录编号、目录内曲目编号、TF卡全局曲目索引、GPIO38的BUSY状态busy_state（按低电平有效约定解释为active/inactive，仅作诊断，不作为歌曲结束判据）、音量、估算已播放秒数、目标播放次数、已完成次数和剩余次数。播放进度明确标记为估算值，不代表播放器精确时间或歌曲百分比。当前目录与目录内曲目编号来自本次运行中成功发送的播放/导航命令；重启后软件不会伪造上次目录信息。播放状态以0x42查询结果为准，不能仅根据BUSY引脚或软件缓存判断。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具。绝不能用 self.music.status 或设备总音量代替；self.music.status 只查询电脑局域网音乐服务器的网络播放状态。",
+        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态，包括初始化状态、TF卡是否识别、TF卡歌曲数量、根目录文件夹总数（逐个查询0x4E并在首个不存在的目录处停止）、目录顺序播放状态folder_sequence_active、目录总曲目数folder_sequence_track_count和已完成曲目数folder_sequence_completed（仅在目录顺序播放时有效）、DFPlayer自身查询得到的播放状态（播放/暂停/停止）、当前目录编号、目录内曲目编号、TF卡全局曲目索引、GPIO38的BUSY状态busy_state（按低电平有效约定解释为active/inactive，仅作诊断，不作为歌曲结束判据）、音量、估算已播放秒数、目标播放次数、已完成次数和剩余次数。播放进度明确标记为估算值，不代表播放器精确时间或歌曲百分比。当前目录与目录内曲目编号来自本次运行中成功发送的播放/导航命令；重启后软件不会伪造上次目录信息。播放状态以0x42查询结果为准，不能仅根据BUSY引脚或软件缓存判断。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具。绝不能用 self.music.status 或设备总音量代替；self.music.status 只查询电脑局域网音乐服务器的网络播放状态。",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
             return ParseLocalPlayerResult(DFPlayerController::GetInstance().Status());
