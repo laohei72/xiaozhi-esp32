@@ -18,6 +18,7 @@ public:
 
     std::string Play(uint16_t track, uint8_t repeat_count = 1);
     std::string PlayFolder(uint8_t folder, uint8_t track, uint8_t repeat_count = 1);
+    std::string PlayFolderAll(uint8_t folder);
     std::string QueryFolderCount();
     std::string QueryFolderTrackCount(uint8_t folder);
     std::string TogglePlayPause();
@@ -69,6 +70,9 @@ private:
     int64_t playback_segment_start_ms_ = 0;
     bool playback_segment_active_ = false;
     bool playback_seen_playing_ = false;
+    bool folder_sequence_active_ = false;
+    uint16_t folder_sequence_track_count_ = 0;
+    uint16_t folder_sequence_completed_ = 0;
 };
 
 #endif
