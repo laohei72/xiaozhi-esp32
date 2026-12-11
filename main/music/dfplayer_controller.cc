@@ -118,6 +118,7 @@ void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
  playback_elapsed_ms_ = 0;
  playback_segment_start_ms_ = 0;
  playback_segment_active_ = false;
+ playback_seen_playing_ = false;
  playback_monitor_active_ = true;
 }
 void DFPlayerController::FreezePlaybackTimerLocked(int64_t now_ms) {
@@ -134,33 +135,76 @@ bool DFPlayerController::ReplayCurrentTrackLocked() {
 }
 void DFPlayerController::PlaybackMonitorTask(void* context) {
  auto* self = static_cast<DFPlayerController*>(context);
- for (;;) { self->MonitorPlayback(); vTaskDelay(pdMS_TO_TICKS(10)); }
+ for (;;) { self->MonitorPlayback(); vTaskDelay(pdMS_TO_TICKS(1000)); }
 }
 void DFPlayerController::MonitorPlayback() {
  std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
- if (!lock.try_lock_for(std::chrono::milliseconds(5))) return;
- if (!playback_monitor_active_ || !initialized_ || sleeping_ || !busy_pin_configured_ || playback_state_ == 2) return;
- const int busy = gpio_get_level(kBusy);
- const int64_t now_ms = esp_timer_get_time() / 1000;
- // BUSY is assumed active-low. Ignore idle HIGH until playback has entered LOW.
- if (busy == 0) {
-  if (playback_state_ == 1 && !playback_segment_active_) { playback_segment_active_ = true; playback_segment_start_ms_ = now_ms; }
+ if (!lock.try_lock_for(std::chrono::milliseconds(20))) return;
+ if (!playback_monitor_active_ || !initialized_ || sleeping_ || playback_state_ == 2) return;
+
+ // Use the DFPlayer's documented 0x42 status query instead of assuming
+ // the electrical polarity/timing of BUSY. Values observed on this module:
+ // 0x0201=playing, 0x0202=paused, 0x0200=stopped.
+ uint16_t raw_state = 0;
+ if (!QueryLocked(0x42, raw_state)) {
+  ESP_LOGW(TAG, "playback monitor: query 0x42 failed; will retry");
   return;
  }
- if (busy == 1 && playback_segment_active_) {
-  FreezePlaybackTimerLocked(now_ms);
-  if (completed_play_count_ < repeat_count_) ++completed_play_count_;
-  ESP_LOGI(TAG, "track end detected by BUSY HIGH; completed=%u/%u", completed_play_count_, repeat_count_);
-  if (completed_play_count_ >= repeat_count_) {
-   if (SendCommandLocked(0x16, 0)) { playback_state_ = 0; ESP_LOGI(TAG, "finite playback completed; sent stop command 0x16"); }
-   else ESP_LOGE(TAG, "finite playback completed but stop command 0x16 failed");
-   playback_monitor_active_ = false;
-   return;
-  }
-  if (!ReplayCurrentTrackLocked()) { playback_monitor_active_ = false; playback_state_ = 0; ESP_LOGE(TAG, "repeat playback restart command failed"); return; }
-  playback_state_ = 1;
-  ESP_LOGI(TAG, "restarting current track for repeat %u/%u", completed_play_count_ + 1, repeat_count_);
+ const uint8_t device = static_cast<uint8_t>(raw_state >> 8);
+ const uint8_t state = static_cast<uint8_t>(raw_state & 0xFF);
+ if (device != 0x02 || state > 2) {
+  ESP_LOGW(TAG, "playback monitor: unexpected 0x42 value=0x%04X", raw_state);
+  return;
  }
+
+ const int64_t now_ms = esp_timer_get_time() / 1000;
+ if (state == 1) {
+  playback_state_ = 1;
+  playback_seen_playing_ = true;
+  if (!playback_segment_active_) {
+   playback_segment_active_ = true;
+   playback_segment_start_ms_ = now_ms;
+  }
+  return;
+ }
+ if (state == 2) {
+  FreezePlaybackTimerLocked(now_ms);
+  playback_state_ = 2;
+  return;
+ }
+
+ // Ignore a stopped response until this play request has actually been
+ // observed in the playing state. This prevents startup latency from being
+ // mistaken for a completed track.
+ playback_state_ = 0;
+ if (!playback_seen_playing_) return;
+
+ FreezePlaybackTimerLocked(now_ms);
+ if (completed_play_count_ < repeat_count_) ++completed_play_count_;
+ ESP_LOGI(TAG, "track completion confirmed by 0x42 stopped state; completed=%u/%u",
+          completed_play_count_, repeat_count_);
+
+ if (completed_play_count_ >= repeat_count_) {
+  if (SendCommandLocked(0x16, 0)) {
+   playback_state_ = 0;
+   ESP_LOGI(TAG, "finite playback completed; sent stop command 0x16");
+  } else {
+   ESP_LOGE(TAG, "finite playback completed but stop command 0x16 failed");
+  }
+  playback_monitor_active_ = false;
+  return;
+ }
+
+ if (!ReplayCurrentTrackLocked()) {
+  playback_monitor_active_ = false;
+  playback_state_ = 0;
+  ESP_LOGE(TAG, "repeat playback restart command failed");
+  return;
+ }
+ playback_state_ = 1;
+ playback_seen_playing_ = false;
+ ESP_LOGI(TAG, "restarting current track for repeat %u/%u",
+          completed_play_count_ + 1, repeat_count_);
 }
 bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback){
  if(!initialized_)return false;
