@@ -573,6 +573,7 @@ std::string DFPlayerController::Stop(){
  if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"停止命令发送失败","local_player_command_failed");
  FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
  playback_monitor_active_=false;playback_state_=0;
+ folder_sequence_active_=false;folder_sequence_track_count_=0;folder_sequence_completed_=0;
  return ResultLocked("sent",false,"停止命令已发送，保留上一首曲目供再次继续");
 }
 std::string DFPlayerController::Next(){
@@ -622,6 +623,7 @@ std::string DFPlayerController::Sleep(){
  if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"休眠前停止播放命令发送失败","local_player_command_failed");
  FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
  playback_monitor_active_=false;playback_state_=0;
+ folder_sequence_active_=false;folder_sequence_track_count_=0;folder_sequence_completed_=0;
  if(!SendCommandLocked(0x0A,0))return ResultLocked("failed",false,"DFPlayer休眠命令发送失败","local_player_command_failed");
  sleeping_=true;
  return ResultLocked("sent",false,"已发送停止和休眠命令；请观察电流表变化");
