@@ -509,7 +509,7 @@ std::string DFPlayerController::Wake(){
 std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";
- const int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
+ int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(sleeping_){char sleeping[192];std::snprintf(sleeping,sizeof(sleeping),"{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"busy_pin_level\":%d,\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}",busy);return sleeping;}
  uint16_t file_count=0,raw_state=0,tf_current_track=0;
@@ -530,6 +530,7 @@ std::string DFPlayerController::Status(){
  if(state==2)FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
  if(QueryLocked(0x4C,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
+ busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
  const int64_t now_ms=esp_timer_get_time()/1000;
  const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
