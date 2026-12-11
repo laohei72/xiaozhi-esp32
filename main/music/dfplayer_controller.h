@@ -33,8 +33,8 @@ private:
     DFPlayerController() = default;
 
     bool SendCommandLocked(uint8_t command, uint16_t parameter, bool feedback = false);
-    bool QueryLocked(uint8_t command, uint16_t& value, uint16_t parameter = 0);
-    bool ReadFrameLocked(uint8_t expected_command, const std::array<uint8_t, 10>& transmitted_frame, uint16_t& value, uint32_t timeout_ms);
+    bool QueryLocked(uint8_t command, uint16_t& value, uint16_t parameter = 0, bool* folder_not_found = nullptr);
+    bool ReadFrameLocked(uint8_t expected_command, const std::array<uint8_t, 10>& transmitted_frame, uint16_t& value, uint32_t timeout_ms, bool* folder_not_found = nullptr);
     int CheckCardLocked();
     std::string ResultLocked(const char* status, bool confirmed, const char* message,
                              const char* code = nullptr) const;
