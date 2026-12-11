@@ -128,6 +128,8 @@ void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
  folder_sequence_active_ = false;
  folder_sequence_track_count_ = 0;
  folder_sequence_completed_ = 0;
+ folder_stopped_confirmations_ = 0;
+ folder_track_started_ms_ = 0;
  playback_monitor_active_ = true;
 }
 void DFPlayerController::FreezePlaybackTimerLocked(int64_t now_ms) {
@@ -200,6 +202,7 @@ void DFPlayerController::MonitorPlayback() {
  const int64_t now_ms = esp_timer_get_time() / 1000;
  if (state == 1) {
   playback_state_ = 1;
+  if (folder_sequence_active_) folder_stopped_confirmations_ = 0;
   playback_seen_playing_ = true;
   if (!playback_segment_active_) {
    playback_segment_active_ = true;
@@ -221,9 +224,16 @@ void DFPlayerController::MonitorPlayback() {
 
  FreezePlaybackTimerLocked(now_ms);
 
- // A folder sequence advances only after 0x42 has confirmed the current
- // track stopped, and only after this track was observed playing.
+ // A single stopped sample can be transient during a track boundary or
+ // caused by a delayed UART response. Require two consecutive 0x42 stopped
+ // samples before advancing a folder sequence.
  if (folder_sequence_active_) {
+  if (folder_stopped_confirmations_ < 2) ++folder_stopped_confirmations_;
+  if (folder_stopped_confirmations_ < 2) {
+   ESP_LOGW(TAG, "folder sequence: first stopped sample for folder=%02d track=%03d; waiting for confirmation",
+            current_folder_, current_track_);
+   return;
+  }
   ++folder_sequence_completed_;
   ESP_LOGI(TAG, "folder sequence track completed: folder=%02d track=%03d progress=%u/%u",
            current_folder_, current_track_, folder_sequence_completed_, folder_sequence_track_count_);
@@ -240,12 +250,15 @@ void DFPlayerController::MonitorPlayback() {
    playback_state_ = 1;
    playback_seen_playing_ = false;
    playback_segment_active_ = false;
+   folder_stopped_confirmations_ = 0;
+   folder_track_started_ms_ = now_ms;
    ESP_LOGI(TAG, "folder sequence starting next track: folder=%02d track=%03d",
             current_folder_, current_track_);
    return;
   }
 
   folder_sequence_active_ = false;
+  folder_stopped_confirmations_ = 0;
   if (SendCommandLocked(0x16, 0)) {
    playback_state_ = 0;
    ESP_LOGI(TAG, "folder sequence completed all %u track(s); sent stop command 0x16",
@@ -478,6 +491,8 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  folder_sequence_active_=true;
  folder_sequence_track_count_=track_count;
  folder_sequence_completed_=0;
+ folder_stopped_confirmations_=0;
+ folder_track_started_ms_=esp_timer_get_time()/1000;
  char result[320];
  std::snprintf(result,sizeof(result),
   "{\"status\":\"sent\",\"confirmed\":false,\"folder\":%u,\"track_count\":%u,\"current_track\":1,\"playback_mode\":\"folder_sequence\",\"message\":\"已开始按顺序播放该文件夹全部歌曲；每首结束后自动播放下一首\"}",
@@ -712,7 +727,10 @@ std::string DFPlayerController::Status(){
  }
  playback_state_=static_cast<int>(state);last_player_state_=static_cast<int>(state);
  if(state==2)FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
- if(QueryLocked(0x4C,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
+ // During a folder sequence, current_folder_/current_track_ are maintained
+ // by the controller. Avoid an unnecessary 0x4C query that can leave a late
+ // UART response to interfere with the 0x42 playback monitor.
+ if(!folder_sequence_active_&&QueryLocked(0x4C,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
  busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
