@@ -47,6 +47,8 @@ private:
     void StartPlaybackTrackingLocked(uint8_t repeat_count);
     void FreezePlaybackTimerLocked(int64_t now_ms);
     bool ReplayCurrentTrackLocked();
+    bool EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& count,
+                                      bool& playing, bool& folder_not_found);
 
     std::timed_mutex mutex_;
     bool initialized_ = false;
@@ -73,6 +75,8 @@ private:
     bool folder_sequence_active_ = false;
     uint16_t folder_sequence_track_count_ = 0;
     uint16_t folder_sequence_completed_ = 0;
+    // Zero means unknown; cache only confirmed non-empty folder counts.
+    std::array<uint16_t, 100> folder_track_cache_{};
 };
 
 #endif
