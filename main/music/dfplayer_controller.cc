@@ -508,26 +508,27 @@ std::string DFPlayerController::Wake(){
 }
 std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
- last_command_="status";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
- if(sleeping_)return "{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}";
+ last_command_="status";
+ const int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
+ if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ if(sleeping_){char sleeping[192];std::snprintf(sleeping,sizeof(sleeping),"{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"busy_pin_level\":%d,\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}",busy);return sleeping;}
  uint16_t file_count=0,raw_state=0,tf_current_track=0;
  if(!QueryLocked(0x48,file_count)){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
  last_device_count_=file_count;tf_card_present_=file_count>0;
- if(!tf_card_present_)return "{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}";
+ if(!tf_card_present_){char no_card[256];std::snprintf(no_card,sizeof(no_card),"{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"busy_pin_level\":%d,\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}",busy);return no_card;}
  if(!QueryLocked(0x42,raw_state)){
   last_player_state_=-1;last_status_="partial";last_confirmed_=false;
-  char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"message\":\"TF卡正常，但读取播放状态失败\"}",file_count);return partial;
+  char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"busy_pin_level\":%d,\"message\":\"TF卡正常，但读取播放状态失败\"}",file_count,busy);return partial;
  }
  const uint8_t state_device=static_cast<uint8_t>(raw_state>>8);
  const uint8_t state=static_cast<uint8_t>(raw_state&0xFF);
  if(state_device!=0x02||state>2){
   last_player_state_=-1;last_status_="partial";last_confirmed_=false;
-  char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"message\":\"TF卡正常，但播放器返回了无法识别的状态\"}",file_count);return partial;
+  char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"busy_pin_level\":%d,\"message\":\"TF卡正常，但播放器返回了无法识别的状态\"}",file_count,busy);return partial;
  }
  playback_state_=static_cast<int>(state);last_player_state_=static_cast<int>(state);
  if(QueryLocked(0x4C,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
- const int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
  const int64_t now_ms=esp_timer_get_time()/1000;
  const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_&&state==1?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
