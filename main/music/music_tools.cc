@@ -140,7 +140,7 @@ void RegisterMusicTools() {
     Property local_value("value", kPropertyTypeInteger, 1, 0, 3000);
     mcp_server.AddTool(
         "self.dfplayer.control",
-        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、pause、resume、stop、next、previous、set_volume。play 时 value 是曲目编号（1-3000）；set_volume 时 value 是音量（0-30）；其他 action 忽略 value。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
+        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、pause、resume、stop、next、previous、set_volume、sleep、wake。play 时 value 是曲目编号（1-3000）；set_volume 时 value 是音量（0-30）；其他 action 忽略 value。sleep 用于用户明确要求 DFPlayer 进入低功耗休眠：先停止TF卡播放，再发送0x0A休眠命令；该操作仅确认命令已发送，实际功耗变化以用户电流表读数为准。wake 发送0x0B唤醒命令，等待模块恢复并查询TF卡数量确认响应；唤醒后才能继续播放。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
         PropertyList({local_action, local_value}),
         [](const PropertyList& properties) -> ToolResult {
             const std::string action = properties["action"].value<std::string>();
@@ -164,7 +164,9 @@ void RegisterMusicTools() {
                 }
                 return ParseLocalPlayerResult(player.SetVolume(value));
             }
-            return std::unexpected("不支持的本地音乐 action；可用值：play、pause、resume、stop、next、previous、set_volume");
+            if (action == "sleep") return ParseLocalPlayerResult(player.Sleep());
+            if (action == "wake") return ParseLocalPlayerResult(player.Wake());
+            return std::unexpected("不支持的本地音乐 action；可用值：play、pause、resume、stop、next、previous、set_volume、sleep、wake");
         });
 
     mcp_server.AddTool(

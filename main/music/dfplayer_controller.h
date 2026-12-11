@@ -22,6 +22,8 @@ public:
     std::string Next();
     std::string Previous();
     std::string SetVolume(int volume);
+    std::string Sleep();
+    std::string Wake();
     std::string Status();
 
 private:
@@ -37,6 +39,7 @@ private:
 
     std::timed_mutex mutex_;
     bool initialized_ = false;
+    bool sleeping_ = false;
     bool tf_card_present_ = false;
     bool busy_pin_configured_ = false;
     int volume_ = 15;

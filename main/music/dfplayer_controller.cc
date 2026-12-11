@@ -310,9 +310,36 @@ std::string DFPlayerController::SetVolume(int v){
  if(!SendCommandLocked(0x06,v))return ResultLocked("failed",false,"音量命令发送失败","local_player_command_failed");
  volume_=v;Settings s("dfplayer",true);s.SetInt("volume",v);return ResultLocked("sent",false,"音量命令已发送，尚未收到播放器确认");
 }
+std::string DFPlayerController::Sleep(){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
+ last_command_="sleep";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ // Stop playback first, then enter the DFPlayer low-power state.
+ if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"休眠前停止播放命令发送失败","local_player_command_failed");
+ playback_state_=0;
+ if(!SendCommandLocked(0x0A,0))return ResultLocked("failed",false,"DFPlayer休眠命令发送失败","local_player_command_failed");
+ sleeping_=true;
+ return ResultLocked("sent",false,"已发送停止和休眠命令；请观察电流表变化");
+}
+std::string DFPlayerController::Wake(){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
+ last_command_="wake";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ if(!SendCommandLocked(0x0B,0))return ResultLocked("failed",false,"DFPlayer唤醒命令发送失败","local_player_command_failed");
+ // Allow the module to leave sleep before querying its TF card.
+ vTaskDelay(pdMS_TO_TICKS(1000));
+ sleeping_=false;
+ uint16_t file_count=0;
+ if(!QueryLocked(0x48,file_count)){
+  last_status_="timeout";last_confirmed_=false;
+  return ResultLocked("sent",false,"已发送唤醒命令，但尚未收到有效TF卡响应","local_player_command_timeout");
+ }
+ last_device_count_=file_count;tf_card_present_=file_count>0;
+ last_status_="confirmed";last_confirmed_=true;
+ return ResultLocked("confirmed",true,tf_card_present_?"DFPlayer已唤醒并重新识别TF卡":"DFPlayer已响应，但TF卡为空或未识别");
+}
 std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ if(sleeping_)return "{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}";
  uint16_t file_count=0,raw_state=0,current_track=0;
  if(!QueryLocked(0x48,file_count)){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
  last_device_count_=file_count;tf_card_present_=file_count>0;
