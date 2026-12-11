@@ -248,26 +248,26 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track){
 }
 std::string DFPlayerController::QueryFolderCount(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
- if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"message\\":\\"本地播放器正忙\\"}";
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"message\":\"本地播放器正忙\"}";
  last_command_="folder_count";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  uint16_t count=0;
  if(!QueryLocked(0x4F,count)){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询TF卡文件夹总数超时","local_player_command_timeout");}
  char result[256];
- std::snprintf(result,sizeof(result),"{\\"status\\":\\"confirmed\\",\\"confirmed\\":true,\\"folder_count\\":%u,\\"message\\":\\"TF卡根目录文件夹总数查询成功\\"}",count);
+ std::snprintf(result,sizeof(result),"{\"status\":\"confirmed\",\"confirmed\":true,\"folder_count\":%u,\"message\":\"TF卡根目录文件夹总数查询成功\"}",count);
  last_status_="confirmed";last_confirmed_=true;
  return result;
 }
 std::string DFPlayerController::QueryFolderTrackCount(uint8_t folder){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
- if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"message\\":\\"本地播放器正忙\\"}";
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"message\":\"本地播放器正忙\"}";
  last_command_="folder_tracks";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
  uint16_t count=0;
  if(!QueryLocked(0x4E,count,static_cast<uint16_t>(folder))){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询指定文件夹曲目数量超时","local_player_command_timeout");}
  char result[256];
- std::snprintf(result,sizeof(result),"{\\"status\\":\\"confirmed\\",\\"confirmed\\":true,\\"folder\\":%u,\\"track_count\\":%u,\\"message\\":\\"指定文件夹曲目数量查询成功\\"}",folder,count);
+ std::snprintf(result,sizeof(result),"{\"status\":\"confirmed\",\"confirmed\":true,\"folder\":%u,\"track_count\":%u,\"message\":\"指定文件夹曲目数量查询成功\"}",folder,count);
  last_status_="confirmed";last_confirmed_=true;
  return result;
 }
