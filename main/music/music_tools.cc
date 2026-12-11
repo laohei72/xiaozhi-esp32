@@ -140,7 +140,7 @@ void RegisterMusicTools() {
     Property local_value("value", kPropertyTypeInteger, 1, 0, 3000);
     mcp_server.AddTool(
         "self.dfplayer.control",
-        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、pause、resume、stop、next、previous、set_volume。play 时 value 是曲目编号（1-3000）；set_volume 时 value 是音量（0-30）；其他 action 忽略 value。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
+        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、pause、resume、stop、next、previous、set_volume。play 时 value 是曲目编号（1-3000）；set_volume 时 value 是音量（0-30）；其他 action 忽略 value。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
         PropertyList({local_action, local_value}),
         [](const PropertyList& properties) -> ToolResult {
             const std::string action = properties["action"].value<std::string>();
@@ -169,7 +169,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.dfplayer.status",
-        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态，包括初始化状态、TF 卡是否识别、在线设备数量、BUSY 引脚/播放状态和 DFPlayer 自身音量。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具。绝不能用 self.music.status 或设备总音量代替；self.music.status 只查询电脑局域网音乐服务器的网络播放状态。",
+        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态，包括初始化状态、TF 卡是否识别、TF卡歌曲数量、DFPlayer自身查询得到的播放状态（播放/暂停/停止）、当前曲目编号和音量。播放状态以0x42查询结果为准，不能仅根据BUSY引脚或软件缓存判断。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具。绝不能用 self.music.status 或设备总音量代替；self.music.status 只查询电脑局域网音乐服务器的网络播放状态。",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
             return ParseLocalPlayerResult(DFPlayerController::GetInstance().Status());
