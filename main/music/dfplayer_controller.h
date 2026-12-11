@@ -68,6 +68,7 @@ private:
     int64_t playback_elapsed_ms_ = 0;
     int64_t playback_segment_start_ms_ = 0;
     bool playback_segment_active_ = false;
+    bool playback_seen_playing_ = false;
 };
 
 #endif
