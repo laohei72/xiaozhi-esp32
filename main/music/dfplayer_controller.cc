@@ -1,9 +1,4 @@
 #include "dfplayer_controller.h"
-#if __has_include("dfplayer_song_index.generated.h")
-#include "dfplayer_song_index.generated.h"
-#else
-#include "dfplayer_song_index_default.h"
-#endif
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -16,28 +11,6 @@
 #include "settings.h"
 #define TAG "DFPlayer"
 namespace {
-std::string JsonEscape(const char* value) {
- std::string escaped;
- if(value==nullptr)return escaped;
- for(const unsigned char c:std::string(value)){
-  switch(c){
-   case '"': escaped += "\\\""; break;
-   case '\\': escaped += "\\\\"; break;
-   case '\b': escaped += "\\b"; break;
-   case '\f': escaped += "\\f"; break;
-   case '\n': escaped += "\\n"; break;
-   case '\r': escaped += "\\r"; break;
-   case '\t': escaped += "\\t"; break;
-   default:
-    if(c<0x20){
-     char buffer[7];
-     std::snprintf(buffer,sizeof(buffer),"\\u%04X",c);
-     escaped += buffer;
-    }else escaped.push_back(static_cast<char>(c));
-  }
- }
- return escaped;
-}
 constexpr uart_port_t kUart=UART_NUM_2;
 constexpr gpio_num_t kTx=GPIO_NUM_17, kRx=GPIO_NUM_14, kBusy=GPIO_NUM_38;
 constexpr uint32_t kLockMs=250, kResponseMs=1000;
@@ -334,22 +307,6 @@ std::string DFPlayerController::SetVolume(int v){
  if(!SendCommandLocked(0x06,v))return ResultLocked("failed",false,"音量命令发送失败","local_player_command_failed");
  volume_=v;Settings s("dfplayer",true);s.SetInt("volume",v);return ResultLocked("sent",false,"音量命令已发送，尚未收到播放器确认");
 }
-std::string DFPlayerController::Catalog(uint16_t track) const {
- const size_t count=dfplayer_song_index::kTitles.size();
- if(track>0){
-  if(track>count)return "{\"status\":\"not_found\",\"count\":"+std::to_string(count)+",\"track\":"+std::to_string(track)+"}";
-  const char* title=dfplayer_song_index::kTitles[track-1];
-  return "{\"status\":\"confirmed\",\"track\":"+std::to_string(track)+",\"title\":\""+JsonEscape(title)+"\"}";
- }
- if(count==0)return "{\"status\":\"not_configured\",\"count\":0,\"songs\":[]}";
- std::string result="{\"status\":\"confirmed\",\"count\":"+std::to_string(count)+",\"songs\":[";
- for(size_t i=0;i<count;++i){
-  if(i)result+=",";
-  result+="{\"track\":"+std::to_string(i+1)+",\"title\":\""+JsonEscape(dfplayer_song_index::kTitles[i])+"\"}";
- }
- result+="]}";
- return result;
-}
 std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
@@ -362,12 +319,9 @@ std::string DFPlayerController::Status(){
   char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"message\":\"TF卡正常，但读取播放状态失败\"}",file_count);return partial;
  }
  playback_state_=static_cast<int>(state);last_player_state_=static_cast<int>(state);
- const bool current_track_confirmed=QueryLocked(0x4C,current_track)&&current_track>0;
- if(current_track_confirmed)current_track_=current_track;
- const char* title=current_track_confirmed?dfplayer_song_index::Get(current_track_):nullptr;
- const std::string title_json=title?(std::string("\"")+JsonEscape(title)+"\""):"null";
+ if(QueryLocked(0x4C,current_track)&&current_track>0)current_track_=current_track;
  const int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
- char b[1024];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_track\":%d,\"current_track_confirmed\":%s,\"song_title\":%s,\"busy_pin_level\":%d,\"volume\":%d,\"last_command\":\"status\"}",file_count,state,state_label,state==1?"true":"false",current_track_,current_track_confirmed?"true":"false",title_json.c_str(),busy,volume_);
+ char b[512];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_track\":%d,\"busy_pin_level\":%d,\"volume\":%d,\"last_command\":\"status\"}",file_count,state,state_label,state==1?"true":"false",current_track_,busy,volume_);
  last_status_="confirmed";last_confirmed_=true;return b;
 }
