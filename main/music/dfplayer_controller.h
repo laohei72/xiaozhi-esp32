@@ -45,6 +45,8 @@ private:
     std::string last_command_ = "none";
     std::string last_status_ = "not_initialized";
     bool last_confirmed_ = false;
+    int current_track_ = 0;
+    int playback_state_ = -1;  // 0=stopped, 1=playing, 2=paused, -1=unknown
 };
 
 #endif
