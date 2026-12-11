@@ -38,10 +38,10 @@ void RegisterMusicTools() {
     auto& mcp_server = McpServer::GetInstance();
     auto& app = Application::GetInstance();
 
-    Property query("query", kPropertyTypeString, std::string());
+    static Property query("query", kPropertyTypeString, std::string());
     query.SetMaxLength(128);
-    Property offset("offset", kPropertyTypeInteger, 0, 0, 100000);
-    Property limit("limit", kPropertyTypeInteger, 10, 1, 10);
+    static Property offset("offset", kPropertyTypeInteger, 0, 0, 100000);
+    static Property limit("limit", kPropertyTypeInteger, 10, 1, 10);
 
     mcp_server.AddTool(
         "self.music.list",
@@ -86,14 +86,14 @@ void RegisterMusicTools() {
             return ParseApplicationResult(success, result, error);
         });
 
-    Property action("action", kPropertyTypeString);
+    static Property action("action", kPropertyTypeString);
     action.SetMaxLength(16);
-    Property song_id("song_id", kPropertyTypeString, std::string());
+    static Property song_id("song_id", kPropertyTypeString, std::string());
     song_id.SetMaxLength(96);
-    Property song_ids("song_ids", kPropertyTypeString, std::string());
+    static Property song_ids("song_ids", kPropertyTypeString, std::string());
     song_ids.SetMaxLength(2000);
-    Property repeat_count("repeat_count", kPropertyTypeInteger, 1, 1, 99);
-    Property loop("loop", kPropertyTypeBoolean, false);
+    static Property repeat_count("repeat_count", kPropertyTypeInteger, 1, 1, 99);
+    static Property loop("loop", kPropertyTypeBoolean, false);
 
     mcp_server.AddTool(
         "self.music.control",
@@ -122,7 +122,7 @@ void RegisterMusicTools() {
             return ParseApplicationResult(success, result, error);
         });
 
-    Property history_limit("limit", kPropertyTypeInteger, 20, 1, 100);
+    static Property history_limit("limit", kPropertyTypeInteger, 20, 1, 100);
     mcp_server.AddTool(
         "self.music.history",
         "Read recent network/server music playback history, newest first. Returns up to 100 records with song title, start/end Unix timestamps, actual played duration in milliseconds, result, and counts of reminder interruptions, voice-conversation interruptions, and manual pauses. Pause/resume, wake-word conversations, and reminder interruptions remain one logical record; paused time is excluded. Use this tool when the user asks what network songs were played or requests network playback history. This is historical data, not the current playback state; use self.music.status for current network music state.",
@@ -135,10 +135,10 @@ void RegisterMusicTools() {
             return ParseApplicationResult(success, result, error);
         });
 
-    Property local_action("action", kPropertyTypeString);
+    static Property local_action("action", kPropertyTypeString);
     local_action.SetMaxLength(16);
-    Property local_value("value", kPropertyTypeInteger, 1, 0, 3000);
-    Property local_folder("folder", kPropertyTypeInteger, 0, 0, 99);
+    static Property local_value("value", kPropertyTypeInteger, 1, 0, 3000);
+    static Property local_folder("folder", kPropertyTypeInteger, 0, 0, 99);
     mcp_server.AddTool(
         "self.dfplayer.control",
         "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、play_folder、pause、resume、stop、next、previous、set_volume、sleep、wake。play 用于根目录，value 是曲目编号（1-3000）；play_folder 用于数字前缀目录，folder 是目录名前两位数字（01-99），value 是文件名前三位数字（001-255），例如 01_GUSHI/002-春晓.mp3 调用 action=play_folder、folder=1、value=2；set_volume 时 value 是音量（0-30）；其他 action 忽略 value 和 folder。sleep 用于用户明确要求 DFPlayer 进入低功耗休眠：先停止TF卡播放，再发送0x0A休眠命令；该操作仅确认命令已发送，实际功耗变化以用户电流表读数为准。wake 发送0x0B唤醒命令，等待模块恢复并查询TF卡数量确认响应；唤醒后才能继续播放。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
