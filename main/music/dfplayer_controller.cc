@@ -513,7 +513,7 @@ std::string DFPlayerController::Status(){
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(sleeping_){char sleeping[192];std::snprintf(sleeping,sizeof(sleeping),"{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"busy_pin_level\":%d,\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}",busy);return sleeping;}
  uint16_t file_count=0,raw_state=0,tf_current_track=0;
- if(!QueryLocked(0x48,file_count)){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
+ if(!QueryLocked(0x48,file_count)){last_status_="timeout";last_confirmed_=false;char timeout[256];std::snprintf(timeout,sizeof(timeout),"{\"status\":\"timeout\",\"confirmed\":false,\"busy_pin_level\":%d,\"code\":\"local_player_command_timeout\",\"message\":\"查询TF卡歌曲数量超时\"}",busy);return timeout;}
  last_device_count_=file_count;tf_card_present_=file_count>0;
  if(!tf_card_present_){char no_card[256];std::snprintf(no_card,sizeof(no_card),"{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"busy_pin_level\":%d,\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}",busy);return no_card;}
  if(!QueryLocked(0x42,raw_state)){
@@ -531,7 +531,7 @@ std::string DFPlayerController::Status(){
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
  const int64_t now_ms=esp_timer_get_time()/1000;
- const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_&&state==1?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
+ const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
  const int remaining=std::max<int>(0,static_cast<int>(repeat_count_)-static_cast<int>(completed_play_count_));
  const int current_repeat=(state==1||state==2)?std::min<int>(repeat_count_,completed_play_count_+1):completed_play_count_;
  char b[1024];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"folder_count_confirmed\":false,\"folder_count\":-1,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_folder\":%d,\"current_track\":%d,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"busy_pin_level\":%d,\"busy_pin_active_low_assumed\":true,\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\"}",file_count,state,state_label,state==1?"true":"false",current_folder_,current_track_,current_folder_>0?current_track_:0,tf_current_track,busy,static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
