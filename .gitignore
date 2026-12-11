@@ -18,4 +18,3 @@ main/mmap_generate_emoji.h
 *.bin
 mmap_generate_*.h
 .clangd
-main/music/dfplayer_song_index.generated.h
