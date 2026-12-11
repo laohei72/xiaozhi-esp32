@@ -16,6 +16,12 @@ constexpr uart_port_t kUart=UART_NUM_2;
 constexpr gpio_num_t kTx=GPIO_NUM_17, kRx=GPIO_NUM_14, kBusy=GPIO_NUM_38;
 constexpr uint32_t kLockMs=250, kResponseMs=1000;
 constexpr uint8_t kStart=0x7E,kVersion=0xFF,kLength=0x06,kEnd=0xEF;
+const char* BusyStateName(int level) {
+ if (level < 0) return "unknown";
+ // DFPlayer BUSY is conventionally active-low; this is diagnostic only,
+ // and is deliberately not used to decide when a track has ended.
+ return level == 0 ? "active (active-low)" : "inactive (active-low)";
+}
 }
 DFPlayerController& DFPlayerController::GetInstance(){static DFPlayerController v;return v;}
 bool DFPlayerController::Initialize(){
@@ -149,18 +155,18 @@ void DFPlayerController::MonitorPlayback() {
  uint16_t raw_state = 0;
  if (!QueryLocked(0x42, raw_state)) {
   const int busy_after = busy_pin_configured_ ? gpio_get_level(kBusy) : -1;
-  ESP_LOGW(TAG, "playback monitor: query 0x42 failed; BUSY GPIO38 raw=%d (before=%d); will retry", busy_after, busy_before);
+  ESP_LOGW(TAG, "playback monitor: query 0x42 failed; BUSY=%s (before=%s); will retry", BusyStateName(busy_after), BusyStateName(busy_before));
   return;
  }
  const uint8_t device = static_cast<uint8_t>(raw_state >> 8);
  const uint8_t state = static_cast<uint8_t>(raw_state & 0xFF);
  const int busy_after = busy_pin_configured_ ? gpio_get_level(kBusy) : -1;
  if (device != 0x02 || state > 2) {
-  ESP_LOGW(TAG, "playback monitor: unexpected 0x42 value=0x%04X; BUSY GPIO38 raw=%d (before=%d)", raw_state, busy_after, busy_before);
+  ESP_LOGW(TAG, "playback monitor: unexpected 0x42 value=0x%04X; BUSY=%s (before=%s)", raw_state, BusyStateName(busy_after), BusyStateName(busy_before));
   return;
  }
  const char* state_label = state == 0 ? "stopped" : (state == 1 ? "playing" : "paused");
- ESP_LOGI(TAG, "playback monitor: 0x42=0x%04X (%s), BUSY GPIO38 raw=%d (before=%d)", raw_state, state_label, busy_after, busy_before);
+ ESP_LOGI(TAG, "playback monitor: 0x42=0x%04X (%s), BUSY=%s (before=%s)", raw_state, state_label, BusyStateName(busy_after), BusyStateName(busy_before));
 
  const int64_t now_ms = esp_timer_get_time() / 1000;
  if (state == 1) {
@@ -559,7 +565,7 @@ std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";
  int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
- ESP_LOGI(TAG,"status request: BUSY GPIO38 raw level=%d",busy);
+ ESP_LOGI(TAG,"status request: BUSY=%s (active-low convention)",BusyStateName(busy));
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(sleeping_){char sleeping[192];std::snprintf(sleeping,sizeof(sleeping),"{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"busy_pin_level\":%d,\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}",busy);return sleeping;}
  uint16_t file_count=0,raw_state=0,tf_current_track=0;
@@ -582,7 +588,7 @@ std::string DFPlayerController::Status(){
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
  busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
- ESP_LOGI(TAG,"status response: DFPlayer 0x42=0x%04X (%s), BUSY GPIO38 raw level=%d",raw_state,state_label,busy);
+ ESP_LOGI(TAG,"status response: DFPlayer 0x42=0x%04X (%s), BUSY=%s",raw_state,state_label,BusyStateName(busy));
  const int64_t now_ms=esp_timer_get_time()/1000;
  const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
  const int remaining=std::max<int>(0,static_cast<int>(repeat_count_)-static_cast<int>(completed_play_count_));
