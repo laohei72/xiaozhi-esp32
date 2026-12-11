@@ -155,7 +155,11 @@ void RegisterMusicTools() {
                 }
                 return ParseLocalPlayerResult(player.Play(static_cast<uint16_t>(value)));
             }
-            if (action == "play_folder") {\n                if (folder < 1 || folder > 99) return std::unexpected("play_folder 的 folder 必须是 1 到 99");\n                if (value < 1 || value > 255) return std::unexpected("play_folder 的 value 必须是 1 到 255");\n                return ParseLocalPlayerResult(player.PlayFolder(static_cast<uint8_t>(folder), static_cast<uint8_t>(value)));\n            }\n            if (action == "pause") return ParseLocalPlayerResult(player.Pause());
+            if (action == "play_folder") {
+                if (folder < 1 || folder > 99) return std::unexpected("play_folder 的 folder 必须是 1 到 99");
+                if (value < 1 || value > 255) return std::unexpected("play_folder 的 value 必须是 1 到 255");
+                return ParseLocalPlayerResult(player.PlayFolder(static_cast<uint8_t>(folder), static_cast<uint8_t>(value)));
+            }\n            if (action == "pause") return ParseLocalPlayerResult(player.Pause());
             if (action == "resume") return ParseLocalPlayerResult(player.Resume());
             if (action == "stop") return ParseLocalPlayerResult(player.Stop());
             if (action == "next") return ParseLocalPlayerResult(player.Next());
