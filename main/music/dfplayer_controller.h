@@ -5,6 +5,8 @@
 #include <array>
 #include <string>
 #include <mutex>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include <driver/gpio.h>
 #include <driver/uart.h>
@@ -14,8 +16,8 @@ public:
     static DFPlayerController& GetInstance();
     bool Initialize();
 
-    std::string Play(uint16_t track);
-    std::string PlayFolder(uint8_t folder, uint8_t track);
+    std::string Play(uint16_t track, uint8_t repeat_count = 1);
+    std::string PlayFolder(uint8_t folder, uint8_t track, uint8_t repeat_count = 1);
     std::string QueryFolderCount();
     std::string QueryFolderTrackCount(uint8_t folder);
     std::string TogglePlayPause();
@@ -39,6 +41,11 @@ private:
     std::string ResultLocked(const char* status, bool confirmed, const char* message,
                              const char* code = nullptr) const;
     bool ReadyLocked() const;
+    static void PlaybackMonitorTask(void* context);
+    void MonitorPlayback();
+    void StartPlaybackTrackingLocked(uint8_t repeat_count);
+    void FreezePlaybackTimerLocked(int64_t now_ms);
+    bool ReplayCurrentTrackLocked();
 
     std::timed_mutex mutex_;
     bool initialized_ = false;
@@ -54,6 +61,13 @@ private:
     int current_track_ = 0;
     int current_folder_ = -1;  // -1=unknown after boot, 0=root directory, 1-99=numbered TF-card folder
     int playback_state_ = -1;  // 0=stopped, 1=playing, 2=paused, -1=unknown
+    TaskHandle_t playback_monitor_task_ = nullptr;
+    bool playback_monitor_active_ = false;
+    uint8_t repeat_count_ = 1;
+    uint8_t completed_play_count_ = 0;
+    int64_t playback_elapsed_ms_ = 0;
+    int64_t playback_segment_start_ms_ = 0;
+    bool playback_segment_active_ = false;
 };
 
 #endif
