@@ -246,6 +246,31 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track){
  current_folder_=folder;current_track_=track;playback_state_=1;
  return ResultLocked("sent",false,"文件夹播放命令已发送，尚未收到播放器确认");
 }
+std::string DFPlayerController::QueryFolderCount(){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"message\\":\\"本地播放器正忙\\"}";
+ last_command_="folder_count";
+ if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ uint16_t count=0;
+ if(!QueryLocked(0x4F,count)){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询TF卡文件夹总数超时","local_player_command_timeout");}
+ char result[256];
+ std::snprintf(result,sizeof(result),"{\\"status\\":\\"confirmed\\",\\"confirmed\\":true,\\"folder_count\\":%u,\\"message\\":\\"TF卡根目录文件夹总数查询成功\\"}",count);
+ last_status_="confirmed";last_confirmed_=true;
+ return result;
+}
+std::string DFPlayerController::QueryFolderTrackCount(uint8_t folder){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"message\\":\\"本地播放器正忙\\"}";
+ last_command_="folder_tracks";
+ if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
+ uint16_t count=0;
+ if(!QueryLocked(0x4E,count,static_cast<uint16_t>(folder))){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询指定文件夹曲目数量超时","local_player_command_timeout");}
+ char result[256];
+ std::snprintf(result,sizeof(result),"{\\"status\\":\\"confirmed\\",\\"confirmed\\":true,\\"folder\\":%u,\\"track_count\\":%u,\\"message\\":\\"指定文件夹曲目数量查询成功\\"}",folder,count);
+ last_status_="confirmed";last_confirmed_=true;
+ return result;
+}
 std::string DFPlayerController::TogglePlayPause(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
  if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
@@ -305,22 +330,34 @@ std::string DFPlayerController::Stop(){
 std::string DFPlayerController::Next(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="next";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
- uint16_t folder_count=0;
- if(current_folder_>0&&!QueryLocked(0x4E,folder_count,static_cast<uint16_t>(current_folder_)))return ResultLocked("timeout",false,"无法查询当前文件夹曲目数量","local_player_command_timeout");
- if(!SendCommandLocked(0x01,0))return ResultLocked("failed",false,"下一首命令发送失败","local_player_command_failed");
- if(current_folder_>0&&folder_count>0&&current_track_>0)current_track_=current_track_%folder_count+1;
- else if(current_folder_==0&&current_track_>0&&last_device_count_>0)current_track_=current_track_%last_device_count_+1;
- playback_state_=1;return ResultLocked("sent",false,"下一首命令已发送，尚未收到播放器确认");
+ if(current_folder_>0){
+  uint16_t folder_count=0;
+  if(!QueryLocked(0x4E,folder_count,static_cast<uint16_t>(current_folder_)))return ResultLocked("timeout",false,"无法查询当前文件夹曲目数量","local_player_command_timeout");
+  if(folder_count==0)return ResultLocked("error",true,"当前文件夹没有可播放曲目","local_player_empty_folder");
+  current_track_=current_track_>0?current_track_%folder_count+1:1;
+  const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|current_track_);
+  if(!SendCommandLocked(0x0F,parameter))return ResultLocked("failed",false,"文件夹下一首播放命令发送失败","local_player_command_failed");
+ }else{
+  if(!SendCommandLocked(0x01,0))return ResultLocked("failed",false,"下一首命令发送失败","local_player_command_failed");
+  if(current_track_>0&&last_device_count_>0)current_track_=current_track_%last_device_count_+1;
+ }
+ playback_state_=1;return ResultLocked("sent",false,"下一首播放命令已发送，尚未收到播放器确认");
 }
 std::string DFPlayerController::Previous(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="previous";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
- uint16_t folder_count=0;
- if(current_folder_>0&&!QueryLocked(0x4E,folder_count,static_cast<uint16_t>(current_folder_)))return ResultLocked("timeout",false,"无法查询当前文件夹曲目数量","local_player_command_timeout");
- if(!SendCommandLocked(0x02,0))return ResultLocked("failed",false,"上一首命令发送失败","local_player_command_failed");
- if(current_folder_>0&&folder_count>0)current_track_=current_track_>1?current_track_-1:folder_count;
- else if(current_folder_==0){if(current_track_>1)current_track_--;else if(last_device_count_>0)current_track_=last_device_count_;}
- playback_state_=1;return ResultLocked("sent",false,"上一首命令已发送，尚未收到播放器确认");
+ if(current_folder_>0){
+  uint16_t folder_count=0;
+  if(!QueryLocked(0x4E,folder_count,static_cast<uint16_t>(current_folder_)))return ResultLocked("timeout",false,"无法查询当前文件夹曲目数量","local_player_command_timeout");
+  if(folder_count==0)return ResultLocked("error",true,"当前文件夹没有可播放曲目","local_player_empty_folder");
+  current_track_=current_track_>1?current_track_-1:folder_count;
+  const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|current_track_);
+  if(!SendCommandLocked(0x0F,parameter))return ResultLocked("failed",false,"文件夹上一首播放命令发送失败","local_player_command_failed");
+ }else{
+  if(!SendCommandLocked(0x02,0))return ResultLocked("failed",false,"上一首命令发送失败","local_player_command_failed");
+  if(current_track_>1)current_track_--;else if(last_device_count_>0)current_track_=last_device_count_;
+ }
+ playback_state_=1;return ResultLocked("sent",false,"上一首播放命令已发送，尚未收到播放器确认");
 }
 std::string DFPlayerController::SetVolume(int v){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
@@ -360,7 +397,7 @@ std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(sleeping_)return "{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}";
- uint16_t file_count=0,raw_state=0,current_track=0;
+ uint16_t file_count=0,raw_state=0,tf_current_track=0,folder_count=0;
  if(!QueryLocked(0x48,file_count)){last_status_="timeout";last_confirmed_=false;return ResultLocked("timeout",false,"查询TF卡歌曲数量超时","local_player_command_timeout");}
  last_device_count_=file_count;tf_card_present_=file_count>0;
  if(!tf_card_present_)return "{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}";
@@ -375,9 +412,10 @@ std::string DFPlayerController::Status(){
   char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"message\":\"TF卡正常，但播放器返回了无法识别的状态\"}",file_count);return partial;
  }
  playback_state_=static_cast<int>(state);last_player_state_=static_cast<int>(state);
- if(QueryLocked(0x4C,current_track)&&current_track>0)current_track_=current_track;
+ if(QueryLocked(0x4C,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
+ const bool folder_count_confirmed=QueryLocked(0x4F,folder_count);
  const int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
- char b[512];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_track\":%d,\"busy_pin_level\":%d,\"volume\":%d,\"last_command\":\"status\"}",file_count,state,state_label,state==1?"true":"false",current_track_,busy,volume_);
+ char b[640];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"folder_count_confirmed\":%s,\"folder_count\":%d,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_folder\":%d,\"current_track\":%d,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"busy_pin_level\":%d,\"volume\":%d,\"last_command\":\"status\"}",file_count,folder_count_confirmed?"true":"false",folder_count_confirmed?static_cast<int>(folder_count):-1,state,state_label,state==1?"true":"false",current_folder_,current_track_,current_folder_>0?current_track_:0,tf_current_track,busy,volume_);
  last_status_="confirmed";last_confirmed_=true;return b;
 }
