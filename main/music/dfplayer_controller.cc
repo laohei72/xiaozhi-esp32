@@ -129,7 +129,6 @@ void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
  folder_sequence_track_count_ = 0;
  folder_sequence_completed_ = 0;
  folder_stopped_confirmations_ = 0;
- folder_track_started_ms_ = 0;
  playback_monitor_active_ = true;
 }
 void DFPlayerController::FreezePlaybackTimerLocked(int64_t now_ms) {
@@ -251,7 +250,6 @@ void DFPlayerController::MonitorPlayback() {
    playback_seen_playing_ = false;
    playback_segment_active_ = false;
    folder_stopped_confirmations_ = 0;
-   folder_track_started_ms_ = now_ms;
    ESP_LOGI(TAG, "folder sequence starting next track: folder=%02d track=%03d",
             current_folder_, current_track_);
    return;
@@ -492,7 +490,6 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  folder_sequence_track_count_=track_count;
  folder_sequence_completed_=0;
  folder_stopped_confirmations_=0;
- folder_track_started_ms_=esp_timer_get_time()/1000;
  char result[320];
  std::snprintf(result,sizeof(result),
   "{\"status\":\"sent\",\"confirmed\":false,\"folder\":%u,\"track_count\":%u,\"current_track\":1,\"playback_mode\":\"folder_sequence\",\"message\":\"已开始按顺序播放该文件夹全部歌曲；每首结束后自动播放下一首\"}",
