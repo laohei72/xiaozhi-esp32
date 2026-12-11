@@ -319,13 +319,13 @@ std::string DFPlayerController::Status(){
  if(!tf_card_present_)return "{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}";
  if(!QueryLocked(0x42,raw_state)){
   last_player_state_=-1;last_status_="partial";last_confirmed_=false;
-  char partial[384];std::snprintf(partial,sizeof(partial),"{\\"status\\":\\"partial\\",\\"confirmed\\":false,\\"initialized\\":true,\\"tf_card_present\\":true,\\"tf_file_count\\":%u,\\"player_state\\":-1,\\"message\\":\\"TF卡正常，但读取播放状态失败\\"}",file_count);return partial;
+  char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"message\":\"TF卡正常，但读取播放状态失败\"}",file_count);return partial;
  }
  const uint8_t state_device=static_cast<uint8_t>(raw_state>>8);
  const uint8_t state=static_cast<uint8_t>(raw_state&0xFF);
  if(state_device!=0x02||state>2){
   last_player_state_=-1;last_status_="partial";last_confirmed_=false;
-  char partial[384];std::snprintf(partial,sizeof(partial),"{\\"status\\":\\"partial\\",\\"confirmed\\":false,\\"initialized\\":true,\\"tf_card_present\\":true,\\"tf_file_count\\":%u,\\"player_state\\":-1,\\"message\\":\\"TF卡正常，但播放器返回了无法识别的状态\\"}",file_count);return partial;
+  char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"message\":\"TF卡正常，但播放器返回了无法识别的状态\"}",file_count);return partial;
  }
  playback_state_=static_cast<int>(state);last_player_state_=static_cast<int>(state);
  if(QueryLocked(0x4C,current_track)&&current_track>0)current_track_=current_track;
