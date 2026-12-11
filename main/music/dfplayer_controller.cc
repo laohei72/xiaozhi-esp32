@@ -238,7 +238,7 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\",\"message\":\"本地播放器正忙\"}";
  last_command_="play_folder";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
- if(track<1||track>255)return ResultLocked("rejected",false,"文件夹内曲目编号必须为001到255","local_player_command_rejected");
+ if(track==0)return ResultLocked("rejected",false,"文件夹内曲目编号必须为001到255","local_player_command_rejected");
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|track);
  ESP_LOGI(TAG,"play folder=%02u track=%03u using command 0x0F parameter=0x%04X",folder,track,parameter);
