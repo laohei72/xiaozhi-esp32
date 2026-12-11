@@ -190,7 +190,7 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10
  return false;
 }
 bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value){
- constexpr uint8_t feedback=0;
+ constexpr uint8_t feedback=1;
  constexpr uint16_t parameter=0;
  const uint16_t sum=static_cast<uint16_t>(0U-(kVersion+kLength+cmd+feedback+
      static_cast<uint8_t>(parameter>>8)+static_cast<uint8_t>(parameter&0xFF)));
@@ -198,8 +198,8 @@ bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value){
      kStart,kVersion,kLength,cmd,feedback,0,0,
      static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&0xFF),kEnd};
  uart_flush_input(kUart);
- ESP_LOGI(TAG,"TX query 0x%02X feedback=0, timeout=%u ms",cmd,(unsigned)kResponseMs);
- if(!SendCommandLocked(cmd,parameter,false)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
+ ESP_LOGI(TAG,"TX query 0x%02X feedback=1, timeout=%u ms",cmd,(unsigned)kResponseMs);
+ if(!SendCommandLocked(cmd,parameter,true)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
  return ReadFrameLocked(cmd,transmitted_frame,value,kResponseMs);
 }
 int DFPlayerController::CheckCardLocked(){
