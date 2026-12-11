@@ -195,7 +195,8 @@ bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parame
  const uint16_t sum=static_cast<uint16_t>(0U-(kVersion+kLength+cmd+feedback+
      static_cast<uint8_t>(parameter>>8)+static_cast<uint8_t>(parameter&0xFF)));
  const std::array<uint8_t,10> transmitted_frame={
-     kStart,kVersion,kLength,cmd,feedback,0,0,
+     kStart,kVersion,kLength,cmd,feedback,
+     static_cast<uint8_t>(parameter>>8),static_cast<uint8_t>(parameter&0xFF),
      static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&0xFF),kEnd};
  uart_flush_input(kUart);
  ESP_LOGI(TAG,"TX query 0x%02X feedback=1, timeout=%u ms",cmd,(unsigned)kResponseMs);
