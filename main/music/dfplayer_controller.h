@@ -44,6 +44,7 @@ private:
     bool ReadyLocked() const;
     static void PlaybackMonitorTask(void* context);
     void MonitorPlayback();
+    bool RecoverModuleLocked();
     void StartPlaybackTrackingLocked(uint8_t repeat_count);
     void FreezePlaybackTimerLocked(int64_t now_ms);
     bool ReplayCurrentTrackLocked();
@@ -76,6 +77,7 @@ private:
     uint16_t folder_sequence_track_count_ = 0;
     uint16_t folder_sequence_completed_ = 0;
     uint8_t folder_stopped_confirmations_ = 0;
+    uint8_t consecutive_status_query_failures_ = 0;
     bool playback_finished_event_pending_ = false;
     uint16_t playback_finished_event_track_ = 0;
     // Zero means unknown; cache only confirmed non-empty folder counts.
