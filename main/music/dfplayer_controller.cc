@@ -262,7 +262,11 @@ bool DFPlayerController::RecoverModuleLocked() {
  consecutive_status_query_failures_=0;ClearFolderSequenceEventsLocked();
  if(uart_response_queue_!=nullptr){UartResponse stale{};while(xQueueReceive(uart_response_queue_,&stale,0)==pdTRUE){}}
  FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
- target_track_valid_=false;current_track_=0;current_folder_=-1;last_control_paused_=false;
+ playback_elapsed_ms_=0;playback_segment_start_ms_=0;playback_segment_active_=false;
+ completed_play_count_=0;repeat_count_=1;
+ folder_sequence_track_count_=0;folder_sequence_completed_=0;
+ target_track_valid_=false;current_track_=0;current_folder_=-1;
+ last_control_paused_=false;last_control_stopped_=false;
  auto fail=[&](const char* step){
   playback_monitor_active_=false;folder_sequence_active_=false;
   player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
