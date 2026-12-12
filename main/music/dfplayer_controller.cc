@@ -880,7 +880,7 @@ std::string DFPlayerController::Status(){
  }
  // Update only the observation cache. Never touch the sequence lifecycle,
  // target track, timers, or playback confirmation from a status request.
- if(!folder_sequence_active_&&current_folder_==0)
+ if(!folder_sequence_active_&&!playback_monitor_active_&&current_folder_==0)
   QueryLocked(0x4C,tf_current_track); // 0x4C is the TF-card current-track query.
  busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const char* reported=state==0?"stopped":(state==1?"playing":"paused");
