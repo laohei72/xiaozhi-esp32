@@ -780,13 +780,17 @@ std::string DFPlayerController::SetVolume(int v){
  volume_=v;Settings s("dfplayer",true);s.SetInt("volume",v);return ResultLocked("sent",false,"音量命令已发送，尚未收到播放器确认");
 }
 std::string DFPlayerController::Sleep(){
- std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
- last_command_="sleep";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
- // Stop playback first, then enter the DFPlayer low-power state.
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
+ last_command_="sleep";
+ if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"休眠前停止播放命令发送失败","local_player_command_failed");
  FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
- playback_monitor_active_=false;player_reported_state_=0;
- folder_sequence_active_=false;folder_sequence_track_count_=0;folder_sequence_completed_=0;
+ playback_monitor_active_=false;monitor_paused_=false;last_control_paused_=false;last_control_stopped_=true;
+ player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+ folder_sequence_active_=false;folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
+ folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_stopped_confirmations_=0;
+ playback_seen_playing_=false;ClearFolderSequenceEventsLocked();
  if(!SendCommandLocked(0x0A,0))return ResultLocked("failed",false,"DFPlayer休眠命令发送失败","local_player_command_failed");
  sleeping_=true;
  return ResultLocked("sent",false,"已发送停止和休眠命令；请观察电流表变化");
