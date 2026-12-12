@@ -517,44 +517,62 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  last_command_="play_folder_all";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
+
+ FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ folder_sequence_state_=FolderSequenceState::kStarting;
+ sequence_fault_=false;
+ folder_sequence_active_=false;
+ playback_monitor_active_=false;
+ monitor_paused_=false;
+ target_track_valid_=false;
+ folder_sequence_track_count_=0;
+ folder_sequence_completed_=0;
+ folder_stopped_confirmations_=0;
+ playback_seen_playing_=false;
+ playback_segment_active_=false;
+ player_state_valid_=false;
+ player_reported_state_=-1;
+ playback_confirmed_=false;
+ ClearFolderSequenceEventsLocked();
+
+ auto fail_start=[&](const char* message,const char* code){
+  FailFolderSequenceLocked(message);
+  return ResultLocked("failed",false,message,code);
+ };
  const int card=CheckCardLocked();
- if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");
- if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
+ if(card<0)return fail_start("目录播放启动失败：无法确认TF卡状态","local_player_command_timeout");
+ if(card==0)return fail_start("目录播放启动失败：DFPlayer未检测到TF卡","local_player_no_tf_card");
 
  uint16_t track_count=0;
- bool playing=false, folder_not_found=false;
+ bool playing=false,folder_not_found=false;
  if(!EnsureFolderTrackCountLocked(folder,track_count,playing,folder_not_found)){
-  if(playing)return ResultLocked("error",false,"该目录曲目数量尚未缓存，当前正在播放；为避免干扰播放，本次不查询0x4E","track_count_not_cached_while_playing");
-  if(folder_not_found)return ResultLocked("not_found",true,"TF卡中不存在该编号文件夹或文件夹内没有可识别曲目","local_player_folder_not_found");
-  return ResultLocked("timeout",false,"查询指定文件夹曲目数量失败","local_player_command_timeout");
+  if(playing)return fail_start("目录曲目数量未缓存，且播放器正在播放；未启动目录序列","track_count_not_cached_while_playing");
+  if(folder_not_found)return fail_start("TF卡中不存在该编号文件夹或文件夹内没有可识别曲目","local_player_folder_not_found");
+  return fail_start("查询指定文件夹曲目数量失败","local_player_command_timeout");
  }
- if(track_count==0)return ResultLocked("error",true,"指定文件夹没有可播放曲目","local_player_empty_folder");
- if(track_count>255)return ResultLocked("error",true,"目录曲目数量超过文件夹播放命令支持的范围","local_player_folder_track_limit");
-
- const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|1);
- ESP_LOGI(TAG,"play all folder tracks in order: folder=%02u count=%u; starting track 001",
-          folder,track_count);
- // Query volume before the first play command, following the RIOT-OS
- // workaround for modules that ignore control commands after track completion.
+ if(track_count==0)return fail_start("指定文件夹没有可播放曲目","local_player_empty_folder");
+ if(track_count>255)return fail_start("目录曲目数量超过文件夹播放命令支持的范围","local_player_folder_track_limit");
  if(!PrepareControlAfterPlaybackEndLocked())
-  return ResultLocked("timeout",false,"连续播放启动前音量查询失败，未发送播放命令","local_player_command_timeout");
+  return fail_start("连续播放启动前音量查询失败，未发送播放命令","local_player_command_timeout");
+ const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|1);
  if(!SendCommandLocked(0x0F,parameter,true))
-  return ResultLocked("failed",false,"文件夹顺序播放启动命令发送失败","local_player_command_failed");
+  return fail_start("文件夹顺序播放启动命令发送失败","local_player_command_failed");
 
  current_folder_=folder;
  current_track_=1;
- player_reported_state_=1;
  StartPlaybackTrackingLocked(1);
  folder_sequence_active_=true;
+ folder_sequence_state_=FolderSequenceState::kActive;
+ sequence_fault_=false;
  folder_sequence_track_count_=track_count;
  folder_sequence_completed_=0;
  folder_stopped_confirmations_=0;
- char result[320];
+ player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+ char result[384];
  std::snprintf(result,sizeof(result),
-  "{\"status\":\"sent\",\"confirmed\":false,\"folder\":%u,\"track_count\":%u,\"current_track\":1,\"playback_mode\":\"folder_sequence\",\"message\":\"已开始按顺序播放该文件夹全部歌曲；每首结束后自动播放下一首\"}",
+  "{\"status\":\"sent\",\"confirmed\":false,\"folder\":%u,\"target_track\":1,\"track_count\":%u,\"sequence_state\":\"ACTIVE\",\"playback_confirmation\":\"unknown\",\"message\":\"目录播放命令已发送；实际发声尚未得到可靠确认\"}",
   folder,track_count);
- last_status_="sent";
- last_confirmed_=false;
+ last_status_="sent";last_confirmed_=false;
  return result;
 }
 std::string DFPlayerController::QueryFolderCount(){
@@ -761,48 +779,71 @@ std::string DFPlayerController::Wake(){
  return ResultLocked("confirmed",true,tf_card_present_?"DFPlayer已唤醒并重新识别TF卡":"DFPlayer已响应，但TF卡为空或未识别");
 }
 std::string DFPlayerController::Status(){
- std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))
+  return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="status";
  int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
- ESP_LOGI(TAG,"status request: BUSY=%s (active-low convention)",BusyStateName(busy));
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
- ESP_LOGI(TAG,"UART RX stats: valid=%u invalid=%u finish_events=%u event_queue_drops=%u response_queue_drops=%u",(unsigned)rx_valid_frames_.load(),(unsigned)rx_invalid_frames_.load(),(unsigned)rx_event_frames_.load(),(unsigned)rx_event_queue_drops_.load(),(unsigned)rx_response_queue_drops_.load());
- if(sleeping_){char sleeping[192];std::snprintf(sleeping,sizeof(sleeping),"{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"busy_state\":\"%s\",\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}",BusyStateName(busy));return sleeping;}
+ if(sleeping_){
+  char b[256];
+  std::snprintf(b,sizeof(b),"{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"playback_confirmed\":false,\"busy_state\":\"%s\"}",
+   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",BusyStateName(busy));
+  return b;
+ }
  uint16_t file_count=0,raw_state=0,tf_current_track=0;
- if(!QueryLocked(0x48,file_count)){last_status_="timeout";last_confirmed_=false;char timeout[256];std::snprintf(timeout,sizeof(timeout),"{\"status\":\"timeout\",\"confirmed\":false,\"busy_state\":\"%s\",\"code\":\"local_player_command_timeout\",\"message\":\"查询TF卡歌曲数量超时\"}",BusyStateName(busy));return timeout;}
- last_device_count_=file_count;tf_card_present_=file_count>0;
- if(!tf_card_present_){char no_card[256];std::snprintf(no_card,sizeof(no_card),"{\"status\":\"error\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":false,\"busy_state\":\"%s\",\"code\":\"local_player_no_tf_card\",\"message\":\"DFPlayer未检测到TF卡\"}",BusyStateName(busy));return no_card;}
+ if(!QueryLocked(0x48,file_count)){
+  player_state_valid_=false;
+  char b[448];
+  std::snprintf(b,sizeof(b),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"player_state_valid\":false,\"playback_confirmed\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"code\":\"local_player_command_timeout\"}",
+   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_);
+  return b;
+ }
+ last_device_count_=file_count;
+ tf_card_present_=file_count>0;
+ if(!tf_card_present_){
+  char b[320];
+  std::snprintf(b,sizeof(b),"{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"playback_confirmed\":false}",
+   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false");
+  return b;
+ }
  if(!QueryLocked(0x42,raw_state)){
-  player_reported_state_=-1;last_status_="partial";last_confirmed_=false;
-  char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"busy_state\":\"%s\",\"message\":\"TF卡正常，但读取播放状态失败\"}",file_count,BusyStateName(busy));return partial;
+  player_state_valid_=false;
+  char b[512];
+  std::snprintf(b,sizeof(b),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state_valid\":false,\"playback_confirmed\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"message\":\"TF卡正常，但播放状态未知\"}",
+   file_count,FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_);
+  return b;
  }
- const uint8_t state_device=static_cast<uint8_t>(raw_state>>8);
+ const uint8_t device=static_cast<uint8_t>(raw_state>>8);
  const uint8_t state=static_cast<uint8_t>(raw_state&0xFF);
- if(state_device!=0x02||state>2){
-  player_reported_state_=-1;last_status_="partial";last_confirmed_=false;
-  char partial[384];std::snprintf(partial,sizeof(partial),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":-1,\"busy_state\":\"%s\",\"message\":\"TF卡正常，但播放器返回了无法识别的状态\"}",file_count,BusyStateName(busy));return partial;
+ if(device!=0x02||state>2){
+  player_state_valid_=false;
+  char b[448];
+  std::snprintf(b,sizeof(b),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state_valid\":false,\"playback_confirmed\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"message\":\"播放器返回无法识别的状态\"}",
+   file_count,FolderSequenceStateNameLocked(),sequence_fault_?"true":"false");
+  return b;
  }
- player_reported_state_=static_cast<int>(state);player_reported_state_=static_cast<int>(state);
- if(state==2)FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
- // During a folder sequence, current_folder_/current_track_ are maintained
- // by the controller. Avoid an unnecessary 0x4B query that can leave a late
- // UART response to interfere with the 0x42 playback monitor.
- if(!folder_sequence_active_&&QueryLocked(0x4B,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
- // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
+ // Update only the observation cache. Never touch the sequence lifecycle,
+ // target track, timers, or playback confirmation from a status request.
+ player_reported_state_=state;
+ player_state_valid_=true;
+ if(!folder_sequence_active_&&current_folder_==0)
+  QueryLocked(0x4C,tf_current_track); // 0x4C is the TF-card current-track query.
  busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
- const bool module_reports_playing = state == 1;
- const bool playback_confirmed = module_reports_playing && busy == 0;
- const char* state_label=state==0?"stopped":(state==1?(playback_confirmed?"playing_confirmed":"playing_unverified"):"paused");
- ESP_LOGI(TAG,"status response: DFPlayer 0x42=0x%04X (%s), module_reports_playing=%s, BUSY=%s",raw_state,state_label,module_reports_playing?"true":"false",BusyStateName(busy));
+ const char* reported=state==0?"stopped":(state==1?"playing":"paused");
+ const char* label=state==0?"stopped_reported":(state==1?"playing_unverified":"paused_unverified");
  const int64_t now_ms=esp_timer_get_time()/1000;
  const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
  const int remaining=std::max<int>(0,static_cast<int>(repeat_count_)-static_cast<int>(completed_play_count_));
  const int current_repeat=(state==1||state==2)?std::min<int>(repeat_count_,completed_play_count_+1):completed_play_count_;
- const bool response_confirmed = state != 1 || playback_confirmed;
- const bool track_identity_confirmed = current_folder_ == 0 && tf_current_track > 0;
- const char* response_status = response_confirmed ? "confirmed" : "unverified";
- char b[1200];
- std::snprintf(b,sizeof(b),"{\"status\":\"%s\",\"confirmed\":%s,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"folder_count_confirmed\":false,\"folder_count\":-1,\"player_state\":%u,\"player_state_label\":\"%s\",\"module_reports_playing\":%s,\"playback_confirmed\":%s,\"is_playing\":%s,\"current_folder\":%d,\"current_track\":%d,\"track_identity_confirmed\":%s,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\"}",
- response_status,response_confirmed?"true":"false",file_count,state,state_label,module_reports_playing?"true":"false",playback_confirmed?"true":"false",playback_confirmed?"true":"false",current_folder_,current_track_,track_identity_confirmed?"true":"false",current_folder_>0?current_track_:0,tf_current_track,folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,BusyStateName(busy),static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
- last_status_=response_confirmed?"confirmed":"unverified";last_confirmed_=response_confirmed;return b;
+ char b[1600];
+ std::snprintf(b,sizeof(b),
+  "{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":%u,\"player_state_label\":\"%s\",\"player_reported_state\":\"%s\",\"player_state_valid\":true,\"module_reports_playing\":%s,\"playback_confirmed\":false,\"playback_confirmation\":\"unknown\",\"is_playing\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"current_folder\":%d,\"target_track\":%d,\"target_track_valid\":%s,\"track_identity_confirmed\":false,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\"}",
+  file_count,state,label,reported,state==1?"true":"false",FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",
+  current_folder_,current_track_,target_track_valid_?"true":"false",current_folder_>0?current_track_:0,tf_current_track,
+  folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,BusyStateName(busy),
+  static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
+ last_status_="unverified";
+ last_confirmed_=false;
+ return b;
 }
