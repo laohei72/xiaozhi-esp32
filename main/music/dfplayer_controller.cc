@@ -488,8 +488,10 @@ bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parame
 }
 
 int DFPlayerController::CheckCardLocked(){
- // 0x3F is an unsolicited power-on device bitmask, not a query command.
- // 0x48 is the MP3-TF-16P TF-card file-count query.
+ // Use the last verified TF-card snapshot during ordinary playback/control.
+ // Re-querying 0x48 before every play command adds unnecessary UART traffic
+ // and can collide with playback monitoring on modules with fragile replies.
+ if(last_device_count_>=0)return tf_card_present_?1:0;
  uint16_t file_count=0;
  if(!QueryLocked(0x48,file_count)){last_status_="timeout";return -1;}
  last_device_count_=file_count;
@@ -528,9 +530,9 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|track);
  ESP_LOGI(TAG,"play folder=%02u track=%03u using command 0x0F parameter=0x%04X",folder,track,parameter);
- // Query volume before selecting a file. This is the documented workaround
- // for modules that ignore the first control command after track completion.
- if(!PrepareControlAfterPlaybackEndLocked())return ResultLocked("timeout",false,"播放前音量查询失败，未发送文件夹播放命令","local_player_command_timeout");
+ // A fresh play request is not a track transition. Do not issue a volume
+ // query here; 0x43 is reserved for the confirmed end-of-track transition
+ // workaround inside MonitorPlayback().
  if(!SendCommandLocked(0x0F,parameter,true))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
  current_folder_=folder;current_track_=track;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
@@ -577,8 +579,8 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  }
  if(track_count==0)return fail_start("指定文件夹没有可播放曲目","local_player_empty_folder");
  if(track_count>255)return fail_start("目录曲目数量超过文件夹播放命令支持的范围","local_player_folder_track_limit");
- if(!PrepareControlAfterPlaybackEndLocked())
-  return fail_start("连续播放启动前音量查询失败，未发送播放命令","local_player_command_timeout");
+ // Starting a new folder sequence must send only the selected-track command.
+ // The 0x43 compatibility query belongs only between confirmed tracks.
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|1);
  if(!SendCommandLocked(0x0F,parameter,true))
   return fail_start("文件夹顺序播放启动命令发送失败","local_player_command_failed");
@@ -844,58 +846,24 @@ std::string DFPlayerController::Status(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
  if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))
   return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
- last_command_="status";
- int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
- if(sleeping_){
-  char b[256];
-  std::snprintf(b,sizeof(b),"{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"playback_confirmed\":false,\"busy_state\":\"%s\"}",
-   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",BusyStateName(busy));
-  return b;
- }
- uint16_t file_count=0,raw_state=0,tf_current_track=0;
- if(!QueryLocked(0x48,file_count)){
-  char b[448];
-  std::snprintf(b,sizeof(b),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"player_state_valid\":false,\"playback_confirmed\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"code\":\"local_player_command_timeout\"}",
-   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_);
-  return b;
- }
- if(file_count==0){
-  char b[320];
-  std::snprintf(b,sizeof(b),"{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"playback_confirmed\":false}",
-   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false");
-  return b;
- }
- if(!QueryLocked(0x42,raw_state)){
-  char b[512];
-  std::snprintf(b,sizeof(b),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state_valid\":false,\"playback_confirmed\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"message\":\"TF卡正常，但播放状态未知\"}",
-   file_count,FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_);
-  return b;
- }
- const uint8_t device=static_cast<uint8_t>(raw_state>>8);
- const uint8_t state=static_cast<uint8_t>(raw_state&0xFF);
- if(device!=0x02||state>2){
-  char b[448];
-  std::snprintf(b,sizeof(b),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state_valid\":false,\"playback_confirmed\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"message\":\"播放器返回无法识别的状态\"}",
-   file_count,FolderSequenceStateNameLocked(),sequence_fault_?"true":"false");
-  return b;
- }
- // Use this query result only for the response. A status request must not
- // write controller observations, sequence lifecycle, target track, or timers.
- if(!folder_sequence_active_&&!playback_monitor_active_&&current_folder_==0)
-  QueryLocked(0x4C,tf_current_track); // 0x4C is the TF-card current-track query.
- busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
- const char* reported=state==0?"stopped":(state==1?"playing":"paused");
- const char* label=state==0?"stopped_reported":(state==1?"playing_unverified":"paused_unverified");
+ const int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
+ const bool card_valid=last_device_count_>=0;
+ const int file_count=card_valid?last_device_count_:0;
+ const int state=player_state_valid_?player_reported_state_:-1;
+ const char* reported=state==0?"stopped":(state==1?"playing":(state==2?"paused":"unknown"));
+ const char* label=state==0?"stopped_reported":(state==1?"playing_unverified":(state==2?"paused_unverified":"unknown"));
  const int64_t now_ms=esp_timer_get_time()/1000;
  const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
  const int remaining=std::max<int>(0,static_cast<int>(repeat_count_)-static_cast<int>(completed_play_count_));
  const int current_repeat=(state==1||state==2)?std::min<int>(repeat_count_,completed_play_count_+1):completed_play_count_;
- static char b[1600];  // Status() is mutex-serialized; keep the large JSON buffer off the task stack.
+ static char b[1600];  // Mutex-serialized; keep the JSON buffer off the task stack.
  std::snprintf(b,sizeof(b),
-  "{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":%u,\"player_state_label\":\"%s\",\"player_reported_state\":\"%s\",\"player_state_valid\":true,\"module_reports_playing\":%s,\"playback_confirmed\":false,\"playback_confirmation\":\"unknown\",\"is_playing\":null,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"current_folder\":%d,\"target_track\":%d,\"target_track_valid\":%s,\"track_identity_confirmed\":false,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\"}",
-  file_count,state,label,reported,state==1?"true":"false",FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",
-  current_folder_,current_track_,target_track_valid_?"true":"false",current_folder_>0?current_track_:0,tf_current_track,
+  "{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_status_valid\":%s,\"tf_card_present\":%s,\"tf_file_count\":%d,\"player_state\":%d,\"player_state_label\":\"%s\",\"player_reported_state\":\"%s\",\"player_state_valid\":%s,\"module_reports_playing\":%s,\"playback_confirmed\":false,\"playback_confirmation\":\"unknown\",\"is_playing\":null,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"current_folder\":%d,\"target_track\":%d,\"target_track_valid\":%s,\"track_identity_confirmed\":false,\"current_folder_track\":%d,\"current_tf_track_index\":0,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\",\"status_source\":\"cached_snapshot_no_uart_query\"}",
+  card_valid?"true":"false",card_valid?(tf_card_present_?"true":"false"):"null",file_count,
+  state, label, reported, player_state_valid_?"true":"false",state==1?"true":"false",
+  FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",
+  current_folder_,current_track_,target_track_valid_?"true":"false",current_folder_>0?current_track_:0,
   folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,BusyStateName(busy),
   static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
  return b;
