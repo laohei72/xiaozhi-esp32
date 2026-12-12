@@ -838,9 +838,9 @@ std::string DFPlayerController::Status(){
  playback_state_=static_cast<int>(state);last_player_state_=static_cast<int>(state);
  if(state==2)FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
  // During a folder sequence, current_folder_/current_track_ are maintained
- // by the controller. Avoid an unnecessary 0x4C query that can leave a late
+ // by the controller. Avoid an unnecessary 0x4B query that can leave a late
  // UART response to interfere with the 0x42 playback monitor.
- if(!folder_sequence_active_&&QueryLocked(0x4C,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
+ if(!folder_sequence_active_&&QueryLocked(0x4B,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
  busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  const bool module_reports_playing = state == 1;
