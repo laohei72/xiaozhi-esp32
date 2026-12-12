@@ -122,6 +122,11 @@ bool DFPlayerController::Initialize(){
 }
 bool DFPlayerController::ReadyLocked()const{return initialized_;}
 void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
+ if(playback_event_queue_!=nullptr){
+  uint16_t stale_track=0;unsigned stale_events=0;
+  while(xQueueReceive(playback_event_queue_,&stale_track,0)==pdTRUE)++stale_events;
+  if(stale_events)ESP_LOGW(TAG,"discarded %u stale 0x3D event(s) before starting new playback",stale_events);
+ }
  repeat_count_ = std::clamp<uint8_t>(repeat_count, 1, 99);
  completed_play_count_ = 0;
  playback_elapsed_ms_ = 0;
@@ -191,8 +196,9 @@ void DFPlayerController::DrainPlaybackEventsLocked() {
  if(playback_event_queue_==nullptr)return;
  uint16_t track=0;
  while(xQueueReceive(playback_event_queue_,&track,0)==pdTRUE){
-  if(!folder_sequence_active_||!playback_seen_playing_){ESP_LOGW(TAG,"0x3D event ignored: no confirmed active folder sequence (event_track=%u)",track);continue;}
+  if(!folder_sequence_active_){ESP_LOGW(TAG,"0x3D event ignored: no active folder sequence (event_track=%u)",track);continue;}
   if(track!=0&&track!=static_cast<uint16_t>(current_track_)){ESP_LOGW(TAG,"0x3D event ignored: event track=%u does not match current folder=%02d track=%03d",track,current_folder_,current_track_);continue;}
+  if(!playback_seen_playing_&&track==0){ESP_LOGW(TAG,"0x3D event ignored: track number unavailable before playback was confirmed");continue;}
   playback_finished_event_pending_=true;playback_finished_event_track_=track;
   ESP_LOGW(TAG,"0x3D event accepted into playback state machine: folder=%02d track=%03d",current_folder_,current_track_);
  }
@@ -238,8 +244,8 @@ void DFPlayerController::MonitorPlayback() {
 
  // A valid 0x3D event is a stronger end-of-track signal than 0x42 on
  // compatible modules that keep reporting 0x0201 after audio has ended.
- // ReadFrameLocked() may also receive this event during another query;
- // therefore the pending flag is consumed here, under the same mutex.
+ // The dedicated RX task places 0x3D events in a separate queue; drain it
+ // after the query so event reception never competes with query responses.
  if (playback_finished_event_pending_) {
   const uint16_t event_track = playback_finished_event_track_;
   playback_finished_event_pending_ = false;
