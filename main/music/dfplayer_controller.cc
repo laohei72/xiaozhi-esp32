@@ -129,6 +129,8 @@ void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
  folder_sequence_track_count_ = 0;
  folder_sequence_completed_ = 0;
  folder_stopped_confirmations_ = 0;
+ playback_finished_event_pending_ = false;
+ playback_finished_event_track_ = 0;
  playback_monitor_active_ = true;
 }
 void DFPlayerController::FreezePlaybackTimerLocked(int64_t now_ms) {
@@ -183,7 +185,57 @@ void DFPlayerController::MonitorPlayback() {
  // the electrical polarity/timing of BUSY. Values observed on this module:
  // 0x0201=playing, 0x0202=paused, 0x0200=stopped.
  uint16_t raw_state = 0;
- if (!QueryLocked(0x42, raw_state)) {
+ const bool status_query_ok = QueryLocked(0x42, raw_state);
+
+ // A valid 0x3D event is a stronger end-of-track signal than 0x42 on
+ // compatible modules that keep reporting 0x0201 after audio has ended.
+ // ReadFrameLocked() may also receive this event during another query;
+ // therefore the pending flag is consumed here, under the same mutex.
+ if (playback_finished_event_pending_) {
+  const uint16_t event_track = playback_finished_event_track_;
+  playback_finished_event_pending_ = false;
+  playback_finished_event_track_ = 0;
+  if (folder_sequence_active_ && playback_seen_playing_) {
+   const int64_t event_now_ms = esp_timer_get_time() / 1000;
+   FreezePlaybackTimerLocked(event_now_ms);
+   ++folder_sequence_completed_;
+   ESP_LOGW(TAG, "folder sequence accepted 0x3D finish event: event_track=%u current=%02d/%03d progress=%u/%u",
+            event_track, current_folder_, current_track_,
+            folder_sequence_completed_, folder_sequence_track_count_);
+   if (current_track_ < folder_sequence_track_count_) {
+    ++current_track_;
+    const uint16_t next_parameter = static_cast<uint16_t>((current_folder_ << 8) | current_track_);
+    if (!SendCommandLocked(0x0F, next_parameter)) {
+     folder_sequence_active_ = false;
+     playback_monitor_active_ = false;
+     playback_state_ = 0;
+     ESP_LOGE(TAG, "folder sequence stopped: failed to start next track after 0x3D event");
+     return;
+    }
+    playback_state_ = 1;
+    playback_seen_playing_ = false;
+    playback_segment_active_ = false;
+    folder_stopped_confirmations_ = 0;
+    ESP_LOGI(TAG, "folder sequence advanced by 0x3D event: folder=%02d track=%03d",
+             current_folder_, current_track_);
+    return;
+   }
+   folder_sequence_active_ = false;
+   folder_stopped_confirmations_ = 0;
+   if (SendCommandLocked(0x16, 0)) {
+    playback_state_ = 0;
+    ESP_LOGI(TAG, "folder sequence completed all %u track(s) by 0x3D event; sent stop command 0x16",
+             folder_sequence_completed_);
+   } else {
+    ESP_LOGE(TAG, "folder sequence completed by 0x3D event but final stop command 0x16 failed");
+   }
+   playback_monitor_active_ = false;
+   return;
+  }
+  ESP_LOGW(TAG, "0x3D finish event ignored: no active folder sequence or current track not yet confirmed playing");
+ }
+
+ if (!status_query_ok) {
   const int busy_after = busy_pin_configured_ ? gpio_get_level(kBusy) : -1;
   ESP_LOGW(TAG, "playback monitor: query 0x42 failed; BUSY=%s (before=%s); will retry", BusyStateName(busy_after), BusyStateName(busy_before));
   return;
@@ -369,6 +421,12 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10
     ESP_LOGW(TAG,"PLAYBACK FINISHED event received, track=%u; valid 0x3D frame:",
              finished_track);
     ESP_LOG_BUFFER_HEX(TAG,frame.data(),frame.size());
+    if(folder_sequence_active_ && playback_seen_playing_){
+     playback_finished_event_pending_=true;
+     playback_finished_event_track_=finished_track;
+     ESP_LOGW(TAG,"0x3D event queued for active folder sequence: folder=%02d current_track=%03d",
+              current_folder_,current_track_);
+    }
     used=0;
     continue;
    }
