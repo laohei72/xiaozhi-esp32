@@ -221,7 +221,25 @@ void DFPlayerController::DrainPlaybackEventsLocked() {
 }
 void DFPlayerController::PlaybackMonitorTask(void* context) {
  auto* self = static_cast<DFPlayerController*>(context);
- for (;;) { self->MonitorPlayback(); vTaskDelay(pdMS_TO_TICKS(1000)); }
+ bool short_confirmation_wait_used = false;
+ for (;;) {
+  self->MonitorPlayback();
+  TickType_t delay_ticks = pdMS_TO_TICKS(1000);
+  {
+   std::unique_lock<std::timed_mutex> lock(self->mutex_, std::defer_lock);
+   if (lock.try_lock_for(std::chrono::milliseconds(20))) {
+    const bool awaiting_confirmation =
+        self->folder_sequence_active_ && self->folder_stopped_confirmations_ == 1;
+    if (awaiting_confirmation && !short_confirmation_wait_used) {
+     delay_ticks = pdMS_TO_TICKS(250);
+     short_confirmation_wait_used = true;
+    } else if (!awaiting_confirmation) {
+     short_confirmation_wait_used = false;
+    }
+   }
+  }
+  vTaskDelay(delay_ticks);
+ }
 }
 bool DFPlayerController::RecoverModuleLocked() {
  ESP_LOGE(TAG,"DFPlayer appears hung, sending module reset");
