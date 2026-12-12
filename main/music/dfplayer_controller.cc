@@ -154,6 +154,7 @@ void DFPlayerController::FailFolderSequenceLocked(const char* reason) {
  folder_sequence_state_=FolderSequenceState::kFault;sequence_fault_=true;
  playback_confirmed_=false;player_state_valid_=false;player_reported_state_=-1;
  playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;
+ target_track_valid_=false;current_track_=0;current_folder_=-1;last_control_paused_=false;last_control_stopped_=false;
  ClearFolderSequenceEventsLocked();
  ESP_LOGE(TAG,"folder sequence entered FAULT: %s; automatic advance disabled",reason?reason:"unspecified");
 }
