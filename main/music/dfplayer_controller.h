@@ -48,6 +48,7 @@ private:
     void StartPlaybackTrackingLocked(uint8_t repeat_count);
     void FreezePlaybackTimerLocked(int64_t now_ms);
     bool ReplayCurrentTrackLocked();
+    bool PrepareControlAfterPlaybackEndLocked();
     bool EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& count,
                                       bool& playing, bool& folder_not_found);
 
