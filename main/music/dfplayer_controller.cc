@@ -327,6 +327,7 @@ void DFPlayerController::MonitorPlayback() {
     ESP_LOGI(TAG,"folder sequence advanced by matching 0x3D event: folder=%02d track=%03d",current_folder_,current_track_);return;
    }
    folder_sequence_active_=false;playback_monitor_active_=false;folder_sequence_state_=FolderSequenceState::kCompleted;
+   target_track_valid_=false;
    player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
    ESP_LOGI(TAG,"folder sequence COMPLETED: %u/%u tracks",folder_sequence_completed_,folder_sequence_track_count_);return;
   }
@@ -708,7 +709,8 @@ std::string DFPlayerController::Resume(){
  if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  if(!last_control_stopped_&&!last_control_paused_&&!target_track_valid_)
   return ResultLocked("error",false,"当前没有可继续的曲目；请先选择曲目播放","local_player_nothing_to_resume");
- const bool restart=last_control_stopped_&&target_track_valid_&&current_track_>0;
+ const bool restart=target_track_valid_&&current_track_>0&&
+     (last_control_stopped_||(!folder_sequence_active_&&!last_control_paused_&&player_state_valid_&&player_reported_state_==0));
  const uint8_t command=restart?(current_folder_>0?0x0F:0x03):0x0D;
  const uint16_t parameter=restart?(current_folder_>0?static_cast<uint16_t>((current_folder_<<8)|current_track_):static_cast<uint16_t>(current_track_)):0;
  if(!SendCommandLocked(command,parameter))return ResultLocked("failed",false,"继续播放命令发送失败","local_player_command_failed");
