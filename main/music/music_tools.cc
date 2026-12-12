@@ -190,7 +190,7 @@ void RegisterMusicTools() {
         });
 
     mcp_server.AddTool(
-        "self.dfplayer.status",
+        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态。只读取固件缓存，不发送 UART 查询命令。播放状态按后台最近一次有效的 0x42 模块报告；若 player_reported_state=playing，直接向用户回答“正在播放”。sequence_state 表示目录序列生命周期，sequence_fault 表示序列是否因故障终止；同时返回 TF 卡缓存、目标目录曲目、BUSY 诊断值和估算播放时间。用户询问 TF 卡播放器状态时必须调用本工具，不能用 self.music.status 代替。",
         "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器的缓存状态。**本工具只读取固件缓存快照，绝不发送任何 UART 查询命令，不读取 0x48/0x42/0x4C，不得打断或干扰正在进行的播放。** 播放状态来自后台监控任务最近一次 0x42 模块报告，可能滞后；player_reported_state=playing 只表示模块上次报告 playing，不能证明扬声器有声音。必须明确向用户表述为“模块报告播放中，但实际是否有声音未知”，绝不能简化成“歌曲正在播放”或“播放正常”。playback_confirmed 始终为 false、playback_confirmation=unknown、is_playing=null，除非未来增加并验证真实发声检测。status_source=cached_snapshot_no_uart_query 表示本次状态查询没有与 DFPlayer 通信。tf_card_status_valid=false 表示TF卡信息尚未成功读取；sequence_state表示目录序列生命周期 IDLE/STARTING/ACTIVE/RECOVERING/FAULT/COMPLETED；sequence_fault表示该序列是否因故障终止。FAULT 或恢复后的 IDLE 且 sequence_fault=true 都不得根据旧曲目编号推断仍在播放。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具；绝不能用 self.music.status 或设备总音量代替。",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
