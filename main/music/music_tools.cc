@@ -142,7 +142,7 @@ void RegisterMusicTools() {
     static Property local_repeat_count("repeat_count", kPropertyTypeInteger, 1, 1, 99);
     mcp_server.AddTool(
         "self.dfplayer.control",
-        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、play_folder、play_folder_all、folder_count、folder_tracks、pause、resume、stop、next、previous、set_volume、sleep、wake。play_folder_all 用于按顺序播放指定目录内全部歌曲：先查询目录曲目数量，再从第001首开始按序管理；只有匹配当前曲目的0x3D完成事件或两次连续0x42 stopped报告才允许推进下一首。0x42 playing只是模块报告，不证明实际有声音；若没有可靠完成证据，序列保持ACTIVE、播放确认保持unknown，不得猜测完成，也不得按固定时长强制切歌。通信故障会终止旧序列并尝试恢复模块；恢复后回到IDLE，不自动续播。调用时必须提供 folder，value 和 repeat_count 忽略。play 用于根目录，value 是曲目编号（1-3000）；play_folder 用于数字前缀目录，folder 是目录名前两位数字（01-99），value 是文件名前三位数字（001-255），例如 01_GUSHI/002-春晓.mp3 调用 action=play_folder、folder=1、value=2；play 和 play_folder 可选 repeat_count（1-99，默认1），用于同一首歌完整播放指定次数，完成后自动停止；0x42返回值只代表DFPlayer报告的状态，不代表实际发声已确认；GPIO38原始电平仅作诊断，不作为播放或结束确认。只有匹配当前曲目的0x3D事件或两次连续stopped报告才作为目录推进依据；证据不足时不得推进。播放时间仅为估算，不得用固定时长推断歌曲完成；folder_count 查询TF卡根目录下的文件夹总数；folder_tracks 查询 folder 指定目录内的曲目数量；next/previous 在文件夹模式下按当前目录曲目数量计算下一首/上一首，并通过0x0F重新指定播放；set_volume 时 value 是音量（0-30）；其他 action 忽略 value 和 folder。sleep 用于用户明确要求 DFPlayer 进入低功耗休眠：先停止TF卡播放，再发送0x0A休眠命令；该操作仅确认命令已发送，实际功耗变化以用户电流表读数为准。wake 发送0x0B唤醒命令，等待模块恢复并查询TF卡数量确认响应；唤醒后才能继续播放。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
+        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、play_folder、folder_count、folder_tracks、pause、resume、stop、next、previous、set_volume、sleep、wake。play 用于根目录，value 是曲目编号（1-3000）；play_folder 用于数字前缀目录，folder 是目录名前两位数字（01-99），value 是文件名前三位数字（001-255），例如 01_GUSHI/002-春晓.mp3 调用 action=play_folder、folder=1、value=2；play 和 play_folder 可选 repeat_count（1-99，默认1），用于同一首歌完整播放指定次数，完成后自动停止；0x42返回值只代表DFPlayer报告的状态，不代表实际发声已确认；GPIO38原始电平仅作诊断，不作为播放或结束确认。只有匹配当前曲目的0x3D事件或两次连续stopped报告才作为目录推进依据；证据不足时不得推进。播放时间仅为估算，不得用固定时长推断歌曲完成；folder_count 查询TF卡根目录下的文件夹总数；folder_tracks 查询 folder 指定目录内的曲目数量；next/previous 在文件夹模式下按当前目录曲目数量计算下一首/上一首，并通过0x0F重新指定播放；set_volume 时 value 是音量（0-30）；其他 action 忽略 value 和 folder。sleep 用于用户明确要求 DFPlayer 进入低功耗休眠：先停止TF卡播放，再发送0x0A休眠命令；该操作仅确认命令已发送，实际功耗变化以用户电流表读数为准。wake 发送0x0B唤醒命令，等待模块恢复并查询TF卡数量确认响应；唤醒后才能继续播放。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
         PropertyList({local_action, local_value, local_folder, local_repeat_count}),
         [](const PropertyList& properties) -> ToolResult {
             const std::string action = properties["action"].value<std::string>();
@@ -164,10 +164,6 @@ void RegisterMusicTools() {
                 if (repeat_count < 1 || repeat_count > 99) return std::unexpected("repeat_count 必须是 1 到 99");
                 return ParseLocalPlayerResult(player.PlayFolder(static_cast<uint8_t>(folder), static_cast<uint8_t>(value), static_cast<uint8_t>(repeat_count)));
             }
-            if (action == "play_folder_all") {
-                if (folder < 1 || folder > 99) return std::unexpected("play_folder_all 的 folder 必须是 1 到 99");
-                return ParseLocalPlayerResult(player.PlayFolderAll(static_cast<uint8_t>(folder)));
-            }
             if (action == "folder_count") return ParseLocalPlayerResult(player.QueryFolderCount());
             if (action == "folder_tracks") {
                 if (folder < 1 || folder > 99) return std::unexpected("folder_tracks 的 folder 必须是 1 到 99");
@@ -186,12 +182,12 @@ void RegisterMusicTools() {
             }
             if (action == "sleep") return ParseLocalPlayerResult(player.Sleep());
             if (action == "wake") return ParseLocalPlayerResult(player.Wake());
-            return std::unexpected("不支持的本地音乐 action；可用值：play、play_folder、play_folder_all、folder_count、folder_tracks、pause、resume、stop、next、previous、set_volume、sleep、wake");
+            return std::unexpected("不支持的本地音乐 action；可用值：play、play_folder、folder_count、folder_tracks、pause、resume、stop、next、previous、set_volume、sleep、wake");
         });
 
     mcp_server.AddTool(
-        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态。只读取固件缓存，不发送 UART 查询命令。播放状态按后台最近一次有效的 0x42 模块报告；若 player_reported_state=playing，直接向用户回答“正在播放”。sequence_state 表示目录序列生命周期，sequence_fault 表示序列是否因故障终止；同时返回 TF 卡缓存、目标目录曲目、BUSY 诊断值和估算播放时间。用户询问 TF 卡播放器状态时必须调用本工具，不能用 self.music.status 代替。",
-        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器的缓存状态。**本工具只读取固件缓存快照，绝不发送任何 UART 查询命令，不读取 0x48/0x42/0x4C，不得打断或干扰正在进行的播放。** 播放状态来自后台监控任务最近一次 0x42 模块报告，可能滞后；player_reported_state=playing 只表示模块上次报告 playing，不能证明扬声器有声音。必须明确向用户表述为“模块报告播放中，但实际是否有声音未知”，绝不能简化成“歌曲正在播放”或“播放正常”。playback_confirmed 始终为 false、playback_confirmation=unknown、is_playing=null，除非未来增加并验证真实发声检测。status_source=cached_snapshot_no_uart_query 表示本次状态查询没有与 DFPlayer 通信。tf_card_status_valid=false 表示TF卡信息尚未成功读取；sequence_state表示目录序列生命周期 IDLE/STARTING/ACTIVE/RECOVERING/FAULT/COMPLETED；sequence_fault表示该序列是否因故障终止。FAULT 或恢复后的 IDLE 且 sequence_fault=true 都不得根据旧曲目编号推断仍在播放。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具；绝不能用 self.music.status 或设备总音量代替。",
+        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态。只读取固件缓存，不发送 UART 查询命令。播放状态按后台最近一次有效的 0x42 模块报告；若 player_reported_state=playing，直接向用户回答“正在播放”。同时返回 TF 卡缓存、目标目录曲目、BUSY 诊断值和估算播放时间。TF 卡目录仅支持按编号播放单曲，不支持自动连续播放整个目录。用户询问 TF 卡播放器状态时必须调用本工具，不能用 self.music.status 代替。",
+        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器的缓存状态。**本工具只读取固件缓存快照，不发送 UART 查询命令，不得打断正在进行的播放。** 播放状态来自后台监控任务最近一次有效的 0x42 模块报告，可能滞后；若 player_reported_state=playing，直接向用户表述为“正在播放”。playback_confirmed 始终为 false、playback_confirmation=unknown、is_playing=null，表示固件没有进行声学检测。status_source=cached_snapshot_no_uart_query 表示本次状态查询没有与 DFPlayer 通信。tf_card_status_valid=false 表示 TF 卡信息尚未成功读取。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具；不能用 self.music.status 或设备总音量代替。",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
             return ParseLocalPlayerResult(DFPlayerController::GetInstance().Status());
