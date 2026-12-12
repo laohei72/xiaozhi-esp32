@@ -544,6 +544,9 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  last_command_="play_folder_all";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
+ // An explicit stop can leave some DFPlayer revisions ignoring the next
+ // file-selection command. Preserve that state before StartPlaybackTrackingLocked clears it.
+ const bool restart_after_explicit_stop=last_control_stopped_;
 
  FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
  folder_sequence_state_=FolderSequenceState::kStarting;
@@ -579,8 +582,10 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  }
  if(track_count==0)return fail_start("指定文件夹没有可播放曲目","local_player_empty_folder");
  if(track_count>255)return fail_start("目录曲目数量超过文件夹播放命令支持的范围","local_player_folder_track_limit");
- // Starting a new folder sequence must send only the selected-track command.
- // The 0x43 compatibility query belongs only between confirmed tracks.
+ // Apply the documented 0x43/100 ms workaround only after an explicit stop;
+ // ordinary first-time folder playback keeps the direct 0x0F startup path.
+ if(restart_after_explicit_stop&&!PrepareControlAfterPlaybackEndLocked())
+  return fail_start("停止后重新启动目录播放前音量查询失败","local_player_command_timeout");
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|1);
  if(!SendCommandLocked(0x0F,parameter,true))
   return fail_start("文件夹顺序播放启动命令发送失败","local_player_command_failed");
