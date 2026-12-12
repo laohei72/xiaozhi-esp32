@@ -381,6 +381,7 @@ void DFPlayerController::MonitorPlayback() {
    ESP_LOGI(TAG,"folder sequence advanced after two stopped reports: folder=%02d track=%03d",current_folder_,current_track_);return;
   }
   folder_sequence_active_=false;playback_monitor_active_=false;folder_sequence_state_=FolderSequenceState::kCompleted;
+  target_track_valid_=false;
   player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
   ESP_LOGI(TAG,"folder sequence COMPLETED: %u/%u tracks",folder_sequence_completed_,folder_sequence_track_count_);return;
  }
