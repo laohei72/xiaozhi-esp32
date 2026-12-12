@@ -209,7 +209,7 @@ bool DFPlayerController::EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& 
  const uint8_t device = static_cast<uint8_t>(raw_state >> 8);
  const uint8_t state = static_cast<uint8_t>(raw_state & 0xFF);
  if (device != 0x02 || state > 2) return false;
- player_reported_state_ = state;
+ player_reported_state_ = state; player_state_valid_ = true;
  if (state == 1) {
   playing = true;
   return false;
@@ -585,7 +585,7 @@ std::string DFPlayerController::QueryFolderCount(){
  const uint8_t state_device=static_cast<uint8_t>(raw_state>>8);
  const uint8_t player_state=static_cast<uint8_t>(raw_state&0xFF);
  if(state_device!=0x02||player_state>2)return ResultLocked("error",false,"播放器返回了无法识别的状态，未执行目录数量扫描","local_player_command_failed");
- player_reported_state_=player_state;
+ player_reported_state_=player_state;player_state_valid_=true;
  if(player_state==1)return ResultLocked("error",false,"当前正在播放，暂不扫描目录数量；停止或暂停后再查询","folder_count_scan_while_playing");
  uint16_t count=0;
  for(uint8_t folder=1;folder<=99;++folder){
@@ -717,8 +717,11 @@ std::string DFPlayerController::Stop(){
  return ResultLocked("sent",false,"停止命令已发送，保留上一首曲目供再次继续");
 }
 std::string DFPlayerController::Next(){
- std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
- last_command_="next";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
+ last_command_="next";
+ if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ int next_track=0;
  if(current_folder_>0){
   uint16_t folder_count=0;bool playing=false,folder_not_found=false;
   if(!EnsureFolderTrackCountLocked(static_cast<uint8_t>(current_folder_),folder_count,playing,folder_not_found)){
@@ -727,18 +730,25 @@ std::string DFPlayerController::Next(){
    return ResultLocked("timeout",false,"无法安全取得当前文件夹曲目数量","local_player_command_timeout");
   }
   if(folder_count==0)return ResultLocked("error",true,"当前文件夹没有可播放曲目","local_player_empty_folder");
-  current_track_=current_track_>0?current_track_%folder_count+1:1;
-  const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|current_track_);
+  next_track=current_track_>0?current_track_%folder_count+1:1;
+  const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|next_track);
   if(!SendCommandLocked(0x0F,parameter,true))return ResultLocked("failed",false,"文件夹下一首播放命令发送失败","local_player_command_failed");
  }else{
   if(!SendCommandLocked(0x01,0))return ResultLocked("failed",false,"下一首命令发送失败","local_player_command_failed");
-  if(current_track_>0&&last_device_count_>0)current_track_=current_track_%last_device_count_+1;
+  if(current_track_>0&&last_device_count_>0)next_track=current_track_%last_device_count_+1;
  }
- player_reported_state_=1;StartPlaybackTrackingLocked(1);return ResultLocked("sent",false,"下一首播放命令已发送");
+ if(next_track>0){current_track_=next_track;target_track_valid_=true;}else target_track_valid_=false;
+ StartPlaybackTrackingLocked(1);
+ if(next_track==0)target_track_valid_=false;
+ player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+ return ResultLocked("sent",false,"下一首播放命令已发送；曲目身份待确认");
 }
 std::string DFPlayerController::Previous(){
- std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
- last_command_="previous";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
+ last_command_="previous";
+ if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ int previous_track=0;
  if(current_folder_>0){
   uint16_t folder_count=0;bool playing=false,folder_not_found=false;
   if(!EnsureFolderTrackCountLocked(static_cast<uint8_t>(current_folder_),folder_count,playing,folder_not_found)){
@@ -747,14 +757,19 @@ std::string DFPlayerController::Previous(){
    return ResultLocked("timeout",false,"无法安全取得当前文件夹曲目数量","local_player_command_timeout");
   }
   if(folder_count==0)return ResultLocked("error",true,"当前文件夹没有可播放曲目","local_player_empty_folder");
-  current_track_=current_track_>1?current_track_-1:folder_count;
-  const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|current_track_);
+  previous_track=current_track_>1?current_track_-1:folder_count;
+  const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|previous_track);
   if(!SendCommandLocked(0x0F,parameter,true))return ResultLocked("failed",false,"文件夹上一首播放命令发送失败","local_player_command_failed");
  }else{
   if(!SendCommandLocked(0x02,0))return ResultLocked("failed",false,"上一首命令发送失败","local_player_command_failed");
-  if(current_track_>1)current_track_--;else if(last_device_count_>0)current_track_=last_device_count_;
+  if(current_track_>1)previous_track=current_track_-1;
+  else if(last_device_count_>0)previous_track=last_device_count_;
  }
- player_reported_state_=1;StartPlaybackTrackingLocked(1);return ResultLocked("sent",false,"上一首播放命令已发送");
+ if(previous_track>0){current_track_=previous_track;target_track_valid_=true;}else target_track_valid_=false;
+ StartPlaybackTrackingLocked(1);
+ if(previous_track==0)target_track_valid_=false;
+ player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+ return ResultLocked("sent",false,"上一首播放命令已发送；曲目身份待确认");
 }
 std::string DFPlayerController::SetVolume(int v){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
