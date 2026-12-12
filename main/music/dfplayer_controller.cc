@@ -146,6 +146,19 @@ bool DFPlayerController::ReplayCurrentTrackLocked() {
  return SendCommandLocked(command, parameter);
 }
 
+// Some DFPlayer firmware revisions ignore the first control command after a
+// track finishes. RIOT-OS documents a volume query (0x43) as the workaround.
+bool DFPlayerController::PrepareControlAfterPlaybackEndLocked() {
+ uint16_t current_volume = 0;
+ if (!QueryLocked(0x43, current_volume) || current_volume > 30) {
+  ESP_LOGE(TAG, "post-playback recovery: volume query 0x43 failed/invalid; refusing to send the next control command");
+  return false;
+ }
+ ESP_LOGI(TAG, "post-playback recovery: volume query confirmed (%u); waiting 100 ms before next control command", current_volume);
+ vTaskDelay(pdMS_TO_TICKS(100));
+ return true;
+}
+
 // Folder-count queries are deliberately forbidden while audio is playing.
 // A confirmed cache hit needs no UART query and is safe in every playback state.
 bool DFPlayerController::EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& count,
@@ -221,6 +234,10 @@ void DFPlayerController::MonitorPlayback() {
   if (folder_sequence_active_ && playback_seen_playing_) {
    const int64_t event_now_ms = esp_timer_get_time() / 1000;
    FreezePlaybackTimerLocked(event_now_ms);
+   if (current_track_ < folder_sequence_track_count_ && !PrepareControlAfterPlaybackEndLocked()) {
+    folder_stopped_confirmations_ = 0;
+    return;
+   }
    ++folder_sequence_completed_;
    ESP_LOGW(TAG, "folder sequence accepted 0x3D finish event: event_track=%u current=%02d/%03d progress=%u/%u",
             event_track, current_folder_, current_track_,
@@ -245,13 +262,9 @@ void DFPlayerController::MonitorPlayback() {
    }
    folder_sequence_active_ = false;
    folder_stopped_confirmations_ = 0;
-   if (SendCommandLocked(0x16, 0)) {
-    playback_state_ = 0;
-    ESP_LOGI(TAG, "folder sequence completed all %u track(s) by 0x3D event; sent stop command 0x16",
-             folder_sequence_completed_);
-   } else {
-    ESP_LOGE(TAG, "folder sequence completed by 0x3D event but final stop command 0x16 failed");
-   }
+   playback_state_ = 0;
+   ESP_LOGI(TAG, "folder sequence completed all %u track(s) by 0x3D event; no stop command needed",
+            folder_sequence_completed_);
    playback_monitor_active_ = false;
    return;
   }
@@ -317,6 +330,10 @@ void DFPlayerController::MonitorPlayback() {
             current_folder_, current_track_);
    return;
   }
+  if (current_track_ < folder_sequence_track_count_ && !PrepareControlAfterPlaybackEndLocked()) {
+   folder_stopped_confirmations_ = 0;
+   return;
+  }
   ++folder_sequence_completed_;
   ESP_LOGI(TAG, "folder sequence track completed: folder=%02d track=%03d progress=%u/%u",
            current_folder_, current_track_, folder_sequence_completed_, folder_sequence_track_count_);
@@ -341,13 +358,9 @@ void DFPlayerController::MonitorPlayback() {
 
   folder_sequence_active_ = false;
   folder_stopped_confirmations_ = 0;
-  if (SendCommandLocked(0x16, 0)) {
-   playback_state_ = 0;
-   ESP_LOGI(TAG, "folder sequence completed all %u track(s); sent stop command 0x16",
-            folder_sequence_completed_);
-  } else {
-   ESP_LOGE(TAG, "folder sequence completed but final stop command 0x16 failed");
-  }
+  playback_state_ = 0;
+  ESP_LOGI(TAG, "folder sequence completed all %u track(s); no stop command needed",
+           folder_sequence_completed_);
   playback_monitor_active_ = false;
   return;
  }
@@ -565,9 +578,9 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|track);
  ESP_LOGI(TAG,"play folder=%02u track=%03u using command 0x0F parameter=0x%04X",folder,track,parameter);
- // Clear stale decoder state before selecting a new folder track.
- if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"切换曲目前停止命令发送失败","local_player_command_failed");
- vTaskDelay(pdMS_TO_TICKS(200));
+ // Query volume before selecting a file. This is the documented workaround
+ // for modules that ignore the first control command after track completion.
+ if(!PrepareControlAfterPlaybackEndLocked())return ResultLocked("timeout",false,"播放前音量查询失败，未发送文件夹播放命令","local_player_command_timeout");
  if(!SendCommandLocked(0x0F,parameter))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
  current_folder_=folder;current_track_=track;playback_state_=1;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
@@ -596,10 +609,10 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|1);
  ESP_LOGI(TAG,"play all folder tracks in order: folder=%02u count=%u; starting track 001",
           folder,track_count);
- // Clear stale decoder state before starting a new folder sequence.
- if(!SendCommandLocked(0x16,0))
-  return ResultLocked("failed",false,"连续播放启动前停止命令发送失败","local_player_command_failed");
- vTaskDelay(pdMS_TO_TICKS(200));
+ // Query volume before the first play command, following the RIOT-OS
+ // workaround for modules that ignore control commands after track completion.
+ if(!PrepareControlAfterPlaybackEndLocked())
+  return ResultLocked("timeout",false,"连续播放启动前音量查询失败，未发送播放命令","local_player_command_timeout");
  if(!SendCommandLocked(0x0F,parameter))
   return ResultLocked("failed",false,"文件夹顺序播放启动命令发送失败","local_player_command_failed");
 
