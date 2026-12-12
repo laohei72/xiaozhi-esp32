@@ -72,6 +72,7 @@ private:
     bool player_state_valid_ = false;
     bool monitor_paused_ = false;
     bool last_control_paused_ = false;
+    bool last_control_stopped_ = false;
     bool target_track_valid_ = false;
     int64_t query_quarantine_until_us_ = 0;
     uint32_t last_seen_invalid_frames_ = 0;
