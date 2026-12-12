@@ -878,8 +878,8 @@ std::string DFPlayerController::Status(){
    file_count,FolderSequenceStateNameLocked(),sequence_fault_?"true":"false");
   return b;
  }
- // Update only the observation cache. Never touch the sequence lifecycle,
- // target track, timers, or playback confirmation from a status request.
+ // Use this query result only for the response. A status request must not
+ // write controller observations, sequence lifecycle, target track, or timers.
  if(!folder_sequence_active_&&!playback_monitor_active_&&current_folder_==0)
   QueryLocked(0x4C,tf_current_track); // 0x4C is the TF-card current-track query.
  busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
