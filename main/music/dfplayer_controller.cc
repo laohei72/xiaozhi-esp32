@@ -693,6 +693,8 @@ std::string DFPlayerController::Resume(){
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");
  if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
+ if(!last_control_stopped_&&!last_control_paused_&&!target_track_valid_)
+  return ResultLocked("error",false,"当前没有可继续的曲目；请先选择曲目播放","local_player_nothing_to_resume");
  const bool restart=last_control_stopped_&&target_track_valid_&&current_track_>0;
  const uint8_t command=restart?(current_folder_>0?0x0F:0x03):0x0D;
  const uint16_t parameter=restart?(current_folder_>0?static_cast<uint16_t>((current_folder_<<8)|current_track_):static_cast<uint16_t>(current_track_)):0;
