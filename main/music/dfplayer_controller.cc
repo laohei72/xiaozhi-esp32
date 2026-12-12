@@ -320,7 +320,7 @@ void DFPlayerController::MonitorPlayback() {
    if(current_track_<folder_sequence_track_count_){
     const int next_track=current_track_+1;
     const uint16_t next_parameter=static_cast<uint16_t>((current_folder_<<8)|next_track);
-    if(!SendCommandLocked(0x0F,next_parameter,true)){FailFolderSequenceLocked("next-track 0x0F transmit failed after 0x3D");return;}
+    if(!SendCommandLocked(0x0F,next_parameter,true)){FailFolderSequenceLocked("next-track 0x0F transmit failed after 0x3D");RecoverModuleLocked();return;}
     current_track_=next_track;target_track_valid_=true;
     player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
     playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;
@@ -374,7 +374,7 @@ void DFPlayerController::MonitorPlayback() {
   if(current_track_<folder_sequence_track_count_){
    const int next_track=current_track_+1;
    const uint16_t next_parameter=static_cast<uint16_t>((current_folder_<<8)|next_track);
-   if(!SendCommandLocked(0x0F,next_parameter,true)){FailFolderSequenceLocked("next-track 0x0F transmit failed after stopped reports");return;}
+   if(!SendCommandLocked(0x0F,next_parameter,true)){FailFolderSequenceLocked("next-track 0x0F transmit failed after stopped reports");RecoverModuleLocked();return;}
    current_track_=next_track;target_track_valid_=true;
    player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
    playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;
