@@ -313,10 +313,10 @@ void DFPlayerController::MonitorPlayback() {
   ClearFolderSequenceEventsLocked();
   if(folder_sequence_active_&&event_track>0&&event_track==static_cast<uint16_t>(current_track_)){
    FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+   ++folder_sequence_completed_;  // matching 0x3D is the completion evidence
    if(current_track_<folder_sequence_track_count_&&!PrepareControlAfterPlaybackEndLocked()){
     FailFolderSequenceLocked("post-completion 0x43 query failed");RecoverModuleLocked();return;
    }
-   ++folder_sequence_completed_;
    if(current_track_<folder_sequence_track_count_){
     const int next_track=current_track_+1;
     const uint16_t next_parameter=static_cast<uint16_t>((current_folder_<<8)|next_track);
@@ -367,10 +367,10 @@ void DFPlayerController::MonitorPlayback() {
  if(folder_sequence_active_){
   if(folder_stopped_confirmations_<2)++folder_stopped_confirmations_;
   if(folder_stopped_confirmations_<2)return;
+  ++folder_sequence_completed_;  // the second consecutive stopped report completes this track
   if(current_track_<folder_sequence_track_count_&&!PrepareControlAfterPlaybackEndLocked()){
    FailFolderSequenceLocked("post-stop 0x43 query failed");RecoverModuleLocked();return;
   }
-  ++folder_sequence_completed_;
   if(current_track_<folder_sequence_track_count_){
    const int next_track=current_track_+1;
    const uint16_t next_parameter=static_cast<uint16_t>((current_folder_<<8)|next_track);
