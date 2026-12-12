@@ -447,6 +447,10 @@ bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parame
  while(xQueueReceive(uart_response_queue_,&stale,0)==pdTRUE)++stale_count;
  if(stale_count)ESP_LOGW(TAG,"query 0x%02X discarded %u pre-transaction response(s)",cmd,stale_count);
  const int64_t sent_at_us=esp_timer_get_time();
+ const uint8_t hi=static_cast<uint8_t>(parameter>>8),lo=static_cast<uint8_t>(parameter&0xFF);
+ const uint16_t sum=static_cast<uint16_t>(0U-(kVersion+kLength+cmd+1+hi+lo));
+ const std::array<uint8_t,10> expected_echo={kStart,kVersion,kLength,cmd,1,hi,lo,
+  static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&0xFF),kEnd};
  if(!SendCommandLocked(cmd,parameter,true))return false;
  const int64_t deadline=sent_at_us+static_cast<int64_t>(kResponseMs)*1000;
  while(esp_timer_get_time()<deadline){
@@ -455,6 +459,10 @@ bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parame
   UartResponse response{};if(xQueueReceive(uart_response_queue_,&response,ticks)!=pdTRUE)break;
   if(response.received_at_us<sent_at_us)continue;
   const auto& frame=response.frame;const uint8_t response_command=frame[3];
+  if(std::equal(frame.begin(),frame.end(),expected_echo.begin())){
+   ESP_LOGW(TAG,"query 0x%02X discarded exact TX echo",cmd);
+   continue;
+  }
   if(response_command==0x41)continue;
   const bool expected=response_command==cmd,folder_error=cmd==0x4E&&response_command==0x40;
   if(!expected&&!folder_error)continue;
