@@ -175,6 +175,29 @@ void DFPlayerController::PlaybackMonitorTask(void* context) {
  auto* self = static_cast<DFPlayerController*>(context);
  for (;;) { self->MonitorPlayback(); vTaskDelay(pdMS_TO_TICKS(1000)); }
 }
+bool DFPlayerController::RecoverModuleLocked() {
+ ESP_LOGE(TAG,"DFPlayer appears hung, sending module reset");
+ playback_finished_event_pending_=false;
+ playback_finished_event_track_=0;
+ if(!SendCommandLocked(0x0C,0,false)){ ESP_LOGE(TAG,"DFPlayer recovery failed: reset TX"); return false; }
+ vTaskDelay(pdMS_TO_TICKS(1500));
+ if(uart_flush_input(kUart)!=ESP_OK) ESP_LOGW(TAG,"DFPlayer recovery: UART RX flush failed");
+ if(!SendCommandLocked(0x09,0x0002,false)){ ESP_LOGE(TAG,"DFPlayer recovery failed: TF select TX"); return false; }
+ vTaskDelay(pdMS_TO_TICKS(200));
+ if(!SendCommandLocked(0x06,static_cast<uint16_t>(volume_),false)){ ESP_LOGE(TAG,"DFPlayer recovery failed: volume TX"); return false; }
+ vTaskDelay(pdMS_TO_TICKS(200));
+ if(current_track_>0){
+  const uint8_t command=current_folder_>0?0x0F:0x03;
+  const uint16_t parameter=current_folder_>0?static_cast<uint16_t>((current_folder_<<8)|current_track_):static_cast<uint16_t>(current_track_);
+  if(!SendCommandLocked(command,parameter,false)){ ESP_LOGE(TAG,"DFPlayer recovery failed: resume TX"); return false; }
+  ESP_LOGW(TAG,"DFPlayer recovery resumed folder=%02d track=%03d",current_folder_,current_track_);
+  playback_state_=1; playback_seen_playing_=false; playback_segment_active_=false;
+  folder_stopped_confirmations_=0; playback_monitor_active_=true;
+ }else{ playback_state_=0; ESP_LOGW(TAG,"DFPlayer recovery completed without resume: no current track"); }
+ consecutive_status_query_failures_=0;
+ return true;
+}
+
 void DFPlayerController::MonitorPlayback() {
  std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
  if (!lock.try_lock_for(std::chrono::milliseconds(20))) return;
@@ -237,9 +260,18 @@ void DFPlayerController::MonitorPlayback() {
 
  if (!status_query_ok) {
   const int busy_after = busy_pin_configured_ ? gpio_get_level(kBusy) : -1;
-  ESP_LOGW(TAG, "playback monitor: query 0x42 failed; BUSY=%s (before=%s); will retry", BusyStateName(busy_after), BusyStateName(busy_before));
+  ++consecutive_status_query_failures_;
+  ESP_LOGW(TAG, "playback monitor: query 0x42 failed (%u/3 consecutive); BUSY=%s (before=%s)",
+           consecutive_status_query_failures_, BusyStateName(busy_after), BusyStateName(busy_before));
+  if(consecutive_status_query_failures_>=3){
+   if(!RecoverModuleLocked()){
+    ESP_LOGE(TAG,"DFPlayer module recovery failed; leaving system running for manual control");
+    consecutive_status_query_failures_=0;
+   }
+  }
   return;
  }
+ consecutive_status_query_failures_=0;
  const uint8_t device = static_cast<uint8_t>(raw_state >> 8);
  const uint8_t state = static_cast<uint8_t>(raw_state & 0xFF);
  const int busy_after = busy_pin_configured_ ? gpio_get_level(kBusy) : -1;
