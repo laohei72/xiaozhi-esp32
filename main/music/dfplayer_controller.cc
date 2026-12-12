@@ -143,7 +143,7 @@ bool DFPlayerController::ReplayCurrentTrackLocked() {
  if (current_track_ <= 0) return false;
  const uint8_t command = current_folder_ > 0 ? 0x0F : 0x03;
  const uint16_t parameter = current_folder_ > 0 ? static_cast<uint16_t>((current_folder_ << 8) | current_track_) : static_cast<uint16_t>(current_track_);
- return SendCommandLocked(command, parameter);
+ return SendCommandLocked(command, parameter, current_folder_ > 0);
 }
 
 // Some DFPlayer firmware revisions ignore the first control command after a
@@ -245,7 +245,7 @@ void DFPlayerController::MonitorPlayback() {
    if (current_track_ < folder_sequence_track_count_) {
     ++current_track_;
     const uint16_t next_parameter = static_cast<uint16_t>((current_folder_ << 8) | current_track_);
-    if (!SendCommandLocked(0x0F, next_parameter)) {
+    if (!SendCommandLocked(0x0F, next_parameter, true)) {
      folder_sequence_active_ = false;
      playback_monitor_active_ = false;
      playback_state_ = 0;
@@ -340,7 +340,7 @@ void DFPlayerController::MonitorPlayback() {
   if (current_track_ < folder_sequence_track_count_) {
    ++current_track_;
    const uint16_t next_parameter = static_cast<uint16_t>((current_folder_ << 8) | current_track_);
-   if (!SendCommandLocked(0x0F, next_parameter)) {
+   if (!SendCommandLocked(0x0F, next_parameter, true)) {
     folder_sequence_active_ = false;
     playback_monitor_active_ = false;
     playback_state_ = 0;
@@ -582,7 +582,7 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  // Query volume before selecting a file. This is the documented workaround
  // for modules that ignore the first control command after track completion.
  if(!PrepareControlAfterPlaybackEndLocked())return ResultLocked("timeout",false,"播放前音量查询失败，未发送文件夹播放命令","local_player_command_timeout");
- if(!SendCommandLocked(0x0F,parameter))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
+ if(!SendCommandLocked(0x0F,parameter,true))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
  current_folder_=folder;current_track_=track;playback_state_=1;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
 }
@@ -614,7 +614,7 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  // workaround for modules that ignore control commands after track completion.
  if(!PrepareControlAfterPlaybackEndLocked())
   return ResultLocked("timeout",false,"连续播放启动前音量查询失败，未发送播放命令","local_player_command_timeout");
- if(!SendCommandLocked(0x0F,parameter))
+ if(!SendCommandLocked(0x0F,parameter,true))
   return ResultLocked("failed",false,"文件夹顺序播放启动命令发送失败","local_player_command_failed");
 
  current_folder_=folder;
@@ -772,7 +772,7 @@ std::string DFPlayerController::Next(){
   if(folder_count==0)return ResultLocked("error",true,"当前文件夹没有可播放曲目","local_player_empty_folder");
   current_track_=current_track_>0?current_track_%folder_count+1:1;
   const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|current_track_);
-  if(!SendCommandLocked(0x0F,parameter))return ResultLocked("failed",false,"文件夹下一首播放命令发送失败","local_player_command_failed");
+  if(!SendCommandLocked(0x0F,parameter,true))return ResultLocked("failed",false,"文件夹下一首播放命令发送失败","local_player_command_failed");
  }else{
   if(!SendCommandLocked(0x01,0))return ResultLocked("failed",false,"下一首命令发送失败","local_player_command_failed");
   if(current_track_>0&&last_device_count_>0)current_track_=current_track_%last_device_count_+1;
@@ -792,7 +792,7 @@ std::string DFPlayerController::Previous(){
   if(folder_count==0)return ResultLocked("error",true,"当前文件夹没有可播放曲目","local_player_empty_folder");
   current_track_=current_track_>1?current_track_-1:folder_count;
   const uint16_t parameter=static_cast<uint16_t>((current_folder_<<8)|current_track_);
-  if(!SendCommandLocked(0x0F,parameter))return ResultLocked("failed",false,"文件夹上一首播放命令发送失败","local_player_command_failed");
+  if(!SendCommandLocked(0x0F,parameter,true))return ResultLocked("failed",false,"文件夹上一首播放命令发送失败","local_player_command_failed");
  }else{
   if(!SendCommandLocked(0x02,0))return ResultLocked("failed",false,"上一首命令发送失败","local_player_command_failed");
   if(current_track_>1)current_track_--;else if(last_device_count_>0)current_track_=last_device_count_;
