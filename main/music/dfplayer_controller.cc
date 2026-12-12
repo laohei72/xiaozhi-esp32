@@ -173,8 +173,13 @@ bool DFPlayerController::PrepareControlAfterPlaybackEndLocked() {
   ESP_LOGE(TAG, "post-playback recovery: volume query 0x43 failed/invalid; refusing to send the next control command");
   return false;
  }
- ESP_LOGI(TAG, "post-playback recovery: volume query confirmed (%u); waiting 100 ms before next control command", current_volume);
+ ESP_LOGI(TAG, "TRACE t=%lld ms transition: 0x43 volume query confirmed=%u; BUSY=%s; waiting 100 ms",
+          static_cast<long long>(esp_timer_get_time()/1000),current_volume,
+          BusyStateName(busy_pin_configured_?gpio_get_level(kBusy):-1));
  vTaskDelay(pdMS_TO_TICKS(100));
+ ESP_LOGI(TAG, "TRACE t=%lld ms transition: 100 ms wait complete; BUSY=%s",
+          static_cast<long long>(esp_timer_get_time()/1000),
+          BusyStateName(busy_pin_configured_?gpio_get_level(kBusy):-1));
  return true;
 }
 
@@ -430,7 +435,9 @@ bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback)
   static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&255),kEnd};
  int n=uart_write_bytes(kUart,f.data(),f.size());
  if(n!=static_cast<int>(f.size())){last_status_="failed";last_confirmed_=false;return false;}
- ESP_LOGI(TAG,"TX command=0x%02X feedback=%u param=0x%04X, frame:",cmd,fb,p);
+ const int tx_busy = busy_pin_configured_ ? gpio_get_level(kBusy) : -1;
+ ESP_LOGI(TAG,"TRACE t=%lld ms TX cmd=0x%02X feedback=%u param=0x%04X BUSY=%s frame:",
+          static_cast<long long>(esp_timer_get_time()/1000),cmd,fb,p,BusyStateName(tx_busy));
  ESP_LOG_BUFFER_HEX(TAG,f.data(),f.size());
  esp_err_t tx_wait=uart_wait_tx_done(kUart,pdMS_TO_TICKS(100));
  if(tx_wait!=ESP_OK){ESP_LOGW(TAG,"uart_wait_tx_done: %s",esp_err_to_name(tx_wait));}
@@ -459,6 +466,11 @@ void DFPlayerController::UartRxLoop() {
     continue;
    }
    ++rx_valid_frames_;
+   const uint16_t rx_parameter=static_cast<uint16_t>((static_cast<uint16_t>(frame[5])<<8)|frame[6]);
+   ESP_LOGI(TAG,"TRACE t=%lld ms RX cmd=0x%02X feedback=%u param=0x%04X BUSY=%s frame:",
+            static_cast<long long>(esp_timer_get_time()/1000),frame[3],frame[4],rx_parameter,
+            BusyStateName(busy_pin_configured_?gpio_get_level(kBusy):-1));
+   ESP_LOG_BUFFER_HEX(TAG,frame.data(),frame.size());
    if(frame[3]==0x3D){
     const uint16_t track=static_cast<uint16_t>((static_cast<uint16_t>(frame[5])<<8)|frame[6]);++rx_event_frames_;
     if(playback_event_queue_==nullptr||xQueueSend(playback_event_queue_,&track,0)!=pdTRUE){
