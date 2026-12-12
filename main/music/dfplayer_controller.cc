@@ -360,6 +360,18 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10
     used=0;
     continue;
    }
+   // 0x3D is an unsolicited "track finished" event on DFPlayer-compatible
+   // modules. Preserve and report it while waiting for any query response.
+   // The parameter bytes identify the track number reported by the module.
+   if(frame[3]==0x3D){
+    const uint16_t finished_track=static_cast<uint16_t>(
+        (static_cast<uint16_t>(frame[5])<<8)|frame[6]);
+    ESP_LOGW(TAG,"PLAYBACK FINISHED event received, track=%u; valid 0x3D frame:",
+             finished_track);
+    ESP_LOG_BUFFER_HEX(TAG,frame.data(),frame.size());
+    used=0;
+    continue;
+   }
    const bool expected_response=frame[3]==cmd;
    const bool folder_error_response=(cmd==0x4E&&frame[3]==0x40);
    if(!expected_response&&!folder_error_response){
@@ -405,7 +417,9 @@ bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parame
      kStart,kVersion,kLength,cmd,feedback,
      static_cast<uint8_t>(parameter>>8),static_cast<uint8_t>(parameter&0xFF),
      static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&0xFF),kEnd};
- uart_flush_input(kUart);
+ // Do not flush RX here: asynchronous 0x3D track-finished events may arrive
+ // between queries. ReadFrameLocked() will consume and log them before the
+ // matching query response.
  ESP_LOGI(TAG,"TX query 0x%02X feedback=1, timeout=%u ms",cmd,(unsigned)kResponseMs);
  if(!SendCommandLocked(cmd,parameter,true)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
  return ReadFrameLocked(cmd,transmitted_frame,value,kResponseMs,folder_not_found);
