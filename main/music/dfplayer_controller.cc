@@ -852,22 +852,18 @@ std::string DFPlayerController::Status(){
  }
  uint16_t file_count=0,raw_state=0,tf_current_track=0;
  if(!QueryLocked(0x48,file_count)){
-  player_state_valid_=false;
   char b[448];
   std::snprintf(b,sizeof(b),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"player_state_valid\":false,\"playback_confirmed\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"code\":\"local_player_command_timeout\"}",
    FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_);
   return b;
  }
- last_device_count_=file_count;
- tf_card_present_=file_count>0;
- if(!tf_card_present_){
+ if(file_count==0){
   char b[320];
   std::snprintf(b,sizeof(b),"{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"playback_confirmed\":false}",
    FolderSequenceStateNameLocked(),sequence_fault_?"true":"false");
   return b;
  }
  if(!QueryLocked(0x42,raw_state)){
-  player_state_valid_=false;
   char b[512];
   std::snprintf(b,sizeof(b),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state_valid\":false,\"playback_confirmed\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"message\":\"TF卡正常，但播放状态未知\"}",
    file_count,FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_);
@@ -876,7 +872,6 @@ std::string DFPlayerController::Status(){
  const uint8_t device=static_cast<uint8_t>(raw_state>>8);
  const uint8_t state=static_cast<uint8_t>(raw_state&0xFF);
  if(device!=0x02||state>2){
-  player_state_valid_=false;
   char b[448];
   std::snprintf(b,sizeof(b),"{\"status\":\"partial\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state_valid\":false,\"playback_confirmed\":false,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"message\":\"播放器返回无法识别的状态\"}",
    file_count,FolderSequenceStateNameLocked(),sequence_fault_?"true":"false");
@@ -884,8 +879,6 @@ std::string DFPlayerController::Status(){
  }
  // Update only the observation cache. Never touch the sequence lifecycle,
  // target track, timers, or playback confirmation from a status request.
- player_reported_state_=state;
- player_state_valid_=true;
  if(!folder_sequence_active_&&current_folder_==0)
   QueryLocked(0x4C,tf_current_track); // 0x4C is the TF-card current-track query.
  busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
@@ -902,7 +895,5 @@ std::string DFPlayerController::Status(){
   current_folder_,current_track_,target_track_valid_?"true":"false",current_folder_>0?current_track_:0,tf_current_track,
   folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,BusyStateName(busy),
   static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
- last_status_="unverified";
- last_confirmed_=false;
  return b;
 }
