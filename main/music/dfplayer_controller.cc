@@ -496,7 +496,7 @@ std::string DFPlayerController::Play(uint16_t t, uint8_t repeat_count){
  if(repeat_count<1||repeat_count>99)return ResultLocked("rejected",false,"播放次数必须为1到99","local_player_command_rejected");
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  if(!SendCommandLocked(0x03,t))return ResultLocked("failed",false,"播放命令发送失败","local_player_command_failed");
- current_track_=t;current_folder_=0;player_reported_state_=1;StartPlaybackTrackingLocked(repeat_count);
+ current_track_=t;current_folder_=0;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"根目录播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
 }
 std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t repeat_count){
@@ -512,7 +512,7 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  // for modules that ignore the first control command after track completion.
  if(!PrepareControlAfterPlaybackEndLocked())return ResultLocked("timeout",false,"播放前音量查询失败，未发送文件夹播放命令","local_player_command_timeout");
  if(!SendCommandLocked(0x0F,parameter,true))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
- current_folder_=folder;current_track_=track;player_reported_state_=1;StartPlaybackTrackingLocked(repeat_count);
+ current_folder_=folder;current_track_=track;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
 }
 std::string DFPlayerController::PlayFolderAll(uint8_t folder){
