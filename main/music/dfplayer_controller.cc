@@ -370,16 +370,17 @@ void DFPlayerController::MonitorPlayback() {
           completed_play_count_, repeat_count_);
 
  if (completed_play_count_ >= repeat_count_) {
-  if (SendCommandLocked(0x16, 0)) {
-   playback_state_ = 0;
-   ESP_LOGI(TAG, "finite playback completed; sent stop command 0x16");
-  } else {
-   ESP_LOGE(TAG, "finite playback completed but stop command 0x16 failed");
-  }
+  // The decoder has already stopped; do not send a control command here.
+  playback_state_ = 0;
   playback_monitor_active_ = false;
+  ESP_LOGI(TAG, "finite playback completed; no stop command needed");
   return;
  }
 
+ if (!PrepareControlAfterPlaybackEndLocked()) {
+  --completed_play_count_;
+  return;  // Retry after the next stopped-state poll.
+ }
  if (!ReplayCurrentTrackLocked()) {
   playback_monitor_active_ = false;
   playback_state_ = 0;
@@ -864,12 +865,14 @@ std::string DFPlayerController::Status(){
  if(!folder_sequence_active_&&QueryLocked(0x4C,tf_current_track)&&tf_current_track>0&&current_folder_==0)current_track_=tf_current_track;
  // Do not issue 0x4F on every status request: this module only returns the generic 0x41 ACK, not a folder-count response.
  busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
- const char* state_label=state==0?"stopped":(state==1?"playing":"paused");
- ESP_LOGI(TAG,"status response: DFPlayer 0x42=0x%04X (%s), BUSY=%s",raw_state,state_label,BusyStateName(busy));
+ const bool module_reports_playing = state == 1;
+ const bool playback_confirmed = module_reports_playing && busy == 0;
+ const char* state_label=state==0?"stopped":(state==1?(playback_confirmed?"playing_confirmed":"playing_unverified"):"paused");
+ ESP_LOGI(TAG,"status response: DFPlayer 0x42=0x%04X (%s), module_reports_playing=%s, BUSY=%s",raw_state,state_label,module_reports_playing?"true":"false",BusyStateName(busy));
  const int64_t now_ms=esp_timer_get_time()/1000;
  const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
  const int remaining=std::max<int>(0,static_cast<int>(repeat_count_)-static_cast<int>(completed_play_count_));
  const int current_repeat=(state==1||state==2)?std::min<int>(repeat_count_,completed_play_count_+1):completed_play_count_;
- char b[1024];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"folder_count_confirmed\":false,\"folder_count\":-1,\"player_state\":%u,\"player_state_label\":\"%s\",\"is_playing\":%s,\"current_folder\":%d,\"current_track\":%d,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\"}",file_count,state,state_label,state==1?"true":"false",current_folder_,current_track_,current_folder_>0?current_track_:0,tf_current_track,folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,BusyStateName(busy),static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
+ char b[1024];std::snprintf(b,sizeof(b),"{\"status\":\"confirmed\",\"confirmed\":true,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"folder_count_confirmed\":false,\"folder_count\":-1,\"player_state\":%u,\"player_state_label\":\"%s\",\"module_reports_playing\":%s,\"playback_confirmed\":%s,\"is_playing\":%s,\"current_folder\":%d,\"current_track\":%d,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\"}",file_count,state,state_label,module_reports_playing?"true":"false",playback_confirmed?"true":"false",playback_confirmed?"true":"false",current_folder_,current_track_,current_folder_>0?current_track_:0,tf_current_track,folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,BusyStateName(busy),static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
  last_status_="confirmed";last_confirmed_=true;return b;
 }
