@@ -51,16 +51,27 @@ bool DFPlayerController::Initialize(){
  e=uart_driver_install(kUart,2048,0,0,nullptr,0);
  if(e!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"uart driver install: %s",esp_err_to_name(e));return false;}
  if(uart_flush_input(kUart)!=ESP_OK)ESP_LOGW(TAG,"Initial UART RX buffer flush failed");
- playback_event_queue_=xQueueCreate(kEventQueueDepth,sizeof(uint16_t));
- uart_response_queue_=xQueueCreate(kResponseQueueDepth,sizeof(UartResponse));
- if(playback_event_queue_==nullptr||uart_response_queue_==nullptr){ESP_LOGE(TAG,"failed to create UART event/response queues");last_status_="failed";return false;}
- const BaseType_t rx_task_result=xTaskCreate(&DFPlayerController::UartRxTask,"dfp_uart_rx",3072,this,configMAX_PRIORITIES-2,&uart_rx_task_);
- if(rx_task_result!=pdPASS){uart_rx_task_=nullptr;ESP_LOGE(TAG,"failed to create the sole UART RX task");last_status_="failed";return false;}
- ESP_LOGI(TAG,"single UART RX task started before reset/query; event queue=%u response queue=%u",(unsigned)kEventQueueDepth,(unsigned)kResponseQueueDepth);
  gpio_config_t g={};g.pin_bit_mask=1ULL<<kBusy;g.mode=GPIO_MODE_INPUT;
  g.pull_up_en=GPIO_PULLUP_ENABLE;g.pull_down_en=GPIO_PULLDOWN_DISABLE;g.intr_type=GPIO_INTR_DISABLE;
  if(gpio_config(&g)!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"BUSY GPIO configuration failed");return false;}
  busy_pin_configured_=true;
+
+ // Start the sole UART reader only after all hardware setup succeeds, but
+ // before the startup delay, reset command, or any query can be issued.
+ playback_event_queue_=xQueueCreate(kEventQueueDepth,sizeof(uint16_t));
+ uart_response_queue_=xQueueCreate(kResponseQueueDepth,sizeof(UartResponse));
+ if(playback_event_queue_==nullptr||uart_response_queue_==nullptr){
+  if(playback_event_queue_!=nullptr){vQueueDelete(playback_event_queue_);playback_event_queue_=nullptr;}
+  if(uart_response_queue_!=nullptr){vQueueDelete(uart_response_queue_);uart_response_queue_=nullptr;}
+  ESP_LOGE(TAG,"failed to create UART event/response queues");last_status_="failed";return false;
+ }
+ const BaseType_t rx_task_result=xTaskCreate(&DFPlayerController::UartRxTask,"dfp_uart_rx",3072,this,configMAX_PRIORITIES-2,&uart_rx_task_);
+ if(rx_task_result!=pdPASS){
+  uart_rx_task_=nullptr;vQueueDelete(playback_event_queue_);vQueueDelete(uart_response_queue_);
+  playback_event_queue_=nullptr;uart_response_queue_=nullptr;
+  ESP_LOGE(TAG,"failed to create the sole UART RX task");last_status_="failed";return false;
+ }
+ ESP_LOGI(TAG,"single UART RX task started before reset/query; event queue=%u response queue=%u",(unsigned)kEventQueueDepth,(unsigned)kResponseQueueDepth);
  Settings s("dfplayer", false);
  volume_=static_cast<int>(std::clamp<int32_t>(s.GetInt("volume",15),0,30));
 
