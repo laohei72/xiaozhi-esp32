@@ -6,8 +6,8 @@
 #include <string>
 #include <mutex>
 #include <atomic>
-#include <freertos/queue.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 #include <freertos/task.h>
 
 #include <driver/gpio.h>
