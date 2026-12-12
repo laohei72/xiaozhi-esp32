@@ -457,9 +457,19 @@ bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10
    return true;
   }
 
-  ESP_LOGW(TAG,"RX query 0x%02X discarded invalid 10-byte frame:",cmd);
+  ESP_LOGW(TAG,"RX query 0x%02X discarded invalid 10-byte frame; resynchronizing:",cmd);
   ESP_LOG_BUFFER_HEX(TAG,frame.data(),frame.size());
-  used=0;
+  // Preserve a possible frame header inside the invalid candidate.
+  size_t restart=1;
+  while(restart<kFrameSize && frame[restart]!=kStart) ++restart;
+  if(restart<kFrameSize){
+   used=kFrameSize-restart;
+   std::move(frame.begin()+restart,frame.end(),frame.begin());
+   ESP_LOGW(TAG,"RX query 0x%02X resync retained %u byte(s) from nested frame header",
+            cmd,(unsigned)used);
+  }else{
+   used=0;
+  }
  }
  ESP_LOGW(TAG,"RX query 0x%02X timeout after %u ms; received %u byte(s)",
           cmd,(unsigned)timeout,(unsigned)raw_used);
@@ -523,6 +533,9 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|track);
  ESP_LOGI(TAG,"play folder=%02u track=%03u using command 0x0F parameter=0x%04X",folder,track,parameter);
+ // Clear stale decoder state before selecting a new folder track.
+ if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"切换曲目前停止命令发送失败","local_player_command_failed");
+ vTaskDelay(pdMS_TO_TICKS(200));
  if(!SendCommandLocked(0x0F,parameter))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
  current_folder_=folder;current_track_=track;playback_state_=1;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
@@ -551,6 +564,10 @@ std::string DFPlayerController::PlayFolderAll(uint8_t folder){
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|1);
  ESP_LOGI(TAG,"play all folder tracks in order: folder=%02u count=%u; starting track 001",
           folder,track_count);
+ // Clear stale decoder state before starting a new folder sequence.
+ if(!SendCommandLocked(0x16,0))
+  return ResultLocked("failed",false,"连续播放启动前停止命令发送失败","local_player_command_failed");
+ vTaskDelay(pdMS_TO_TICKS(200));
  if(!SendCommandLocked(0x0F,parameter))
   return ResultLocked("failed",false,"文件夹顺序播放启动命令发送失败","local_player_command_failed");
 
