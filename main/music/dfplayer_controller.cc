@@ -337,7 +337,8 @@ void DFPlayerController::MonitorPlayback() {
   if(folder_sequence_active_)folder_stopped_confirmations_=0;
   ++consecutive_status_query_failures_;
   ESP_LOGW(TAG,"playback monitor: 0x42 query failed (%u/3)",consecutive_status_query_failures_);
-  if(consecutive_status_query_failures_>=3)RecoverModuleLocked();return;
+  if(consecutive_status_query_failures_>=3) { RecoverModuleLocked(); }
+  return;
  }
  const uint8_t device=static_cast<uint8_t>(raw_state>>8),state=static_cast<uint8_t>(raw_state&0xFF);
  if(device!=0x02||state>2){
@@ -345,7 +346,8 @@ void DFPlayerController::MonitorPlayback() {
   if(folder_sequence_active_)folder_stopped_confirmations_=0;
   ++consecutive_status_query_failures_;
   ESP_LOGW(TAG,"playback monitor: invalid 0x42 report=0x%04X (%u/3)",raw_state,consecutive_status_query_failures_);
-  if(consecutive_status_query_failures_>=3)RecoverModuleLocked();return;
+  if(consecutive_status_query_failures_>=3) { RecoverModuleLocked(); }
+  return;
  }
  consecutive_status_query_failures_=0;player_reported_state_=state;player_state_valid_=true;
  // No reliable evidence of audible output has been validated on this unit.
@@ -889,7 +891,7 @@ std::string DFPlayerController::Status(){
  const int64_t elapsed_ms=playback_elapsed_ms_+(playback_segment_active_?std::max<int64_t>(0,now_ms-playback_segment_start_ms_):0);
  const int remaining=std::max<int>(0,static_cast<int>(repeat_count_)-static_cast<int>(completed_play_count_));
  const int current_repeat=(state==1||state==2)?std::min<int>(repeat_count_,completed_play_count_+1):completed_play_count_;
- char b[1600];
+ static char b[1600];  // Status() is mutex-serialized; keep the large JSON buffer off the task stack.
  std::snprintf(b,sizeof(b),
   "{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_present\":true,\"tf_file_count\":%u,\"player_state\":%u,\"player_state_label\":\"%s\",\"player_reported_state\":\"%s\",\"player_state_valid\":true,\"module_reports_playing\":%s,\"playback_confirmed\":false,\"playback_confirmation\":\"unknown\",\"is_playing\":null,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"current_folder\":%d,\"target_track\":%d,\"target_track_valid\":%s,\"track_identity_confirmed\":false,\"current_folder_track\":%d,\"current_tf_track_index\":%u,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\"}",
   file_count,state,label,reported,state==1?"true":"false",FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",
