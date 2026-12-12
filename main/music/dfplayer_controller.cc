@@ -333,13 +333,17 @@ void DFPlayerController::MonitorPlayback() {
   }
  }
  if(!status_query_ok){
-  player_state_valid_=false;++consecutive_status_query_failures_;
+  player_state_valid_=false;
+  if(folder_sequence_active_)folder_stopped_confirmations_=0;
+  ++consecutive_status_query_failures_;
   ESP_LOGW(TAG,"playback monitor: 0x42 query failed (%u/3)",consecutive_status_query_failures_);
   if(consecutive_status_query_failures_>=3)RecoverModuleLocked();return;
  }
  const uint8_t device=static_cast<uint8_t>(raw_state>>8),state=static_cast<uint8_t>(raw_state&0xFF);
  if(device!=0x02||state>2){
-  player_state_valid_=false;++consecutive_status_query_failures_;
+  player_state_valid_=false;
+  if(folder_sequence_active_)folder_stopped_confirmations_=0;
+  ++consecutive_status_query_failures_;
   ESP_LOGW(TAG,"playback monitor: invalid 0x42 report=0x%04X (%u/3)",raw_state,consecutive_status_query_failures_);
   if(consecutive_status_query_failures_>=3)RecoverModuleLocked();return;
  }
@@ -353,7 +357,11 @@ void DFPlayerController::MonitorPlayback() {
   if(folder_sequence_active_)folder_stopped_confirmations_=0;
   return;
  }
- if(state==2){FreezePlaybackTimerLocked(now_ms);return;}
+ if(state==2){
+  if(folder_sequence_active_)folder_stopped_confirmations_=0;
+  FreezePlaybackTimerLocked(now_ms);
+  return;
+ }
  if(!playback_seen_playing_)return;
  FreezePlaybackTimerLocked(now_ms);
  if(folder_sequence_active_){
