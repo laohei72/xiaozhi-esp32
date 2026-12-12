@@ -1,6 +1,8 @@
 #include "dfplayer_controller.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstring>
 #include <chrono>
 #include <cstdio>
 #include <esp_err.h>
@@ -15,6 +17,7 @@ namespace {
 constexpr uart_port_t kUart=UART_NUM_2;
 constexpr gpio_num_t kTx=GPIO_NUM_17, kRx=GPIO_NUM_14, kBusy=GPIO_NUM_38;
 constexpr uint32_t kLockMs=250, kResponseMs=1000;
+constexpr UBaseType_t kEventQueueDepth=16, kResponseQueueDepth=24;
 constexpr uint8_t kStart=0x7E,kVersion=0xFF,kLength=0x06,kEnd=0xEF;
 const char* BusyStateName(int level) {
  if (level < 0) return "unknown";
@@ -45,9 +48,15 @@ bool DFPlayerController::Initialize(){
  if(e!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"uart config: %s",esp_err_to_name(e));return false;}
  e=uart_set_pin(kUart,kTx,kRx,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE);
  if(e!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"uart set pin: %s",esp_err_to_name(e));return false;}
- e=uart_driver_install(kUart,1024,0,0,nullptr,0);
+ e=uart_driver_install(kUart,2048,0,0,nullptr,0);
  if(e!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"uart driver install: %s",esp_err_to_name(e));return false;}
  if(uart_flush_input(kUart)!=ESP_OK)ESP_LOGW(TAG,"Initial UART RX buffer flush failed");
+ playback_event_queue_=xQueueCreate(kEventQueueDepth,sizeof(uint16_t));
+ uart_response_queue_=xQueueCreate(kResponseQueueDepth,sizeof(UartResponse));
+ if(playback_event_queue_==nullptr||uart_response_queue_==nullptr){ESP_LOGE(TAG,"failed to create UART event/response queues");last_status_="failed";return false;}
+ const BaseType_t rx_task_result=xTaskCreate(&DFPlayerController::UartRxTask,"dfp_uart_rx",3072,this,configMAX_PRIORITIES-2,&uart_rx_task_);
+ if(rx_task_result!=pdPASS){uart_rx_task_=nullptr;ESP_LOGE(TAG,"failed to create the sole UART RX task");last_status_="failed";return false;}
+ ESP_LOGI(TAG,"single UART RX task started before reset/query; event queue=%u response queue=%u",(unsigned)kEventQueueDepth,(unsigned)kResponseQueueDepth);
  gpio_config_t g={};g.pin_bit_mask=1ULL<<kBusy;g.mode=GPIO_MODE_INPUT;
  g.pull_up_en=GPIO_PULLUP_ENABLE;g.pull_down_en=GPIO_PULLDOWN_DISABLE;g.intr_type=GPIO_INTR_DISABLE;
  if(gpio_config(&g)!=ESP_OK){last_status_="failed";ESP_LOGE(TAG,"BUSY GPIO configuration failed");return false;}
@@ -69,14 +78,8 @@ bool DFPlayerController::Initialize(){
   ESP_LOGI(TAG,"round %d: sending reset 0x0C, feedback=0",round);
   if(!SendCommandLocked(0x0C,0,false)){ESP_LOGE(TAG,"round %d: reset TX failed",round);return false;}
   ESP_LOGI(TAG,"round %d: reset sent; waiting 1500 ms for restart",round);
-  std::array<uint8_t,64> raw{};size_t used=0;
-  TickType_t start=xTaskGetTickCount(),limit=pdMS_TO_TICKS(1500);
-  while(xTaskGetTickCount()-start<limit){
-   uint8_t byte=0;
-   if(uart_read_bytes(kUart,&byte,1,pdMS_TO_TICKS(20))==1&&used<raw.size())raw[used++]=byte;
-  }
-  if(used){ESP_LOGI(TAG,"round %d: %u unsolicited UART byte(s) during reset wait:",round,(unsigned)used);ESP_LOG_BUFFER_HEX(TAG,raw.data(),used);}
-  else ESP_LOGI(TAG,"round %d: no unsolicited UART bytes during reset wait",round);
+  vTaskDelay(pdMS_TO_TICKS(1500));
+  ESP_LOGI(TAG,"round %d: reset wait complete; RX totals valid=%u invalid=%u events=%u event_drops=%u response_drops=%u",round,(unsigned)rx_valid_frames_.load(),(unsigned)rx_invalid_frames_.load(),(unsigned)rx_event_frames_.load(),(unsigned)rx_event_queue_drops_.load(),(unsigned)rx_response_queue_drops_.load());
   ESP_LOGI(TAG,"round %d: BUSY level after reset=%d",round,busy_pin_configured_?gpio_get_level(kBusy):-1);
   return true;
  };
@@ -184,6 +187,16 @@ bool DFPlayerController::EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& 
  if (count > 0) folder_track_cache_[folder] = count;
  return true;
 }
+void DFPlayerController::DrainPlaybackEventsLocked() {
+ if(playback_event_queue_==nullptr)return;
+ uint16_t track=0;
+ while(xQueueReceive(playback_event_queue_,&track,0)==pdTRUE){
+  if(!folder_sequence_active_||!playback_seen_playing_){ESP_LOGW(TAG,"0x3D event ignored: no confirmed active folder sequence (event_track=%u)",track);continue;}
+  if(track!=0&&track!=static_cast<uint16_t>(current_track_)){ESP_LOGW(TAG,"0x3D event ignored: event track=%u does not match current folder=%02d track=%03d",track,current_folder_,current_track_);continue;}
+  playback_finished_event_pending_=true;playback_finished_event_track_=track;
+  ESP_LOGW(TAG,"0x3D event accepted into playback state machine: folder=%02d track=%03d",current_folder_,current_track_);
+ }
+}
 void DFPlayerController::PlaybackMonitorTask(void* context) {
  auto* self = static_cast<DFPlayerController*>(context);
  for (;;) { self->MonitorPlayback(); vTaskDelay(pdMS_TO_TICKS(1000)); }
@@ -194,7 +207,6 @@ bool DFPlayerController::RecoverModuleLocked() {
  playback_finished_event_track_=0;
  if(!SendCommandLocked(0x0C,0,false)){ ESP_LOGE(TAG,"DFPlayer recovery failed: reset TX"); return false; }
  vTaskDelay(pdMS_TO_TICKS(1500));
- if(uart_flush_input(kUart)!=ESP_OK) ESP_LOGW(TAG,"DFPlayer recovery: UART RX flush failed");
  if(!SendCommandLocked(0x09,0x0002,false)){ ESP_LOGE(TAG,"DFPlayer recovery failed: TF select TX"); return false; }
  vTaskDelay(pdMS_TO_TICKS(200));
  if(!SendCommandLocked(0x06,static_cast<uint16_t>(volume_),false)){ ESP_LOGE(TAG,"DFPlayer recovery failed: volume TX"); return false; }
@@ -222,6 +234,7 @@ void DFPlayerController::MonitorPlayback() {
  // 0x0201=playing, 0x0202=paused, 0x0200=stopped.
  uint16_t raw_state = 0;
  const bool status_query_ok = QueryLocked(0x42, raw_state);
+ DrainPlaybackEventsLocked();
 
  // A valid 0x3D event is a stronger end-of-track signal than 0x42 on
  // compatible modules that keep reporting 0x0201 after audio has ended.
@@ -406,137 +419,66 @@ bool DFPlayerController::SendCommandLocked(uint8_t cmd,uint16_t p,bool feedback)
  if(tx_wait!=ESP_OK){ESP_LOGW(TAG,"uart_wait_tx_done: %s",esp_err_to_name(tx_wait));}
  last_status_="sent";last_confirmed_=false;return true;
 }
-bool DFPlayerController::ReadFrameLocked(uint8_t cmd,const std::array<uint8_t,10>& transmitted_frame,uint16_t& value,uint32_t timeout,bool* folder_not_found){
- // DFPlayer replies use a fixed 10-byte frame. Read byte-by-byte so fragmented
- // UART deliveries are assembled independently of driver packet boundaries.
- constexpr size_t kFrameSize=10;
- constexpr uint32_t kInterByteTimeoutMs=50;
- std::array<uint8_t,kFrameSize> frame{};
- std::array<uint8_t,1024> raw{};
- size_t used=0,raw_used=0;
- TickType_t start=xTaskGetTickCount(),last_byte=0,limit=pdMS_TO_TICKS(timeout);
- const TickType_t inter_byte_limit=pdMS_TO_TICKS(kInterByteTimeoutMs);
- while(xTaskGetTickCount()-start<limit){
-  uint8_t byte=0;
-  if(uart_read_bytes(kUart,&byte,1,pdMS_TO_TICKS(20))!=1)continue;
-  const TickType_t now=xTaskGetTickCount();
-  if(raw_used<raw.size())raw[raw_used++]=byte;
-
-  // Discard an incomplete frame after an inter-byte gap, then reconsider
-  // the current byte as a possible new frame header.
-  if(used>0&&now-last_byte>inter_byte_limit)used=0;
-  last_byte=now;
-
-  if(used==0){
-   if(byte==kStart)frame[used++]=byte;
-   continue;
-  }
-
-  frame[used++]=byte;
-  if(used==2&&frame[1]!=kVersion){
-   used=(byte==kStart)?1:0;
-   if(used==1)frame[0]=byte;
-   continue;
-  }
-  if(used==3&&frame[2]!=kLength){
-   used=(byte==kStart)?1:0;
-   if(used==1)frame[0]=byte;
-   continue;
-  }
-  if(used!=kFrameSize)continue;
-
-  const uint16_t expected_sum=static_cast<uint16_t>(
-      0U-(frame[1]+frame[2]+frame[3]+frame[4]+frame[5]+frame[6]));
-  const bool valid=frame[0]==kStart&&frame[1]==kVersion&&
-      frame[2]==kLength&&frame[9]==kEnd&&
-      frame[7]==static_cast<uint8_t>(expected_sum>>8)&&
-      frame[8]==static_cast<uint8_t>(expected_sum&0xFF);
-  if(valid){
-   // 0x41 is the module's generic ACK, not the requested query result.
-   if(frame[3]==0x41){
-    ESP_LOGI(TAG,"RX query 0x%02X: generic ACK 0x41 ignored; waiting for query result",cmd);
-    used=0;
+void DFPlayerController::UartRxTask(void* context) {
+ auto* self=static_cast<DFPlayerController*>(context); self->UartRxLoop(); vTaskDelete(nullptr);
+}
+void DFPlayerController::UartRxLoop() {
+ std::array<uint8_t,10> frame{}; size_t used=0; std::array<uint8_t,64> input{};
+ for(;;) {
+  const int count=uart_read_bytes(kUart,input.data(),input.size(),pdMS_TO_TICKS(20));
+  if(count<=0) continue;
+  for(int i=0;i<count;++i) {
+   const uint8_t byte=input[static_cast<size_t>(i)];
+   if(used==0){if(byte==kStart)frame[used++]=byte;continue;}
+   frame[used++]=byte;
+   if(used==2&&frame[1]!=kVersion){used=(byte==kStart)?1:0;if(used)frame[0]=byte;continue;}
+   if(used==3&&frame[2]!=kLength){used=(byte==kStart)?1:0;if(used)frame[0]=byte;continue;}
+   if(used<frame.size())continue;
+   const uint16_t sum=static_cast<uint16_t>(0U-(frame[1]+frame[2]+frame[3]+frame[4]+frame[5]+frame[6]));
+   const bool valid=frame[0]==kStart&&frame[1]==kVersion&&frame[2]==kLength&&frame[9]==kEnd&&frame[7]==static_cast<uint8_t>(sum>>8)&&frame[8]==static_cast<uint8_t>(sum&0xFF);
+   if(!valid){
+    ++rx_invalid_frames_;size_t restart=1;while(restart<frame.size()&&frame[restart]!=kStart)++restart;
+    if(restart<frame.size()){used=frame.size()-restart;std::memmove(frame.data(),frame.data()+restart,used);}else used=0;
     continue;
    }
-   // 0x3D is an unsolicited "track finished" event on DFPlayer-compatible
-   // modules. Preserve and report it while waiting for any query response.
-   // The parameter bytes identify the track number reported by the module.
+   ++rx_valid_frames_;
    if(frame[3]==0x3D){
-    const uint16_t finished_track=static_cast<uint16_t>(
-        (static_cast<uint16_t>(frame[5])<<8)|frame[6]);
-    ESP_LOGW(TAG,"PLAYBACK FINISHED event received, track=%u; valid 0x3D frame:",
-             finished_track);
-    ESP_LOG_BUFFER_HEX(TAG,frame.data(),frame.size());
-    if(folder_sequence_active_ && playback_seen_playing_){
-     playback_finished_event_pending_=true;
-     playback_finished_event_track_=finished_track;
-     ESP_LOGW(TAG,"0x3D event queued for active folder sequence: folder=%02d current_track=%03d",
-              current_folder_,current_track_);
+    const uint16_t track=static_cast<uint16_t>((static_cast<uint16_t>(frame[5])<<8)|frame[6]);++rx_event_frames_;
+    if(playback_event_queue_==nullptr||xQueueSend(playback_event_queue_,&track,0)!=pdTRUE){
+     ++rx_event_queue_drops_;ESP_LOGW(TAG,"RX 0x3D event queue full; dropped track=%u (total drops=%u)",track,(unsigned)rx_event_queue_drops_.load());
+    }else{ESP_LOGW(TAG,"RX valid 0x3D PLAYBACK FINISHED event, track=%u",track);ESP_LOG_BUFFER_HEX(TAG,frame.data(),frame.size());}
+   }else{
+    UartResponse response{};std::copy(frame.begin(),frame.end(),response.frame.begin());
+    if(uart_response_queue_==nullptr||xQueueSend(uart_response_queue_,&response,0)!=pdTRUE){
+     ++rx_response_queue_drops_;ESP_LOGW(TAG,"UART response queue full; dropped command=0x%02X total drops=%u",frame[3],(unsigned)rx_response_queue_drops_.load());
     }
-    used=0;
-    continue;
    }
-   const bool expected_response=frame[3]==cmd;
-   const bool folder_error_response=(cmd==0x4E&&frame[3]==0x40);
-   if(!expected_response&&!folder_error_response){
-    ESP_LOGW(TAG,"RX query 0x%02X: unrelated valid response command=0x%02X ignored",cmd,frame[3]);
-    used=0;
-    continue;
-   }
-   // Some UART paths expose the transmitted bytes on RX. An exact byte-for-byte
-   // copy of this query is a TX echo, not proof that the DFPlayer answered.
-   if(expected_response&&std::equal(frame.begin(),frame.end(),transmitted_frame.begin())){
-    ESP_LOGW(TAG,"WARNING! TX echo received, check wiring or uart_set_pin! (query=0x%02X); discarding echo and waiting for module response",cmd);
-    used=0;
-    continue;
-   }
-   value=static_cast<uint16_t>((static_cast<uint16_t>(frame[5])<<8)|frame[6]);
-   if(folder_error_response){
-    ESP_LOGW(TAG,"RX folder-count query 0x4E error response 0x40, error_code=0x%04X",value);
-    if(value==0x0006&&folder_not_found)*folder_not_found=true;
-    if(raw_used)ESP_LOG_BUFFER_HEX(TAG,raw.data(),raw_used);
-    return false;
-   }
-   ESP_LOGI(TAG,"RX query 0x%02X valid 10-byte response value=%u; raw bytes=%u",
-            cmd,value,(unsigned)raw_used);
-   if(raw_used)ESP_LOG_BUFFER_HEX(TAG,raw.data(),raw_used);
-   return true;
-  }
-
-  ESP_LOGW(TAG,"RX query 0x%02X discarded invalid 10-byte frame; resynchronizing:",cmd);
-  ESP_LOG_BUFFER_HEX(TAG,frame.data(),frame.size());
-  // Preserve a possible frame header inside the invalid candidate.
-  size_t restart=1;
-  while(restart<kFrameSize && frame[restart]!=kStart) ++restart;
-  if(restart<kFrameSize){
-   used=kFrameSize-restart;
-   std::move(frame.begin()+restart,frame.end(),frame.begin());
-   ESP_LOGW(TAG,"RX query 0x%02X resync retained %u byte(s) from nested frame header",
-            cmd,(unsigned)used);
-  }else{
    used=0;
   }
  }
- ESP_LOGW(TAG,"RX query 0x%02X timeout after %u ms; received %u byte(s)",
-          cmd,(unsigned)timeout,(unsigned)raw_used);
- if(raw_used)ESP_LOG_BUFFER_HEX(TAG,raw.data(),raw_used);
- else ESP_LOGW(TAG,"RX query 0x%02X: no UART bytes received",cmd);
- return false;
 }
-bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parameter,bool* folder_not_found){
- constexpr uint8_t feedback=1;
- const uint16_t sum=static_cast<uint16_t>(0U-(kVersion+kLength+cmd+feedback+
-     static_cast<uint8_t>(parameter>>8)+static_cast<uint8_t>(parameter&0xFF)));
- const std::array<uint8_t,10> transmitted_frame={
-     kStart,kVersion,kLength,cmd,feedback,
-     static_cast<uint8_t>(parameter>>8),static_cast<uint8_t>(parameter&0xFF),
-     static_cast<uint8_t>(sum>>8),static_cast<uint8_t>(sum&0xFF),kEnd};
- // Do not flush RX here: asynchronous 0x3D track-finished events may arrive
- // between queries. ReadFrameLocked() will consume and log them before the
- // matching query response.
+bool DFPlayerController::QueryLocked(uint8_t cmd,uint16_t& value,uint16_t parameter,bool* folder_not_found) {
+ if(uart_response_queue_==nullptr||uart_rx_task_==nullptr){ESP_LOGE(TAG,"query 0x%02X refused: UART RX task/response queue is not ready",cmd);return false;}
+ UartResponse stale{};unsigned stale_count=0;
+ while(xQueueReceive(uart_response_queue_,&stale,0)==pdTRUE)++stale_count;
+ if(stale_count)ESP_LOGW(TAG,"query 0x%02X discarded %u stale queued response(s)",cmd,stale_count);
  ESP_LOGI(TAG,"TX query 0x%02X feedback=1, timeout=%u ms",cmd,(unsigned)kResponseMs);
  if(!SendCommandLocked(cmd,parameter,true)){ESP_LOGE(TAG,"TX query 0x%02X failed",cmd);return false;}
- return ReadFrameLocked(cmd,transmitted_frame,value,kResponseMs,folder_not_found);
+ const int64_t deadline=esp_timer_get_time()+static_cast<int64_t>(kResponseMs)*1000;
+ while(esp_timer_get_time()<deadline){
+  const int64_t remaining=deadline-esp_timer_get_time();
+  const TickType_t ticks=std::max<TickType_t>(1,pdMS_TO_TICKS(static_cast<uint32_t>((remaining+999)/1000)));
+  UartResponse response{};if(xQueueReceive(uart_response_queue_,&response,ticks)!=pdTRUE)break;
+  const auto& frame=response.frame;const uint8_t response_command=frame[3];
+  if(response_command==0x41){ESP_LOGI(TAG,"RX query 0x%02X: generic ACK 0x41; waiting for query result",cmd);continue;}
+  const bool expected=response_command==cmd,folder_error=cmd==0x4E&&response_command==0x40;
+  if(!expected&&!folder_error){ESP_LOGW(TAG,"RX query 0x%02X ignored unrelated response command=0x%02X",cmd,response_command);continue;}
+  const uint16_t result=static_cast<uint16_t>((static_cast<uint16_t>(frame[5])<<8)|frame[6]);
+  if(folder_error){ESP_LOGW(TAG,"RX folder-count query 0x4E error response=0x%04X",result);if(result==0x0006&&folder_not_found)*folder_not_found=true;return false;}
+  value=result;ESP_LOGI(TAG,"RX query 0x%02X matched response value=0x%04X (%u)",cmd,value,value);return true;
+ }
+ ESP_LOGW(TAG,"RX query 0x%02X timeout after %u ms; valid=%u invalid=%u events=%u event_drops=%u response_drops=%u",cmd,(unsigned)kResponseMs,(unsigned)rx_valid_frames_.load(),(unsigned)rx_invalid_frames_.load(),(unsigned)rx_event_frames_.load(),(unsigned)rx_event_queue_drops_.load(),(unsigned)rx_response_queue_drops_.load());
+ return false;
 }
 int DFPlayerController::CheckCardLocked(){
  // 0x3F is an unsolicited power-on device bitmask, not a query command.
@@ -842,6 +784,7 @@ std::string DFPlayerController::Status(){
  int busy=busy_pin_configured_?gpio_get_level(kBusy):-1;
  ESP_LOGI(TAG,"status request: BUSY=%s (active-low convention)",BusyStateName(busy));
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ ESP_LOGI(TAG,"UART RX stats: valid=%u invalid=%u finish_events=%u event_queue_drops=%u response_queue_drops=%u",(unsigned)rx_valid_frames_.load(),(unsigned)rx_invalid_frames_.load(),(unsigned)rx_event_frames_.load(),(unsigned)rx_event_queue_drops_.load(),(unsigned)rx_response_queue_drops_.load());
  if(sleeping_){char sleeping[192];std::snprintf(sleeping,sizeof(sleeping),"{\"status\":\"sleep_command_sent\",\"confirmed\":false,\"initialized\":true,\"sleeping\":true,\"busy_state\":\"%s\",\"message\":\"已发送休眠命令；请以电流表判断实际功耗变化\"}",BusyStateName(busy));return sleeping;}
  uint16_t file_count=0,raw_state=0,tf_current_track=0;
  if(!QueryLocked(0x48,file_count)){last_status_="timeout";last_confirmed_=false;char timeout[256];std::snprintf(timeout,sizeof(timeout),"{\"status\":\"timeout\",\"confirmed\":false,\"busy_state\":\"%s\",\"code\":\"local_player_command_timeout\",\"message\":\"查询TF卡歌曲数量超时\"}",BusyStateName(busy));return timeout;}

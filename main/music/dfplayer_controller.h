@@ -5,6 +5,8 @@
 #include <array>
 #include <string>
 #include <mutex>
+#include <atomic>
+#include <freertos/queue.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -37,7 +39,9 @@ private:
 
     bool SendCommandLocked(uint8_t command, uint16_t parameter, bool feedback = false);
     bool QueryLocked(uint8_t command, uint16_t& value, uint16_t parameter = 0, bool* folder_not_found = nullptr);
-    bool ReadFrameLocked(uint8_t expected_command, const std::array<uint8_t, 10>& transmitted_frame, uint16_t& value, uint32_t timeout_ms, bool* folder_not_found = nullptr);
+    static void UartRxTask(void* context);
+    void UartRxLoop();
+    void DrainPlaybackEventsLocked();
     int CheckCardLocked();
     std::string ResultLocked(const char* status, bool confirmed, const char* message,
                              const char* code = nullptr) const;
@@ -66,6 +70,15 @@ private:
     int current_track_ = 0;
     int current_folder_ = -1;  // -1=unknown after boot, 0=root directory, 1-99=numbered TF-card folder
     int playback_state_ = -1;  // 0=stopped, 1=playing, 2=paused, -1=unknown
+    struct UartResponse { std::array<uint8_t, 10> frame{}; };
+    QueueHandle_t playback_event_queue_ = nullptr;
+    QueueHandle_t uart_response_queue_ = nullptr;
+    TaskHandle_t uart_rx_task_ = nullptr;
+    std::atomic<uint32_t> rx_valid_frames_{0};
+    std::atomic<uint32_t> rx_invalid_frames_{0};
+    std::atomic<uint32_t> rx_event_frames_{0};
+    std::atomic<uint32_t> rx_event_queue_drops_{0};
+    std::atomic<uint32_t> rx_response_queue_drops_{0};
     TaskHandle_t playback_monitor_task_ = nullptr;
     bool playback_monitor_active_ = false;
     uint8_t repeat_count_ = 1;
