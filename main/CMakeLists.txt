@@ -11,6 +11,8 @@ set(SOURCES "audio/audio_codec.cc"
             "music/music_history_manager.cc"
             "music/music_library_client.cc"
             "music/music_tools.cc"
+            "music/music_index_manager.cc"
+            "music/music_index_http_server.cc"
             "music/dfplayer_controller.cc"
             "reminder/reminder_manager.cc"
             "reminder/reminder_storage.cc"
@@ -1236,6 +1238,7 @@ idf_component_register(SRCS ${SOURCES}
                         spi_flash
                         joltwallet__littlefs
                         esp_http_client
+                        esp_http_server
                         mbedtls
                         console
                         efuse
