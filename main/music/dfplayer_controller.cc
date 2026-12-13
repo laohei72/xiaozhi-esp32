@@ -224,7 +224,7 @@ bool DFPlayerController::EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& 
 bool DFPlayerController::SendFolderSequenceTrackAttemptLocked() {
  if(!folder_sequence_active_||folder_sequence_index_>=folder_sequence_track_count_)return false;
  if(folder_sequence_attempts_>=3){
-  CompleteFolderSequenceTrackLocked("three start attempts exhausted");
+  CompleteFolderSequenceTrackLocked("three start attempts exhausted",true);
   return false;
  }
  const uint8_t track=folder_sequence_tracks_[folder_sequence_index_];
@@ -236,7 +236,7 @@ bool DFPlayerController::SendFolderSequenceTrackAttemptLocked() {
   ESP_LOGW(TAG,"folder sequence TX attempt %u/3 failed for track=%03u",
            folder_sequence_attempts_,track);
   folder_sequence_start_deadline_ms_=esp_timer_get_time()/1000+500;
-  if(folder_sequence_attempts_>=3)CompleteFolderSequenceTrackLocked("three UART start transmissions failed");
+  if(folder_sequence_attempts_>=3)CompleteFolderSequenceTrackLocked("three UART start transmissions failed",true);
   return false;
  }
  current_track_=track;target_track_valid_=true;
@@ -248,10 +248,11 @@ bool DFPlayerController::SendFolderSequenceTrackAttemptLocked() {
           current_folder_,current_track_);
  return true;
 }
-void DFPlayerController::CompleteFolderSequenceTrackLocked(const char* reason) {
+void DFPlayerController::CompleteFolderSequenceTrackLocked(const char* reason,bool skipped) {
  if(!folder_sequence_active_)return;
  const uint8_t completed_track=folder_sequence_tracks_[folder_sequence_index_];
  ++folder_sequence_completed_;
+ if(skipped)++folder_sequence_skipped_;
  ++folder_sequence_index_;
  folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;
  playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;
@@ -268,7 +269,7 @@ void DFPlayerController::CompleteFolderSequenceTrackLocked(const char* reason) {
  }
  // Some module revisions need a volume query before the next play command.
  // A failed workaround query is logged but must not terminate the user queue.
- if(!PrepareControlAfterPlaybackEndLocked())
+ if(!skipped&&!PrepareControlAfterPlaybackEndLocked())
   ESP_LOGW(TAG,"folder sequence continuing despite unavailable post-track 0x43 workaround query");
  SendFolderSequenceTrackAttemptLocked();
 }
@@ -600,7 +601,7 @@ std::string DFPlayerController::PlayFolderSequence(uint8_t folder,const std::vec
  folder_sequence_tracks_.fill(0);
  std::copy(tracks.begin(),tracks.end(),folder_sequence_tracks_.begin());
  folder_sequence_track_count_=static_cast<uint16_t>(tracks.size());
- folder_sequence_completed_=0;folder_sequence_index_=0;folder_sequence_attempts_=0;
+ folder_sequence_completed_=0;folder_sequence_skipped_=0;folder_sequence_index_=0;folder_sequence_attempts_=0;
  folder_sequence_start_deadline_ms_=0;folder_sequence_active_=true;
  folder_sequence_state_=FolderSequenceState::kStarting;sequence_fault_=false;
  current_folder_=folder;current_track_=tracks.front();target_track_valid_=true;
@@ -754,7 +755,7 @@ std::string DFPlayerController::Stop(){
  playback_monitor_active_=false;monitor_paused_=false;last_control_paused_=false;last_control_stopped_=true;
  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
  folder_sequence_active_=false;folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
- folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_sequence_tracks_.fill(0);
+ folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_sequence_skipped_=0;folder_sequence_tracks_.fill(0);
  folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;folder_stopped_confirmations_=0;
  playback_seen_playing_=false;ClearFolderSequenceEventsLocked();
  return ResultLocked("sent",false,"停止命令已发送，保留上一首曲目供再次继续");
@@ -832,7 +833,7 @@ std::string DFPlayerController::Sleep(){
  playback_monitor_active_=false;monitor_paused_=false;last_control_paused_=false;last_control_stopped_=true;
  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
  folder_sequence_active_=false;folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
- folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_stopped_confirmations_=0;
+ folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_sequence_skipped_=0;folder_stopped_confirmations_=0;
  playback_seen_playing_=false;ClearFolderSequenceEventsLocked();
  if(!SendCommandLocked(0x0A,0))return ResultLocked("failed",false,"DFPlayer休眠命令发送失败","local_player_command_failed");
  sleeping_=true;
@@ -877,7 +878,7 @@ std::string DFPlayerController::Status(){
   state, label, reported, player_state_valid_?"true":"false",state==1?"true":"false",
   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",
   current_folder_,current_track_,target_track_valid_?"true":"false",current_folder_>0?current_track_:0,
-  folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,folder_sequence_index_,folder_sequence_attempts_,BusyStateName(busy),
+  folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,folder_sequence_skipped_,folder_sequence_index_,folder_sequence_attempts_,BusyStateName(busy),
   static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
  return b;
 }
