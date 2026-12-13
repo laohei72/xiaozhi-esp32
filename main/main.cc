@@ -9,6 +9,8 @@
 
 #include "application.h"
 #include "reminder/reminder_storage.h"
+#include "music/music_index_manager.h"
+#include "music/music_index_http_server.h"
 #include "tts_console.h"
 
 #define TAG "main"
@@ -27,6 +29,13 @@ extern "C" void app_main(void)
     // Mount reminder storage before Application restores reminder tasks.
     if (!ReminderStorage::Initialize()) {
         ESP_LOGW(TAG, "Reminder LittleFS unavailable; legacy NVS data will be preserved");
+    } else {
+        if (!MusicIndexManager::Initialize()) {
+            ESP_LOGW(TAG, "TF-card song index storage is unavailable");
+        }
+        if (!MusicIndexHttpServer::Start()) {
+            ESP_LOGW(TAG, "TF-card song index upload server did not start");
+        }
     }
 
     // Initialize and run the application
