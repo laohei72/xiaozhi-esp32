@@ -171,7 +171,7 @@ def main() -> int:
     parser.add_argument(
         "--root",
         type=Path,
-        default=Path(r"E:\\"),
+        default=Path("E:/"),
         help=r"音乐根目录，默认 E:\ ",
     )
     parser.add_argument(
