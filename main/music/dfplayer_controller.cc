@@ -335,21 +335,33 @@ void DFPlayerController::MonitorPlayback() {
  if(!status_query_ok){
   player_state_valid_=false;
   if(folder_sequence_active_)folder_stopped_confirmations_=0;
-  ++consecutive_status_query_failures_;
-  ESP_LOGW(TAG,"playback monitor: 0x42 query failed (%u/3)",consecutive_status_query_failures_);
-  if(consecutive_status_query_failures_>=3) { RecoverModuleLocked(); }
+  if(consecutive_status_query_failures_<255)++consecutive_status_query_failures_;
+  ESP_LOGW(TAG,"playback monitor: 0x42 query failed (%u consecutive); keeping playback intact and continuing monitor",
+           consecutive_status_query_failures_);
+  // A status-query failure is a monitoring fault, not proof that playback
+  // failed. Do not reset the DFPlayer or cancel the current track here.
   return;
  }
  const uint8_t device=static_cast<uint8_t>(raw_state>>8),state=static_cast<uint8_t>(raw_state&0xFF);
  if(device!=0x02||state>2){
   player_state_valid_=false;
   if(folder_sequence_active_)folder_stopped_confirmations_=0;
-  ++consecutive_status_query_failures_;
-  ESP_LOGW(TAG,"playback monitor: invalid 0x42 report=0x%04X (%u/3)",raw_state,consecutive_status_query_failures_);
-  if(consecutive_status_query_failures_>=3) { RecoverModuleLocked(); }
+  if(consecutive_status_query_failures_<255)++consecutive_status_query_failures_;
+  ESP_LOGW(TAG,"playback monitor: invalid 0x42 report=0x%04X (%u consecutive); keeping playback intact",
+           raw_state,consecutive_status_query_failures_);
+  // Invalid telemetry must not trigger a destructive module reset either.
   return;
  }
- consecutive_status_query_failures_=0;player_reported_state_=state;player_state_valid_=true;
+ consecutive_status_query_failures_=0;
+ const int previous_reported_state=player_state_valid_?player_reported_state_:-1;
+ player_reported_state_=state;player_state_valid_=true;
+ static uint32_t monitor_samples=0;
+ ++monitor_samples;
+ if(previous_reported_state!=state||monitor_samples%5==0){
+  ESP_LOGI(TAG,"playback monitor: valid 0x42 response=0x%04X state=%u BUSY=%d samples=%u",
+           raw_state,state,busy_pin_configured_?gpio_get_level(kBusy):-1,
+           static_cast<unsigned>(monitor_samples));
+ }
  // No reliable evidence of audible output has been validated on this unit.
  playback_confirmed_=false;
  const int64_t now_ms=esp_timer_get_time()/1000;
