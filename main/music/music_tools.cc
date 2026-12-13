@@ -10,6 +10,7 @@
 #include "application.h"
 #include "cjson_utils.h"
 #include "dfplayer_controller.h"
+#include "music_index_manager.h"
 #include "mcp_server.h"
 
 namespace {
@@ -138,6 +139,24 @@ void RegisterMusicTools() {
             return ParseApplicationResult(success, result, error);
         });
 
+    static Property local_query("query", kPropertyTypeString, std::string());
+    local_query.SetMaxLength(128);
+    static Property local_offset("offset", kPropertyTypeInteger, 0, 0, 100000);
+    static Property local_limit("limit", kPropertyTypeInteger, 10, 1, 10);
+    mcp_server.AddTool(
+        "self.music.local_list",
+        "查询已经导入ESP32 LittleFS的DFPlayer TF卡歌曲名称索引。**这是TF卡本地曲库，不是电脑局域网网络音乐曲库。** 用户询问TF卡有哪些歌曲、按名称查找TF卡歌曲，或要求播放一首有名字的TF卡歌曲时，必须先调用本工具；不得用self.music.list代替。按歌名查找时将query设为用户说出的歌曲名称，本工具最多返回5个候选，匹配歌曲名称或目录名称；结合候选中的name、folder、track判断语音识别的同音字或小幅转写错误。若候选不唯一，先向用户确认，不得猜测。若用户要求列出曲库，query留空，每次最多返回10首；has_more=true时，下一次调用必须使用上次返回的next_offset，limit保持10，直到has_more=false。**严禁一次性请求或输出全部歌曲。** 找到目标后，调用self.music.local_control action=play_folder，folder使用候选的folder，value使用候选的track。索引尚未导入时，告知用户先通过电脑浏览器导入song_index.json。",
+        PropertyList({local_query, local_offset, local_limit}),
+        [](const PropertyList& properties) -> ToolResult {
+            std::string result;
+            std::string error;
+            const bool success = MusicIndexManager::List(
+                properties["query"].value<std::string>(),
+                properties["offset"].value<int>(),
+                properties["limit"].value<int>(), result, error);
+            return ParseApplicationResult(success, result, error);
+        });
+
     static Property local_action("action", kPropertyTypeString);
     local_action.SetMaxLength(24);
     static Property local_value("value", kPropertyTypeInteger, 1, 0, 3000);
@@ -147,7 +166,7 @@ void RegisterMusicTools() {
     static Property local_repeat_count("repeat_count", kPropertyTypeInteger, 1, 1, 99);
     mcp_server.AddTool(
         "self.music.local_control",
-        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、play_folder、play_folder_sequence、folder_count、folder_tracks、pause、resume、stop、next、previous、set_volume、sleep、wake。play 用于根目录，value 是曲目编号（1-3000）；play_folder 用于数字前缀目录，folder 是目录名前两位数字（01-99），value 是文件名前三位数字（001-255），例如 01_GUSHI/002-春晓.mp3 调用 action=play_folder、folder=1、value=2；play_folder_sequence 用于按用户指定顺序播放同一目录内1到20首曲目，folder 是目录编号，tracks 是按顺序排列的逗号分隔曲目编号（每首1-255），例如 tracks=2,3,5 表示先播002、再播003、最后播005；只允许使用用户明确指定或可靠目录信息确认的编号，不得猜测；每首曲目首次启动加最多两次重试，三次仍未启动则跳过并继续下一首；用户停止或提交新的播放请求会取消/替换整个队列；play 和 play_folder 可选 repeat_count（1-99，默认1），用于同一首歌完整播放指定次数，完成后自动停止；0x42返回值只代表DFPlayer报告的状态，不代表实际发声已确认；GPIO38原始电平仅作诊断，不作为播放或结束确认。播放时间仅为估算，不得用固定时长推断歌曲完成；folder_count 查询TF卡根目录下的文件夹总数；folder_tracks 查询 folder 指定目录内的曲目数量；next/previous 在文件夹模式下按当前目录曲目数量计算下一首/上一首，并通过0x0F重新指定播放；set_volume 时 value 是音量（0-30）；其他 action 忽略 value 和 folder。sleep 用于用户明确要求 DFPlayer 进入低功耗休眠：先停止TF卡播放，再发送0x0A休眠命令；该操作仅确认命令已发送，实际功耗变化以用户电流表读数为准。wake 发送0x0B唤醒命令，等待模块恢复并查询TF卡数量确认响应；唤醒后才能继续播放。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
+        "控制 ESP32 外接的 DFPlayer Mini 硬件 MP3 播放器。音乐文件必须来自插入 DFPlayer 的 TF 卡，并由 DFPlayer 的独立扬声器播放；这不是电脑局域网音乐服务器，也不是小智云端在线音乐。用户提到 TF 卡、插卡、DFPlayer、硬件 MP3、本机播放器或独立扬声器时，必须调用本工具，严禁调用 self.music.list、self.music.control 或云端音乐播放能力。支持 action：play、play_folder、play_folder_sequence、folder_count、folder_tracks、pause、resume、stop、next、previous、set_volume、sleep、wake。play 用于根目录，value 是曲目编号（1-3000）；play_folder 用于数字前缀目录，folder 是目录名前两位数字（01-99），value 是文件名前三位数字（001-255），例如 01-cijiumen/002-春晓.mp3 调用 action=play_folder、folder=1、value=2；play_folder_sequence 用于按用户指定顺序播放同一目录内1到20首曲目，folder 是目录编号，tracks 是按顺序排列的逗号分隔曲目编号（每首1-255），例如 tracks=2,3,5 表示先播002、再播003、最后播005；若用户提供歌曲名称，必须先调用 self.music.local_list 搜索歌曲并使用返回的准确 folder、track 编号，不得猜测；每首曲目首次启动加最多两次重试，三次仍未启动则跳过并继续下一首；用户停止或提交新的播放请求会取消/替换整个队列；play 和 play_folder 可选 repeat_count（1-99，默认1），用于同一首歌完整播放指定次数，完成后自动停止；0x42返回值只代表DFPlayer报告的状态，不代表实际发声已确认；GPIO38原始电平仅作诊断，不作为播放或结束确认。播放时间仅为估算，不得用固定时长推断歌曲完成；folder_count 查询TF卡根目录下的文件夹总数；folder_tracks 查询 folder 指定目录内的曲目数量；next/previous 在文件夹模式下按当前目录曲目数量计算下一首/上一首，并通过0x0F重新指定播放；set_volume 时 value 是音量（0-30）；其他 action 忽略 value 和 folder。sleep 用于用户明确要求 DFPlayer 进入低功耗休眠：先停止TF卡播放，再发送0x0A休眠命令；该操作仅确认命令已发送，实际功耗变化以用户电流表读数为准。wake 发送0x0B唤醒命令，等待模块恢复并查询TF卡数量确认响应；唤醒后才能继续播放。播放第 N 首歌时直接传入 N，不要查询网络曲库，也不要创建网络音乐播放计划。必须保留本次运行期间最后播放的曲目编号：pause 后 resume 使用 DFPlayer 恢复命令；stop 后用户说“继续播放”时，重新从上次曲目开始播放，不能擅自改成第一首。用户说“暂停”必须调用 pause；用户说“停止/彻底停止”必须调用 stop。成功响应可能只代表命令已发送，不代表歌曲已经播放完成。",
         PropertyList({local_action, local_value, local_folder, local_tracks, local_repeat_count}),
         [](const PropertyList& properties) -> ToolResult {
             const std::string action = properties["action"].value<std::string>();
