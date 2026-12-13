@@ -1774,6 +1774,35 @@ void Application::MusicFetchTest() {
     });
 }
 
+void Application::AdvanceMusicPlanAfterCurrentTrack(bool skipped) {
+    if (!music_plan_active_ || music_plan_tracks_.empty()) return;
+    if (skipped) {
+        ++music_plan_skipped_tracks_;
+        ESP_LOGW(TAG, "Skipping failed music track %s; skipped_total=%u",
+                 music_plan_tracks_[music_plan_index_].id.c_str(),
+                 static_cast<unsigned>(music_plan_skipped_tracks_));
+    }
+    music_plan_current_track_retries_ = 0;
+    ++music_plan_index_;
+    if (music_plan_index_ >= music_plan_tracks_.size()) {
+        music_plan_index_ = 0;
+        ++music_plan_completed_rounds_;
+        if (!music_plan_loop_ && music_plan_completed_rounds_ >= music_plan_repeat_count_) {
+            ESP_LOGI(TAG, "Music playback plan completed: skipped_tracks=%u",
+                     static_cast<unsigned>(music_plan_skipped_tracks_));
+            music_plan_active_ = false;
+            music_plan_tracks_.clear();
+            music_plan_index_ = 0;
+            music_plan_completed_rounds_ = 0;
+            music_plan_repeat_count_ = 1;
+            music_plan_loop_ = false;
+            pending_music_play_.reset();
+            return;
+        }
+    }
+    pending_music_play_ = music_plan_tracks_[music_plan_index_];
+}
+
 void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result,
                                               const MusicPlayer::Track& finished_track,
                                               int64_t finished_unix, uint64_t finished_monotonic_ms) {
@@ -1788,38 +1817,29 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
     music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
     ESP_LOGI(TAG, "Music session %lu finished: %s", static_cast<unsigned long>(session_id),
              MusicPlayer::GetResultName(result));
-    if (result == MusicPlayer::Result::kCompleted && music_plan_active_) {
-        ++music_plan_index_;
-        if (music_plan_index_ >= music_plan_tracks_.size()) {
-            music_plan_index_ = 0;
-            ++music_plan_completed_rounds_;
-            if (!music_plan_loop_ && music_plan_completed_rounds_ >= music_plan_repeat_count_) {
-                ESP_LOGI(TAG, "Music playback plan completed");
-                music_plan_active_ = false;
-                music_plan_tracks_.clear();
-                music_plan_completed_rounds_ = 0;
-                music_plan_repeat_count_ = 1;
-                music_plan_loop_ = false;
-                pending_music_play_.reset();
-            } else {
-                pending_music_play_ = music_plan_tracks_.front();
-            }
-        } else {
-            pending_music_play_ = music_plan_tracks_[music_plan_index_];
-        }
-    } else if ((result == MusicPlayer::Result::kHttpError ||
+
+    const bool belongs_to_active_plan =
+        music_plan_active_ && music_plan_index_ < music_plan_tracks_.size() &&
+        music_plan_tracks_[music_plan_index_].id == finished_track.id;
+    if (belongs_to_active_plan && result == MusicPlayer::Result::kCompleted) {
+        AdvanceMusicPlanAfterCurrentTrack(false);
+    } else if (belongs_to_active_plan &&
+               (result == MusicPlayer::Result::kHttpError ||
                 result == MusicPlayer::Result::kInvalidResponse ||
                 result == MusicPlayer::Result::kAudioError ||
-                result == MusicPlayer::Result::kTaskCreateFailed) && music_plan_active_) {
-        ESP_LOGE(TAG, "Music playback plan aborted after track failure");
-        music_plan_active_ = false;
-        music_plan_tracks_.clear();
-        music_plan_index_ = 0;
-        music_plan_completed_rounds_ = 0;
-        music_plan_repeat_count_ = 1;
-        music_plan_loop_ = false;
-        pending_music_play_.reset();
+                result == MusicPlayer::Result::kTaskCreateFailed)) {
+        if (music_plan_current_track_retries_ < 2) {
+            ++music_plan_current_track_retries_;
+            pending_music_play_ = finished_track;
+            ESP_LOGW(TAG, "Music track %s failed; retry %d/2, keeping the playlist active",
+                     finished_track.id.c_str(), music_plan_current_track_retries_);
+        } else {
+            ESP_LOGE(TAG, "Music track %s failed after two retries; skipping to the next track",
+                     finished_track.id.c_str());
+            AdvanceMusicPlanAfterCurrentTrack(true);
+        }
     }
+
     if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
         if (!pending_music_wake_word_.empty() && !pending_music_reminder_ &&
             !pending_music_alarm_) {
@@ -1886,13 +1906,25 @@ void Application::TryStartPendingMusic() {
             music_history_manager_.OnPlaybackFinished(track, MusicPlayer::Result::kTaskCreateFailed,
                                                       NowUnixSeconds(), NowMonotonicMs());
         }
-        ESP_LOGE(TAG, "Could not start planned music track %s; aborting playback plan", track.id.c_str());
-        music_plan_active_ = false;
-        music_plan_tracks_.clear();
-        music_plan_index_ = 0;
-        music_plan_completed_rounds_ = 0;
-        music_plan_repeat_count_ = 1;
-        music_plan_loop_ = false;
+        if (music_plan_active_ && music_plan_index_ < music_plan_tracks_.size() &&
+            music_plan_tracks_[music_plan_index_].id == track.id) {
+            if (music_plan_current_track_retries_ < 2) {
+                ++music_plan_current_track_retries_;
+                pending_music_play_ = track;
+                ESP_LOGW(TAG, "Could not start music track %s; retry %d/2 without cancelling the plan",
+                         track.id.c_str(), music_plan_current_track_retries_);
+                audio_service_.EnableWakeWordDetection(true);
+                Schedule([this]() { TryStartPendingMusic(); });
+                return;
+            }
+            ESP_LOGE(TAG, "Could not start music track %s after two retries; skipping it",
+                     track.id.c_str());
+            AdvanceMusicPlanAfterCurrentTrack(true);
+            audio_service_.EnableWakeWordDetection(true);
+            Schedule([this]() { TryStartPendingMusic(); });
+            return;
+        }
+        ESP_LOGE(TAG, "Could not start standalone music track %s", track.id.c_str());
         pending_music_play_.reset();
         audio_service_.EnableWakeWordDetection(true);
         return;
@@ -2356,6 +2388,8 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         music_plan_index_ = 0;
         music_plan_repeat_count_ = repeat_count;
         music_plan_completed_rounds_ = 0;
+        music_plan_current_track_retries_ = 0;
+        music_plan_skipped_tracks_ = 0;
         music_plan_loop_ = loop;
         music_plan_active_ = true;
         pending_music_play_ = music_plan_tracks_.front();
@@ -2420,6 +2454,8 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         music_plan_tracks_.clear();
         music_plan_index_ = 0;
         music_plan_completed_rounds_ = 0;
+        music_plan_current_track_retries_ = 0;
+        music_plan_skipped_tracks_ = 0;
         music_plan_repeat_count_ = 1;
         music_plan_loop_ = false;
         music_plan_active_ = false;
@@ -2461,6 +2497,8 @@ bool Application::MusicMcpStatus(std::string& result, std::string& error) const 
     cJSON_AddNumberToObject(root.get(), "playlist_size", static_cast<double>(music_plan_tracks_.size()));
     cJSON_AddNumberToObject(root.get(), "current_track_index", static_cast<double>(music_plan_index_ + 1));
     cJSON_AddNumberToObject(root.get(), "completed_rounds", music_plan_completed_rounds_);
+    cJSON_AddNumberToObject(root.get(), "current_track_retries", music_plan_current_track_retries_);
+    cJSON_AddNumberToObject(root.get(), "skipped_tracks", static_cast<double>(music_plan_skipped_tracks_));
     cJSON_AddNumberToObject(root.get(), "repeat_count", music_plan_repeat_count_);
     cJSON_AddBoolToObject(root.get(), "loop", music_plan_loop_);
     if (pending_music_play_) {
@@ -2926,6 +2964,8 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
     music_plan_index_ = 0;
     music_plan_repeat_count_ = 1;
     music_plan_completed_rounds_ = 0;
+    music_plan_current_track_retries_ = 0;
+    music_plan_skipped_tracks_ = 0;
     music_plan_loop_ = false;
     music_plan_active_ = false;
     const bool replacing_paused_track =
