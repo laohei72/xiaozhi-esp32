@@ -30,7 +30,8 @@ enum class ReminderState {
 
 enum class ReminderAction {
     kSpeak,      // 普通语音提醒
-    kPlayMusic,  // 播报后播放指定曲库歌曲
+    kPlayMusic,  // 播报后播放指定网络曲库歌曲
+    kPlayTfMusic, // 播报后播放指定 TF 卡目录曲目
     kUnsupported, // Future/invalid action retained but never executed
 };
 
