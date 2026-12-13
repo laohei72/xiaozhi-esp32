@@ -42,6 +42,8 @@ struct ReminderTask {
     ReminderState state = ReminderState::kPending;
     ReminderAction action = ReminderAction::kSpeak;
     std::string song_id;              // kPlayMusic 时必填，使用音乐服务器曲库 ID
+    int tf_folder = 0;                 // kPlayTfMusic 时必填，TF 卡目录编号 1-99
+    int tf_track = 0;                  // kPlayTfMusic 时必填，目录内曲目编号 1-255
     bool recurring_active = false;   // 周期任务本身是否仍有效；一次性任务恒为 false
     uint64_t trigger_ms = 0;         // 相对时间任务：esp_timer_get_time()/1000 + delay_ms
     int64_t trigger_unix = 0;        // 绝对/每天/每周：下次触发的 Unix 秒
