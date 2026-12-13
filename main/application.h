@@ -194,6 +194,8 @@ private:
     size_t music_plan_index_ = 0;
     int music_plan_repeat_count_ = 1;
     int music_plan_completed_rounds_ = 0;
+    int music_plan_current_track_retries_ = 0;
+    size_t music_plan_skipped_tracks_ = 0;
     bool music_plan_loop_ = false;
     bool music_plan_active_ = false;
     bool music_history_replaced_ = false;
@@ -297,6 +299,7 @@ private:
     // Starts a queued user-selected track only when idle and all higher-priority audio work is clear.
     void TryStartPendingMusic();
     void TryStartPendingMusicAlarm();
+    void AdvanceMusicPlanAfterCurrentTrack(bool skipped);
     void HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result,
                                     const MusicPlayer::Track& finished_track,
                                     int64_t finished_unix, uint64_t finished_monotonic_ms);
