@@ -139,7 +139,7 @@ void RegisterMusicTools() {
         });
 
     static Property local_action("action", kPropertyTypeString);
-    local_action.SetMaxLength(16);
+    local_action.SetMaxLength(24);
     static Property local_value("value", kPropertyTypeInteger, 1, 0, 3000);
     static Property local_folder("folder", kPropertyTypeInteger, 0, 0, 99);
     static Property local_tracks("tracks", kPropertyTypeString, std::string());
