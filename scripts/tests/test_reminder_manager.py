@@ -1353,6 +1353,31 @@ void RunMusicAutomaticCompletion() {
           "music/duplicate_completion_rejected", error);
 
     ResetState();
+    g_fake_unix = kJan1;
+    ReminderManager tf_card;
+    const uint32_t tf_id = tf_card.CreateReminder(
+        "七点播放TF卡歌曲", ReminderType::kRelative, 1000, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, error,
+        ReminderAction::kPlayTfMusic, "", 7, 2);
+    Check(tf_id == 1, "tf_music/create", error);
+    ReminderManager tf_restored;
+    tf_restored.Init();
+    tasks = tf_restored.ListReminders(true);
+    Check(tasks.size() == 1 && tasks[0].action == ReminderAction::kPlayTfMusic &&
+              tasks[0].tf_folder == 7 && tasks[0].tf_track == 2,
+          "tf_music/folder_track_survive_restart",
+          tasks.empty() ? "missing" : std::to_string(tasks[0].tf_folder) + "/" +
+                                       std::to_string(tasks[0].tf_track));
+    g_fake_time_us = 2000ULL * 1000;
+    Check(tf_restored.MarkDueTasks() == 1, "tf_music/one_shot_due", "");
+    tf_restored.MarkPlaying(tf_id);
+    Check(tf_restored.CompleteAutomaticAction(tf_id, error),
+          "tf_music/completes_after_command_accepted", error);
+    tasks = tf_restored.ListReminders(true);
+    Check(tasks.size() == 1 && tasks[0].state == ReminderState::kCompleted,
+          "tf_music/one_shot_completed", tasks.empty() ? "missing" : StateOf(tasks[0]));
+
+    ResetState();
     g_fake_unix = kJan1 + 6 * kHour;
     ReminderManager daily;
     const uint32_t daily_id = daily.CreateReminder(
@@ -1590,7 +1615,10 @@ class ReminderToolsCompileTest(unittest.TestCase):
         self.assertIn('properties.AddProperty(Property("action", kPropertyTypeString));', source)
         self.assertNotIn('Property("action", kPropertyTypeString, std::string("speak"))', source)
         self.assertIn("You MUST always explicitly provide `action`", source)
-        self.assertIn("Never create action=speak when the user", source)
+        self.assertIn("never downgrade it to action=speak", source)
+        self.assertIn("action=play_tf_music", source)
+        self.assertIn('Property("folder", kPropertyTypeInteger, 0, 0, 99)', source)
+        self.assertIn('Property("track", kPropertyTypeInteger, 0, 0, 255)', source)
 
     def test_list_tool_exposes_completed_history_parameter(self):
         source = (ROOT / "main" / "reminder" / "reminder_tools.cc").read_text(encoding="utf-8")
