@@ -1,6 +1,7 @@
 #include "music_index_manager.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -10,6 +11,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <unistd.h>
 
 #include <esp_log.h>
 #include <cJSON.h>
@@ -159,8 +161,9 @@ bool ParseAndValidate(const std::string& json, std::vector<Song>& songs, std::st
         char expected_prefix[8] = {};
         std::snprintf(expected_prefix, sizeof(expected_prefix), "%03d-", song.track);
         if (song.filename.rfind(expected_prefix, 0) != 0 ||
-            song.filename.size() < 5 ||
-            LowerAscii(song.filename.substr(song.filename.size() - 4)) != ".mp3") {
+            song.filename.size() <= 8 ||
+            LowerAscii(song.filename.substr(song.filename.size() - 4)) != ".mp3" ||
+            song.filename.substr(4, song.filename.size() - 8) != song.name) {
             cJSON_Delete(root);
             error = "文件名与曲目编号不匹配，或扩展名不是MP3";
             return false;
@@ -263,8 +266,9 @@ bool AppendUploadChunk(const char* data, size_t length) {
     return true;
 }
 
-bool FinishUpload(std::string& error) {
+bool FinishUpload(size_t& imported_count, std::string& error) {
     std::lock_guard<std::mutex> lock(g_mutex);
+    imported_count = 0;
     if (g_upload_file == nullptr) {
         error = "没有正在进行的上传";
         return false;
@@ -277,6 +281,7 @@ bool FinishUpload(std::string& error) {
 
     if (!write_ok || g_upload_bytes == 0 || g_upload_bytes > kMaxIndexBytes) {
         std::remove(kUploadTempPath);
+        g_upload_bytes = 0;
         error = "上传数据写入LittleFS失败或文件大小无效";
         return false;
     }
@@ -285,6 +290,7 @@ bool FinishUpload(std::string& error) {
     bool not_found = false;
     if (!ReadFile(kUploadTempPath, json, not_found)) {
         std::remove(kUploadTempPath);
+        g_upload_bytes = 0;
         error = "无法完整读取上传的临时文件";
         return false;
     }
@@ -292,16 +298,19 @@ bool FinishUpload(std::string& error) {
     std::vector<Song> parsed;
     if (!ParseAndValidate(json, parsed, error)) {
         std::remove(kUploadTempPath);
+        g_upload_bytes = 0;
         return false;
     }
 
     if (std::rename(kUploadTempPath, kIndexPath) != 0) {
         std::remove(kUploadTempPath);
+        g_upload_bytes = 0;
         error = "校验通过，但替换正式索引文件失败；旧索引保持不变";
         return false;
     }
 
     g_songs.swap(parsed);
+    imported_count = g_songs.size();
     ESP_LOGI(kTag, "Imported %u TF-card song index entries (%u bytes)",
              static_cast<unsigned>(g_songs.size()),
              static_cast<unsigned>(g_upload_bytes));
@@ -321,6 +330,10 @@ void AbortUpload() {
 
 bool List(const std::string& query, int offset, int limit,
           std::string& result, std::string& error) {
+    if (offset < 0 || limit < 1 || limit > 10 || offset > 100000) {
+        error = "offset必须不小于0，limit必须为1到10";
+        return false;
+    }
     std::vector<Song> matches;
     size_t total = 0;
     const std::string needle = LowerAscii(query);
@@ -356,10 +369,6 @@ bool List(const std::string& query, int offset, int limit,
     const int effective_limit = searching ? 5 : limit;
     const int effective_offset = searching ? 0 : offset;
     if (!searching) {
-        if (offset < 0 || limit < 1 || limit > 10 || offset > 100000) {
-            error = "offset必须不小于0，limit必须为1到10";
-            return false;
-        }
         const size_t begin = std::min(static_cast<size_t>(offset), matches.size());
         const size_t end = std::min(begin + static_cast<size_t>(limit), matches.size());
         std::vector<Song> page(matches.begin() + begin, matches.begin() + end);
@@ -383,6 +392,7 @@ bool List(const std::string& query, int offset, int limit,
     const size_t next_offset = static_cast<size_t>(effective_offset) + matches.size();
     cJSON_AddNumberToObject(root, "next_offset", static_cast<double>(next_offset));
     cJSON_AddBoolToObject(root, "has_more", !searching && next_offset < total);
+    cJSON_AddBoolToObject(root, "truncated", searching && total > matches.size());
     for (const Song& song : matches) {
         cJSON* item = MakeSongJson(song);
         if (item == nullptr) {
