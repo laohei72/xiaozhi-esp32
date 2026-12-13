@@ -60,7 +60,7 @@ private:
     bool EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& count,
                                       bool& playing, bool& folder_not_found);
     bool SendFolderSequenceTrackAttemptLocked();
-    void CompleteFolderSequenceTrackLocked(const char* reason);
+    void CompleteFolderSequenceTrackLocked(const char* reason, bool skipped = false);
 
     std::timed_mutex mutex_;
     bool initialized_ = false;
@@ -108,6 +108,7 @@ private:
     bool folder_sequence_active_ = false;
     uint16_t folder_sequence_track_count_ = 0;
     uint16_t folder_sequence_completed_ = 0;
+    uint16_t folder_sequence_skipped_ = 0;
     std::array<uint8_t, 20> folder_sequence_tracks_{};
     uint8_t folder_sequence_index_ = 0;
     uint8_t folder_sequence_attempts_ = 0;
