@@ -141,7 +141,7 @@ void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
  completed_play_count_=0;playback_elapsed_ms_=0;playback_segment_start_ms_=0;
  playback_segment_active_=false;playback_seen_playing_=false;
  folder_sequence_active_=false;folder_sequence_track_count_=0;folder_sequence_completed_=0;
- folder_sequence_tracks_.fill(0);folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;
+ folder_sequence_tracks_.fill(0);folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;folder_sequence_skipped_=0;
  folder_stopped_confirmations_=0;playback_finished_event_pending_=false;playback_finished_event_track_=0;
  playback_monitor_active_=true;
 }
