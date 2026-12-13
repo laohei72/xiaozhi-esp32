@@ -97,6 +97,7 @@ const char* ReminderManager::ActionName(ReminderAction action) {
     switch (action) {
         case ReminderAction::kSpeak: return "speak";
         case ReminderAction::kPlayMusic: return "play_music";
+        case ReminderAction::kPlayTfMusic: return "play_tf_music";
         case ReminderAction::kUnsupported: return "unsupported";
     }
     return "unsupported";
@@ -310,6 +311,8 @@ bool ParseStoredTask(const cJSON* item, ReminderTask& task) {
             task.action = ReminderAction::kSpeak;
         } else if (std::strcmp(stored_action->valuestring, "play_music") == 0) {
             task.action = ReminderAction::kPlayMusic;
+        } else if (std::strcmp(stored_action->valuestring, "play_tf_music") == 0) {
+            task.action = ReminderAction::kPlayTfMusic;
         } else {
             task.action = ReminderAction::kUnsupported;
         }
@@ -319,9 +322,16 @@ bool ParseStoredTask(const cJSON* item, ReminderTask& task) {
         if (!cJSON_IsString(stored_song_id)) return false;
         task.song_id = stored_song_id->valuestring != nullptr ? stored_song_id->valuestring : "";
     }
+    task.tf_folder = static_cast<int>(JsonNumber(item, "tf_folder", 0));
+    task.tf_track = static_cast<int>(JsonNumber(item, "tf_track", 0));
     if ((task.action == ReminderAction::kPlayMusic &&
-         (task.song_id.empty() || task.song_id.size() > kMaxSongIdBytes)) ||
-        (task.action == ReminderAction::kSpeak && !task.song_id.empty())) {
+         (task.song_id.empty() || task.song_id.size() > kMaxSongIdBytes ||
+          task.tf_folder != 0 || task.tf_track != 0)) ||
+        (task.action == ReminderAction::kPlayTfMusic &&
+         (!task.song_id.empty() || task.tf_folder < 1 || task.tf_folder > 99 ||
+          task.tf_track < 1 || task.tf_track > 255)) ||
+        (task.action == ReminderAction::kSpeak &&
+         (!task.song_id.empty() || task.tf_folder != 0 || task.tf_track != 0))) {
         task.action = ReminderAction::kUnsupported;
     }
     task.daily_hour = static_cast<int>(JsonNumber(item, "daily_hour", 0));
@@ -510,6 +520,9 @@ static bool BuildTasksJson(const std::vector<ReminderTask>& tasks, std::string& 
         cJSON_AddStringToObject(item.get(), "action", ReminderManager::ActionName(task.action));
         if (task.action == ReminderAction::kPlayMusic) {
             cJSON_AddStringToObject(item.get(), "song_id", task.song_id.c_str());
+        } else if (task.action == ReminderAction::kPlayTfMusic) {
+            cJSON_AddNumberToObject(item.get(), "tf_folder", task.tf_folder);
+            cJSON_AddNumberToObject(item.get(), "tf_track", task.tf_track);
         }
         cJSON_AddBoolToObject(item.get(), "recurring_active", task.recurring_active);
         cJSON_AddNumberToObject(item.get(), "trigger_ms", static_cast<double>(task.trigger_ms));
@@ -671,7 +684,7 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
                                          int month, int day, int daily_hour, int daily_minute,
                                          int weekly_weekday, int weekly_hour, int weekly_minute,
                                          std::string& out_error, ReminderAction action,
-                                         std::string song_id) {
+                                         std::string song_id, int tf_folder, int tf_track) {
     out_error.clear();
     if (text.empty() || IsBlank(text)) {
         out_error = "empty-text";
@@ -681,10 +694,15 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
         out_error = "text-too-long";
         return 0;
     }
-    if ((action != ReminderAction::kSpeak && action != ReminderAction::kPlayMusic) ||
-        (action == ReminderAction::kPlayMusic &&
-         (song_id.empty() || song_id.size() > kMaxSongIdBytes)) ||
-        (action == ReminderAction::kSpeak && !song_id.empty())) {
+    const bool valid_speak = action == ReminderAction::kSpeak && song_id.empty() &&
+                              tf_folder == 0 && tf_track == 0;
+    const bool valid_network_music = action == ReminderAction::kPlayMusic &&
+                                     !song_id.empty() && song_id.size() <= kMaxSongIdBytes &&
+                                     tf_folder == 0 && tf_track == 0;
+    const bool valid_tf_music = action == ReminderAction::kPlayTfMusic && song_id.empty() &&
+                                tf_folder >= 1 && tf_folder <= 99 &&
+                                tf_track >= 1 && tf_track <= 255;
+    if (!valid_speak && !valid_network_music && !valid_tf_music) {
         out_error = "invalid-action";
         return 0;
     }
@@ -698,6 +716,8 @@ uint32_t ReminderManager::CreateReminder(const std::string& text, ReminderType t
     task.state = ReminderState::kPending;
     task.action = action;
     task.song_id = std::move(song_id);
+    task.tf_folder = tf_folder;
+    task.tf_track = tf_track;
     task.created_ms = NowMonotonicMs();
     task.last_fired_unix = 0;
     out_error = BuildSchedule(type, delay_ms, trigger_unix, hour, minute, day_offset, year, month,
@@ -1173,7 +1193,9 @@ bool ReminderManager::CompleteAutomaticAction(uint32_t id, std::string& out_erro
         out_error = "not-found";
         return false;
     }
-    if (task->state != ReminderState::kPlaying || task->action != ReminderAction::kPlayMusic) {
+    if (task->state != ReminderState::kPlaying ||
+        (task->action != ReminderAction::kPlayMusic &&
+         task->action != ReminderAction::kPlayTfMusic)) {
         out_error = "invalid-state";
         return false;
     }
