@@ -307,6 +307,7 @@ private:
     bool StartReminderPlayback(const ReminderTask& task);
     bool StartReminderTts(const ReminderTask& task);
     bool StartMusicAlarm(const ReminderTask& task);
+    bool StartTfCardAlarm(const ReminderTask& task);
     void StartReminderResponseListening();
 
     // Activation task (runs in background)
