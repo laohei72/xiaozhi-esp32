@@ -188,7 +188,7 @@ bool DFPlayerController::ReplayCurrentTrackLocked() {
 bool DFPlayerController::PrepareControlAfterPlaybackEndLocked() {
  uint16_t current_volume = 0;
  if (!QueryLocked(0x43, current_volume) || current_volume > 30) {
-  ESP_LOGE(TAG, "post-playback recovery: volume query 0x43 failed/invalid; refusing to send the next control command");
+  ESP_LOGW(TAG, "post-playback recovery: volume query 0x43 failed/invalid; caller will apply bounded queue policy");
   return false;
  }
  ESP_LOGI(TAG, "post-playback recovery: volume query confirmed (%u); waiting 100 ms before next control command", current_volume);
@@ -835,7 +835,8 @@ std::string DFPlayerController::Sleep(){
  playback_monitor_active_=false;monitor_paused_=false;last_control_paused_=false;last_control_stopped_=true;
  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
  folder_sequence_active_=false;folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
- folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_sequence_skipped_=0;folder_stopped_confirmations_=0;
+ folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_sequence_skipped_=0;folder_sequence_tracks_.fill(0);
+ folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;folder_stopped_confirmations_=0;
  playback_seen_playing_=false;ClearFolderSequenceEventsLocked();
  if(!SendCommandLocked(0x0A,0))return ResultLocked("failed",false,"DFPlayer休眠命令发送失败","local_player_command_failed");
  sleeping_=true;
