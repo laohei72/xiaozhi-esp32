@@ -3191,19 +3191,20 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
             }
         }
         std::optional<ReminderTask> finished_reminder;
-        const bool is_music_reminder = reminder_id != 0 && reminder_repeat_task_ &&
-            reminder_repeat_task_->action == ReminderAction::kPlayMusic;
-        const bool start_music_alarm = reminder_id != 0 &&
+        const bool is_automatic_music_reminder = reminder_id != 0 && reminder_repeat_task_ &&
+            (reminder_repeat_task_->action == ReminderAction::kPlayMusic ||
+             reminder_repeat_task_->action == ReminderAction::kPlayTfMusic);
+        const bool start_automatic_music_alarm = reminder_id != 0 &&
             error == PcmTtsPlayer::Error::kSuccess && !waiting_for_second_pass &&
-            reminder_second_pass_ && is_music_reminder;
-        const bool music_alarm_repeat_failed = repeat_timer_failed && is_music_reminder;
-        if (start_music_alarm) {
+            reminder_second_pass_ && is_automatic_music_reminder;
+        const bool music_alarm_repeat_failed = repeat_timer_failed && is_automatic_music_reminder;
+        if (start_automatic_music_alarm) {
             finished_reminder = *reminder_repeat_task_;
         }
         if (music_alarm_repeat_failed) {
             reminder_manager_.MarkPlaybackFailed(reminder_id);
             reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
-        } else if (reminder_id != 0 && !waiting_for_second_pass && !start_music_alarm) {
+        } else if (reminder_id != 0 && !waiting_for_second_pass && !start_automatic_music_alarm) {
             reminder_manager_.OnPlaybackFinished(reminder_id, error);
         }
         if (reminder_id != 0 && !waiting_for_second_pass) {
@@ -3217,10 +3218,13 @@ void Application::HandlePcmTtsFinished(uint32_t session_id, PcmTtsPlayer::Error 
         if (GetDeviceState() == kDeviceStateSpeaking) {
             SetDeviceState(kDeviceStateIdle);
         }
-        if (start_music_alarm && finished_reminder) {
-            // Music alarms do not enter the ordinary response-listening flow. The music
-            // player's StartedCallback completes the task only after PCM playback begins.
-            if (!StartMusicAlarm(*finished_reminder)) {
+        if (start_automatic_music_alarm && finished_reminder) {
+            // Scheduled music actions never wait for user confirmation. Network music uses its
+            // PCM-start callback; TF-card music is handed directly to the independent DFPlayer.
+            const bool started = finished_reminder->action == ReminderAction::kPlayTfMusic
+                ? StartTfCardAlarm(*finished_reminder)
+                : StartMusicAlarm(*finished_reminder);
+            if (!started) {
                 Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
             }
             return;
