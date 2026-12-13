@@ -62,7 +62,7 @@ std::string ErrorText(const std::string& code) {
         return "reminder storage is unavailable or full; the requested operation was not saved. The reminder was not created, modified, or cancelled.";
     }
     if (code == "invalid-action") {
-        return "the reminder action is invalid; use action=speak or action=play_music with a valid song_id.";
+        return "the reminder action is invalid; use action=speak, action=play_music with song_id, or action=play_tf_music with folder and track.";
     }
     if (code == "time-not-synced") {
         return "the device clock is not synchronized yet, so only relative reminders work";
@@ -184,6 +184,9 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
     cJSON_AddStringToObject(item, "action", ReminderManager::ActionName(task.action));
     if (task.action == ReminderAction::kPlayMusic) {
         cJSON_AddStringToObject(item, "song_id", task.song_id.c_str());
+    } else if (task.action == ReminderAction::kPlayTfMusic) {
+        cJSON_AddNumberToObject(item, "folder", task.tf_folder);
+        cJSON_AddNumberToObject(item, "track", task.tf_track);
     }
     cJSON_AddStringToObject(item, "state", ReminderManager::StateName(task.state));
     // Explain the operational meaning of each state to the model. In particular, "due" means
@@ -198,8 +201,9 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
             state_description = "The trigger time has passed, but the reminder has NOT been spoken yet; it is waiting for the device to become idle so playback can start.";
             break;
         case ReminderState::kPlaying:
-            state_description = task.action == ReminderAction::kPlayMusic
-                ? "The reminder is being announced; its selected music track will start after the second announcement."
+            state_description = (task.action == ReminderAction::kPlayMusic ||
+                                  task.action == ReminderAction::kPlayTfMusic)
+                ? "The reminder is being announced; its selected music track will start automatically after the second announcement."
                 : "The reminder is currently being spoken.";
             break;
         case ReminderState::kAwaitingResponse:
@@ -229,8 +233,9 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
             state_text = "已到期，但尚未播报，等待设备空闲后播放";
             break;
         case ReminderState::kPlaying:
-            state_text = task.action == ReminderAction::kPlayMusic
-                ? "正在播报，随后启动指定音乐"
+            state_text = (task.action == ReminderAction::kPlayMusic ||
+                           task.action == ReminderAction::kPlayTfMusic)
+                ? "正在播报，随后自动启动指定歌曲"
                 : "正在播报";
             break;
         case ReminderState::kAwaitingResponse:
@@ -327,6 +332,8 @@ PropertyList CreateProperties(bool text_required = true) {
     Property song_id("song_id", kPropertyTypeString, std::string());
     song_id.SetMaxLength(128);
     properties.AddProperty(song_id);
+    properties.AddProperty(Property("folder", kPropertyTypeInteger, 0, 0, 99));
+    properties.AddProperty(Property("track", kPropertyTypeInteger, 0, 0, 255));
 
     properties.AddProperty(Property("delay_seconds", kPropertyTypeInteger, 0, 0, 30 * 24 * 60 * 60));
     properties.AddProperty(Property("trigger_unix", kPropertyTypeInteger, 0, 0, int_max));
@@ -367,22 +374,24 @@ void RegisterCreateReminderTool(ReminderManager& manager, ReminderSongValidator 
     mcp_server.AddTool(
         "self.reminders.create",
         "Create a time reminder. You MUST always explicitly provide `action`; it is required. "
-        "Use action=speak for an ordinary spoken reminder. Use action=play_music ONLY when "
-        "the user explicitly asks the device to play a song at the scheduled time. For a music "
-        "alarm, call self.music.list with query set to the requested song title, then provide action=play_music and the exact song_id "
-        "returned by the matching query. If the result is status=loading, retry self.music.list once "
-        "within the same request; do not create the reminder until status=ready provides the "
-        "song_id. If it is still loading or no candidate matches, ask the user to retry or clarify instead of creating a speak "
-        "reminder. Never guess song_id. Never create action=speak when the user asked for "
-        "scheduled music playback.\n"
+        "Use action=speak for an ordinary spoken reminder. Use action=play_music ONLY for a song "
+        "from the home LAN network music server: call self.music.list with query set to the requested "
+        "title, then provide its exact song_id. Use action=play_tf_music ONLY for a song on the DFPlayer "
+        "TF card: provide folder (1-99) and track (1-255), using the exact folder and track numbers "
+        "identified from the TF-card catalogue; never call self.music.list for a TF-card request. "
+        "For TF-card requests, use self.dfplayer.control action=folder_tracks to verify the folder's "
+        "track count when possible, and never invent a song title or renumber tracks. "
+        "If the user asks for scheduled playback of a TF-card song, never downgrade it to action=speak "
+        "or network action=play_music.\n"
         "For a compound request such as 'remind me to stretch, then play song X', create ONE "
-        "composite reminder only: action=play_music, with the exact song_id and text containing the "
-        "spoken reminder (for example '该活动身体了'). Do NOT create a separate action=speak task for "
-        "the same request. This single task stores both actions in advance: at the scheduled time the "
-        "device plays the built-in Ding, speaks the saved text twice, and then plays the exact song. "
-        "Music playback follows the announcement automatically and NEVER depends on the user confirming "
-        "completion. For a song-title clarification before creating the reminder, wait for the exact title, "
-        "then create this one composite task. Never guess song_id.\n"
+        "composite reminder only: use action=play_music plus song_id for a network song, or "
+        "action=play_tf_music plus folder and track for a TF-card song. The same task stores both "
+        "actions: at the scheduled time the device plays the built-in Ding, speaks the saved text "
+        "twice, and then automatically starts the selected song. Do NOT create separate reminders. "
+        "Song playback follows the announcement automatically and NEVER depends on the user confirming "
+        "completion. For a song-title clarification before creating the reminder, wait for the exact "
+        "title and exact source (network library or TF card), then create this one composite task. "
+        "Never guess song_id, folder, or track.\n"
         "The text is one natural spoken sentence (no emoji, at most 120 bytes, about 40 Chinese characters); "
         "for a compound reminder it describes the user's reminder, not merely 'play the song'.\n"
         "Choose the schedule with `type`:\n"
@@ -407,7 +416,7 @@ void RegisterCreateReminderTool(ReminderManager& manager, ReminderSongValidator 
         [&manager, validate_song](const PropertyList& properties) -> ToolResult {
             ESP_LOGI(TAG,
                      "create args: type=%s trigger_unix=%d delay_seconds=%d hour=%d minute=%d "
-                     "day_offset=%d date=%04d-%02d-%02d weekday=%d action=%s song_id=%s text=%s",
+                     "day_offset=%d date=%04d-%02d-%02d weekday=%d action=%s song_id=%s folder=%d track=%d text=%s",
                      properties["type"].value<std::string>().c_str(),
                      properties["trigger_unix"].value<int>(),
                      properties["delay_seconds"].value<int>(),
@@ -420,6 +429,7 @@ void RegisterCreateReminderTool(ReminderManager& manager, ReminderSongValidator 
                      properties["weekday"].value<int>(),
                      properties["action"].value<std::string>().c_str(),
                      properties["song_id"].value<std::string>().c_str(),
+                     properties["folder"].value<int>(), properties["track"].value<int>(),
                      properties["text"].value<std::string>().c_str());
             Schedule schedule;
             std::string error = BuildScheduleFromProperties(properties, schedule);
@@ -429,21 +439,29 @@ void RegisterCreateReminderTool(ReminderManager& manager, ReminderSongValidator 
             const std::string text = properties["text"].value<std::string>();
             const std::string action_name = properties["action"].value<std::string>();
             const std::string song_id = properties["song_id"].value<std::string>();
+            const int folder = properties["folder"].value<int>();
+            const int track = properties["track"].value<int>();
             ReminderAction action;
             if (action_name == "speak") {
                 action = ReminderAction::kSpeak;
-                if (!song_id.empty()) return std::unexpected("song_id is only valid when action=play_music");
+                if (!song_id.empty() || folder != 0 || track != 0)
+                    return std::unexpected("speak reminders cannot include song_id, folder, or track");
             } else if (action_name == "play_music") {
                 action = ReminderAction::kPlayMusic;
-                if (song_id.empty()) return std::unexpected("action=play_music requires song_id from self.music.list");
+                if (song_id.empty() || folder != 0 || track != 0)
+                    return std::unexpected("play_music requires only song_id from self.music.list");
                 std::string validation_error;
                 if (!validate_song || !validate_song(song_id, validation_error)) {
                     return std::unexpected(validation_error.empty()
                         ? "Could not validate song_id; call self.music.list and retry."
                         : validation_error);
                 }
+            } else if (action_name == "play_tf_music") {
+                action = ReminderAction::kPlayTfMusic;
+                if (!song_id.empty() || folder < 1 || folder > 99 || track < 1 || track > 255)
+                    return std::unexpected("play_tf_music requires folder=1..99 and track=1..255, and no song_id");
             } else {
-                return std::unexpected("action must be speak or play_music");
+                return std::unexpected("action must be speak, play_music, or play_tf_music");
             }
             const uint32_t id =
                 manager.CreateReminder(text, schedule.type, schedule.delay_ms, schedule.trigger_unix,
@@ -451,7 +469,8 @@ void RegisterCreateReminderTool(ReminderManager& manager, ReminderSongValidator 
                                        schedule.year, schedule.month, schedule.day,
                                        schedule.daily_hour, schedule.daily_minute,
                                        schedule.weekly_weekday, schedule.weekly_hour,
-                                       schedule.weekly_minute, error, action, song_id);
+                                       schedule.weekly_minute, error, action, song_id,
+                                       folder, track);
             if (id == 0) {
                 return std::unexpected(ErrorText(error));
             }
