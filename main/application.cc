@@ -2829,9 +2829,8 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
 
     // Claim the task before playing the built-in prompt so the next clock tick cannot start it again.
     reminder_manager_.MarkPlaying(id);
-    // A play_music reminder is one composite task: announce its saved text first, then play song_id.
-    // Keep it on the established chime + TTS path; HandlePcmTtsFinished starts MusicPlayer after
-    // the second successful announcement and does not open the ordinary response-listening flow.
+    // A scheduled music reminder is one composite task: announce its saved text twice, then
+    // automatically start either the network song or the specified TF-card track.
     reminder_repeat_task_ = task;
     reminder_second_pass_ = false;
 
@@ -2842,6 +2841,64 @@ bool Application::StartReminderPlayback(const ReminderTask& task) {
     const std::string local_stop_result = DFPlayerController::GetInstance().Stop();
     ESP_LOGI(TAG, "DFPlayer reminder preemption: %s", local_stop_result.c_str());
     audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+    return true;
+}
+
+bool Application::StartTfCardAlarm(const ReminderTask& task) {
+    const auto current_tasks = reminder_manager_.ListReminders(true);
+    const auto current_task = std::find_if(current_tasks.begin(), current_tasks.end(),
+        [&task](const ReminderTask& candidate) { return candidate.id == task.id; });
+    if (current_task == current_tasks.end() || current_task->state != ReminderState::kPlaying) {
+        ESP_LOGW(TAG, "TF-card music reminder %lu is no longer active; skipping playback",
+                 static_cast<unsigned long>(task.id));
+        return false;
+    }
+    if (task.action != ReminderAction::kPlayTfMusic || task.tf_folder < 1 ||
+        task.tf_folder > 99 || task.tf_track < 1 || task.tf_track > 255) {
+        ESP_LOGE(TAG, "TF-card music reminder %lu has invalid folder/track (%d/%d)",
+                 static_cast<unsigned long>(task.id), task.tf_folder, task.tf_track);
+        reminder_manager_.MarkPlaybackFailed(task.id);
+        reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
+        return false;
+    }
+    if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+        pcm_tts_player_.IsBusy()) {
+        ESP_LOGW(TAG, "TF-card music reminder %lu deferred because reminder audio is not idle",
+                 static_cast<unsigned long>(task.id));
+        reminder_manager_.MarkPlaybackFailed(task.id);
+        reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
+        return false;
+    }
+
+    auto& player = DFPlayerController::GetInstance();
+    const std::string response = player.PlayFolder(
+        static_cast<uint8_t>(task.tf_folder), static_cast<uint8_t>(task.tf_track));
+    CJsonUniquePtr root(cJSON_Parse(response.c_str()));
+    const cJSON* status = root ? cJSON_GetObjectItem(root.get(), "status") : nullptr;
+    const bool command_sent = cJSON_IsString(status) && status->valuestring != nullptr &&
+                              std::strcmp(status->valuestring, "sent") == 0;
+    if (!command_sent) {
+        ESP_LOGW(TAG, "TF-card music reminder %lu could not start folder=%02d track=%03d: %s",
+                 static_cast<unsigned long>(task.id), task.tf_folder, task.tf_track,
+                 response.c_str());
+        reminder_manager_.MarkPlaybackFailed(task.id);
+        reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
+        return false;
+    }
+
+    std::string completion_error;
+    if (!reminder_manager_.CompleteAutomaticAction(task.id, completion_error)) {
+        if (completion_error == "not-found" || completion_error == "invalid-state") {
+            ESP_LOGW(TAG, "TF-card music reminder %lu was cancelled or changed after command send; stopping DFPlayer",
+                     static_cast<unsigned long>(task.id));
+            player.Stop();
+            return false;
+        }
+        ESP_LOGE(TAG, "TF-card music command sent for reminder %lu but completion persistence failed: %s",
+                 static_cast<unsigned long>(task.id), completion_error.c_str());
+    }
+    ESP_LOGI(TAG, "TF-card music reminder %lu dispatched: folder=%02d track=%03d (UART command accepted; audio output is not acoustically verified)",
+             static_cast<unsigned long>(task.id), task.tf_folder, task.tf_track);
     return true;
 }
 
