@@ -141,6 +141,7 @@ void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
  completed_play_count_=0;playback_elapsed_ms_=0;playback_segment_start_ms_=0;
  playback_segment_active_=false;playback_seen_playing_=false;
  folder_sequence_active_=false;folder_sequence_track_count_=0;folder_sequence_completed_=0;
+ folder_sequence_tracks_.fill(0);folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;
  folder_stopped_confirmations_=0;playback_finished_event_pending_=false;playback_finished_event_track_=0;
  playback_monitor_active_=true;
 }
@@ -219,6 +220,57 @@ bool DFPlayerController::EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& 
  if (!QueryLocked(0x4E, count, static_cast<uint16_t>(folder), &folder_not_found)) return false;
  if (count > 0) folder_track_cache_[folder] = count;
  return true;
+}
+bool DFPlayerController::SendFolderSequenceTrackAttemptLocked() {
+ if(!folder_sequence_active_||folder_sequence_index_>=folder_sequence_track_count_)return false;
+ if(folder_sequence_attempts_>=3){
+  CompleteFolderSequenceTrackLocked("three start attempts exhausted");
+  return false;
+ }
+ const uint8_t track=folder_sequence_tracks_[folder_sequence_index_];
+ ++folder_sequence_attempts_;
+ const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(current_folder_)<<8)|track);
+ ESP_LOGI(TAG,"folder sequence start attempt %u/3: folder=%02d track=%03d index=%u/%u",
+          folder_sequence_attempts_,current_folder_,track,folder_sequence_index_+1,folder_sequence_track_count_);
+ if(!SendCommandLocked(0x0F,parameter,true)){
+  ESP_LOGW(TAG,"folder sequence TX attempt %u/3 failed for track=%03u",
+           folder_sequence_attempts_,track);
+  folder_sequence_start_deadline_ms_=esp_timer_get_time()/1000+500;
+  if(folder_sequence_attempts_>=3)CompleteFolderSequenceTrackLocked("three UART start transmissions failed");
+  return false;
+ }
+ current_track_=track;target_track_valid_=true;
+ player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+ playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;
+ folder_sequence_start_deadline_ms_=esp_timer_get_time()/1000+4000;
+ folder_sequence_state_=FolderSequenceState::kActive;
+ ESP_LOGI(TAG,"folder sequence command accepted: folder=%02d track=%03d; waiting for module playing report",
+          current_folder_,current_track_);
+ return true;
+}
+void DFPlayerController::CompleteFolderSequenceTrackLocked(const char* reason) {
+ if(!folder_sequence_active_)return;
+ const uint8_t completed_track=folder_sequence_tracks_[folder_sequence_index_];
+ ++folder_sequence_completed_;
+ ++folder_sequence_index_;
+ folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;
+ playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;
+ playback_finished_event_pending_=false;playback_finished_event_track_=0;
+ ESP_LOGI(TAG,"folder sequence track advanced (%s): finished/skipped=%u/%u previous_track=%03u",
+          reason?reason:"completion",folder_sequence_completed_,folder_sequence_track_count_,completed_track);
+ if(folder_sequence_index_>=folder_sequence_track_count_){
+  folder_sequence_active_=false;playback_monitor_active_=false;
+  folder_sequence_state_=FolderSequenceState::kCompleted;target_track_valid_=false;
+  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+  ESP_LOGI(TAG,"folder sequence COMPLETED: %u/%u requested tracks",
+           folder_sequence_completed_,folder_sequence_track_count_);
+  return;
+ }
+ // Some module revisions need a volume query before the next play command.
+ // A failed workaround query is logged but must not terminate the user queue.
+ if(!PrepareControlAfterPlaybackEndLocked())
+  ESP_LOGW(TAG,"folder sequence continuing despite unavailable post-track 0x43 workaround query");
+ SendFolderSequenceTrackAttemptLocked();
 }
 void DFPlayerController::DrainPlaybackEventsLocked() {
  if(playback_event_queue_==nullptr)return;
@@ -313,23 +365,8 @@ void DFPlayerController::MonitorPlayback() {
   ClearFolderSequenceEventsLocked();
   if(folder_sequence_active_&&event_track>0&&event_track==static_cast<uint16_t>(current_track_)){
    FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
-   ++folder_sequence_completed_;  // matching 0x3D is the completion evidence
-   if(current_track_<folder_sequence_track_count_&&!PrepareControlAfterPlaybackEndLocked()){
-    FailFolderSequenceLocked("post-completion 0x43 query failed");RecoverModuleLocked();return;
-   }
-   if(current_track_<folder_sequence_track_count_){
-    const int next_track=current_track_+1;
-    const uint16_t next_parameter=static_cast<uint16_t>((current_folder_<<8)|next_track);
-    if(!SendCommandLocked(0x0F,next_parameter,true)){FailFolderSequenceLocked("next-track 0x0F transmit failed after 0x3D");RecoverModuleLocked();return;}
-    current_track_=next_track;target_track_valid_=true;
-    player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
-    playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;
-    ESP_LOGI(TAG,"folder sequence advanced by matching 0x3D event: folder=%02d track=%03d",current_folder_,current_track_);return;
-   }
-   folder_sequence_active_=false;playback_monitor_active_=false;folder_sequence_state_=FolderSequenceState::kCompleted;
-   target_track_valid_=false;
-   player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
-   ESP_LOGI(TAG,"folder sequence COMPLETED: %u/%u tracks",folder_sequence_completed_,folder_sequence_track_count_);return;
+   CompleteFolderSequenceTrackLocked("matching 0x3D playback-finished event");
+   return;
   }
  }
  if(!status_query_ok){
@@ -376,28 +413,20 @@ void DFPlayerController::MonitorPlayback() {
   FreezePlaybackTimerLocked(now_ms);
   return;
  }
+ if(folder_sequence_active_&&!playback_seen_playing_&&folder_sequence_start_deadline_ms_>0&&
+    now_ms>=folder_sequence_start_deadline_ms_){
+  ESP_LOGW(TAG,"folder sequence track=%03d has no playing report before start deadline; retrying",
+           current_track_);
+  SendFolderSequenceTrackAttemptLocked();
+  return;
+ }
  if(!playback_seen_playing_)return;
  FreezePlaybackTimerLocked(now_ms);
  if(folder_sequence_active_){
   if(folder_stopped_confirmations_<2)++folder_stopped_confirmations_;
   if(folder_stopped_confirmations_<2)return;
-  ++folder_sequence_completed_;  // the second consecutive stopped report completes this track
-  if(current_track_<folder_sequence_track_count_&&!PrepareControlAfterPlaybackEndLocked()){
-   FailFolderSequenceLocked("post-stop 0x43 query failed");RecoverModuleLocked();return;
-  }
-  if(current_track_<folder_sequence_track_count_){
-   const int next_track=current_track_+1;
-   const uint16_t next_parameter=static_cast<uint16_t>((current_folder_<<8)|next_track);
-   if(!SendCommandLocked(0x0F,next_parameter,true)){FailFolderSequenceLocked("next-track 0x0F transmit failed after stopped reports");RecoverModuleLocked();return;}
-   current_track_=next_track;target_track_valid_=true;
-   player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
-   playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;
-   ESP_LOGI(TAG,"folder sequence advanced after two stopped reports: folder=%02d track=%03d",current_folder_,current_track_);return;
-  }
-  folder_sequence_active_=false;playback_monitor_active_=false;folder_sequence_state_=FolderSequenceState::kCompleted;
-  target_track_valid_=false;
-  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
-  ESP_LOGI(TAG,"folder sequence COMPLETED: %u/%u tracks",folder_sequence_completed_,folder_sequence_track_count_);return;
+  CompleteFolderSequenceTrackLocked("two consecutive stopped 0x42 reports");
+  return;
  }
  if(completed_play_count_<repeat_count_)++completed_play_count_;
  if(completed_play_count_>=repeat_count_){playback_monitor_active_=false;player_reported_state_=0;player_state_valid_=true;return;}
@@ -549,6 +578,42 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  current_folder_=folder;current_track_=track;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
 }
+std::string DFPlayerController::PlayFolderSequence(uint8_t folder,const std::vector<uint8_t>& tracks){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))
+  return "{\"status\":\"failed\",\"confirmed\":false,\"message\":\"本地播放器正忙\"}";
+ last_command_="play_folder_sequence";
+ if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
+ if(tracks.empty()||tracks.size()>20)return ResultLocked("rejected",false,"顺序播放必须指定1到20首曲目","local_player_command_rejected");
+ for(uint8_t track:tracks)if(track<1||track>255)
+  return ResultLocked("rejected",false,"每首曲目编号必须为001到255","local_player_command_rejected");
+ const int card=CheckCardLocked();
+ if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");
+ if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
+ // A new sequence replaces any prior playback plan. Clear queued completion events
+ // before issuing the stop/start commands so stale events cannot advance this plan.
+ if(!SendCommandLocked(0x16,0,false))
+  return ResultLocked("failed",false,"停止旧播放任务失败","local_player_command_failed");
+ vTaskDelay(pdMS_TO_TICKS(250));
+ ClearFolderSequenceEventsLocked();
+ folder_sequence_tracks_.fill(0);
+ std::copy(tracks.begin(),tracks.end(),folder_sequence_tracks_.begin());
+ folder_sequence_track_count_=static_cast<uint16_t>(tracks.size());
+ folder_sequence_completed_=0;folder_sequence_index_=0;folder_sequence_attempts_=0;
+ folder_sequence_start_deadline_ms_=0;folder_sequence_active_=true;
+ folder_sequence_state_=FolderSequenceState::kStarting;sequence_fault_=false;
+ current_folder_=folder;current_track_=tracks.front();target_track_valid_=true;
+ repeat_count_=1;completed_play_count_=0;playback_elapsed_ms_=0;playback_segment_start_ms_=0;
+ playback_segment_active_=false;playback_seen_playing_=false;playback_monitor_active_=true;
+ monitor_paused_=false;last_control_paused_=false;last_control_stopped_=false;
+ player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+ folder_stopped_confirmations_=0;consecutive_status_query_failures_=0;
+ SendFolderSequenceTrackAttemptLocked();
+ char message[256];
+ std::snprintf(message,sizeof(message),"已接受目录%02u的%u首指定曲目顺序播放队列",folder,static_cast<unsigned>(tracks.size()));
+ return ResultLocked("sent",false,message);
+}
 std::string DFPlayerController::QueryFolderCount(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
  if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"message\":\"本地播放器正忙\"}";
@@ -689,7 +754,8 @@ std::string DFPlayerController::Stop(){
  playback_monitor_active_=false;monitor_paused_=false;last_control_paused_=false;last_control_stopped_=true;
  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
  folder_sequence_active_=false;folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
- folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_stopped_confirmations_=0;
+ folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_sequence_tracks_.fill(0);
+ folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;folder_stopped_confirmations_=0;
  playback_seen_playing_=false;ClearFolderSequenceEventsLocked();
  return ResultLocked("sent",false,"停止命令已发送，保留上一首曲目供再次继续");
 }
@@ -806,12 +872,12 @@ std::string DFPlayerController::Status(){
  const int current_repeat=(state==1||state==2)?std::min<int>(repeat_count_,completed_play_count_+1):completed_play_count_;
  static char b[1600];  // Mutex-serialized; keep the JSON buffer off the task stack.
  std::snprintf(b,sizeof(b),
-  "{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_status_valid\":%s,\"tf_card_present\":%s,\"tf_file_count\":%d,\"player_state\":%d,\"player_state_label\":\"%s\",\"player_reported_state\":\"%s\",\"player_state_valid\":%s,\"module_reports_playing\":%s,\"playback_confirmed\":false,\"playback_confirmation\":\"unknown\",\"is_playing\":null,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"current_folder\":%d,\"target_track\":%d,\"target_track_valid\":%s,\"track_identity_confirmed\":false,\"current_folder_track\":%d,\"current_tf_track_index\":0,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\",\"status_source\":\"cached_snapshot_no_uart_query\"}",
+  "{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_status_valid\":%s,\"tf_card_present\":%s,\"tf_file_count\":%d,\"player_state\":%d,\"player_state_label\":\"%s\",\"player_reported_state\":\"%s\",\"player_state_valid\":%s,\"module_reports_playing\":%s,\"playback_confirmed\":false,\"playback_confirmation\":\"unknown\",\"is_playing\":null,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"current_folder\":%d,\"target_track\":%d,\"target_track_valid\":%s,\"track_identity_confirmed\":false,\"current_folder_track\":%d,\"current_tf_track_index\":0,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"folder_sequence_index\":%u,\"folder_sequence_attempts\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\",\"status_source\":\"cached_snapshot_no_uart_query\"}",
   card_valid?"true":"false",card_valid?(tf_card_present_?"true":"false"):"null",file_count,
   state, label, reported, player_state_valid_?"true":"false",state==1?"true":"false",
   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",
   current_folder_,current_track_,target_track_valid_?"true":"false",current_folder_>0?current_track_:0,
-  folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,BusyStateName(busy),
+  folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,folder_sequence_index_,folder_sequence_attempts_,BusyStateName(busy),
   static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
  return b;
 }
