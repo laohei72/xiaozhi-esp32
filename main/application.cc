@@ -2897,6 +2897,7 @@ bool Application::StartTfCardAlarm(const ReminderTask& task) {
         ESP_LOGE(TAG, "TF-card music command sent for reminder %lu but completion persistence failed: %s",
                  static_cast<unsigned long>(task.id), completion_error.c_str());
     }
+    reminder_retry_not_before_ms_ = 0;
     ESP_LOGI(TAG, "TF-card music reminder %lu dispatched: folder=%02d track=%03d (UART command accepted; audio output is not acoustically verified)",
              static_cast<unsigned long>(task.id), task.tf_folder, task.tf_track);
     return true;
