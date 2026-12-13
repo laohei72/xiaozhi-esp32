@@ -10,6 +10,7 @@
 #include "mqtt_protocol.h"
 #include "reminder/reminder_tools.h"
 #include "music/music_tools.h"
+#include "music/music_index_http_server.h"
 #include "music/dfplayer_controller.h"
 #include "water/water_tools.h"
 #include "settings.h"
@@ -308,6 +309,16 @@ void Application::Initialize() {
                 std::string msg = Lang::Strings::CONNECTED_TO;
                 msg += data;
                 display->ShowNotification(msg.c_str(), 30000);
+                // Start the local upload server only after the network stack is ready.
+                // Starting esp_http_server before lwIP initialization causes an Invalid mbox
+                // assertion while creating its listening socket.
+                static bool song_index_server_started = false;
+                if (!song_index_server_started) {
+                    song_index_server_started = MusicIndexHttpServer::Start();
+                    if (!song_index_server_started) {
+                        ESP_LOGW(TAG, "TF-card song index upload server did not start; will retry on next connection");
+                    }
+                }
                 xEventGroupSetBits(event_group_, MAIN_EVENT_NETWORK_CONNECTED);
                 break;
             }
