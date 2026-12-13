@@ -71,7 +71,7 @@ struct ReminderTask {
  * State transitions:
  *  kPending -[trigger time reached]-> kDue -[MarkPlaying]-> kPlaying
  *  kPlaying -[OnPlaybackFinished(kSuccess), speak]-> kAwaitingResponse
- *  kPlaying -[music StartedCallback, play_music]-> kCompleted (one shot) / kPending (recurring)
+ *  kPlaying -[network music PCM start or TF-card command accepted]-> kCompleted (one shot) / kPending (recurring)
  *  kAwaitingResponse -[explicit complete]-> kCompleted (one shot) / kPending (recurring)
  *  kAwaitingResponse -[snooze or response-processing timeout]-> kDue (retried after a delay)
  *  kPlaying -[OnPlaybackFinished(other)]-> kDue
@@ -131,7 +131,7 @@ public:
 
     // A successful utterance starts a response window; it does not complete the reminder.
     void OnPlaybackFinished(uint32_t id, PcmTtsPlayer::Error error);
-    // Completes a non-interactive action only after its external action has actually started.
+    // Completes a non-interactive action after the target player has accepted its start request.
     // Recurring tasks advance to their next scheduled occurrence.
     bool CompleteAutomaticAction(uint32_t id, std::string& out_error);
     bool GetAwaitingResponseTask(ReminderTask& out) const;
