@@ -96,7 +96,7 @@ public:
                             int daily_hour, int daily_minute,
                             int weekly_weekday, int weekly_hour, int weekly_minute,
                             std::string& out_error, ReminderAction action = ReminderAction::kSpeak,
-                            std::string song_id = {});
+                            std::string song_id = {}, int tf_folder = 0, int tf_track = 0);
 
     // Updates only supplied fields, preserves the task type, and returns it to kPending.
     // Schedule fields must match the existing type; daily/weekly schedule changes are unsupported.
