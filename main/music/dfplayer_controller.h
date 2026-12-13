@@ -5,6 +5,7 @@
 #include <array>
 #include <string>
 #include <mutex>
+#include <vector>
 #include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -20,6 +21,7 @@ public:
 
     std::string Play(uint16_t track, uint8_t repeat_count = 1);
     std::string PlayFolder(uint8_t folder, uint8_t track, uint8_t repeat_count = 1);
+    std::string PlayFolderSequence(uint8_t folder, const std::vector<uint8_t>& tracks);
     std::string QueryFolderCount();
     std::string QueryFolderTrackCount(uint8_t folder);
     std::string TogglePlayPause();
@@ -57,6 +59,8 @@ private:
     bool PrepareControlAfterPlaybackEndLocked();
     bool EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& count,
                                       bool& playing, bool& folder_not_found);
+    bool SendFolderSequenceTrackAttemptLocked();
+    void CompleteFolderSequenceTrackLocked(const char* reason);
 
     std::timed_mutex mutex_;
     bool initialized_ = false;
@@ -104,6 +108,10 @@ private:
     bool folder_sequence_active_ = false;
     uint16_t folder_sequence_track_count_ = 0;
     uint16_t folder_sequence_completed_ = 0;
+    std::array<uint8_t, 20> folder_sequence_tracks_{};
+    uint8_t folder_sequence_index_ = 0;
+    uint8_t folder_sequence_attempts_ = 0;
+    int64_t folder_sequence_start_deadline_ms_ = 0;
     uint8_t folder_stopped_confirmations_ = 0;
     uint8_t consecutive_status_query_failures_ = 0;
     bool playback_finished_event_pending_ = false;
