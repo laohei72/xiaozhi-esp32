@@ -49,3 +49,11 @@ python tools/music_index/generate_index.py --root "E:\\" --output "D:\\temp\\son
 - The generated JSON is ignored by Git because it is specific to the user's TF-card contents.
 
 This is only the first stage of the song-name index workflow. Uploading the generated file to LittleFS and querying it from the ESP32 are separate later stages; this utility does not modify firmware.
+
+## Run the generator tests
+
+From the repository root:
+
+```powershell
+python -m unittest tools.music_index.test_generate_index
+```
