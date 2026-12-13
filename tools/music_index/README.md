@@ -48,7 +48,20 @@ python tools/music_index/generate_index.py --root "E:\\" --output "D:\\temp\\son
 - A successful output is written to a temporary file first and then atomically replaces the target file.
 - The generated JSON is ignored by Git because it is specific to the user's TF-card contents.
 
-This is only the first stage of the song-name index workflow. Uploading the generated file to LittleFS and querying it from the ESP32 are separate later stages; this utility does not modify firmware.
+## Import into ESP32
+
+After flashing firmware that includes the TF-card song index feature:
+
+1. Find the ESP32's current Wi-Fi IP address in its boot log.
+2. On a computer connected to the same home LAN, open `http://<ESP32-IP>:8080/music-index`.
+3. Select `tools/music_index/song_index.json` and click the upload button.
+4. Wait for the page to report the imported song count.
+
+The ESP32 receives the file in 1 KB chunks and writes it to a temporary LittleFS file. It validates the JSON version, declared song count, folder/track ranges, duplicate folder-track pairs, and filename/title consistency. Only after every check passes does it atomically replace the previous index. An interrupted or invalid upload leaves the previous index intact.
+
+The firmware caps the index file at 128 KB and each lookup returns at most 10 catalogue entries, or at most 5 candidates for a named-song search. It never sends the entire catalogue in one MCP response. The upload page is intended for use on the same trusted home LAN; do not expose port 8080 to the public internet.
+
+For later TF-card changes, regenerate the JSON and upload it again. No firmware rebuild is needed just to update song names or track mappings.
 
 ## Run the generator tests
 
