@@ -229,6 +229,7 @@ bool DFPlayerController::SendFolderSequenceTrackAttemptLocked() {
  }
  const uint8_t track=folder_sequence_tracks_[folder_sequence_index_];
  ++folder_sequence_attempts_;
+ current_track_=track;
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(current_folder_)<<8)|track);
  ESP_LOGI(TAG,"folder sequence start attempt %u/3: folder=%02d track=%03d index=%u/%u",
           folder_sequence_attempts_,current_folder_,track,folder_sequence_index_+1,folder_sequence_track_count_);
@@ -318,7 +319,8 @@ bool DFPlayerController::RecoverModuleLocked() {
  FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
  playback_elapsed_ms_=0;playback_segment_start_ms_=0;playback_segment_active_=false;
  completed_play_count_=0;repeat_count_=1;
- folder_sequence_track_count_=0;folder_sequence_completed_=0;
+ folder_sequence_track_count_=0;folder_sequence_completed_=0;folder_sequence_skipped_=0;
+ folder_sequence_tracks_.fill(0);folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;
  target_track_valid_=false;current_track_=0;current_folder_=-1;
  last_control_paused_=false;last_control_stopped_=false;
  auto fail=[&](const char* step){
@@ -355,8 +357,8 @@ void DFPlayerController::MonitorPlayback() {
  const bool repeated_bad_frames=invalid_now-last_seen_invalid_frames_>=3;
  last_seen_invalid_frames_=invalid_now;last_seen_event_queue_drops_=event_drops_now;last_seen_response_queue_drops_=response_drops_now;
  if(folder_sequence_active_&&(rx_overflow||repeated_bad_frames)){
-  FailFolderSequenceLocked(rx_overflow?"UART response/event queue overflow":"repeated malformed UART frames");
-  RecoverModuleLocked();return;
+  ESP_LOGW(TAG,"folder sequence continuing despite UART diagnostics: overflow=%s repeated_bad_frames=%s; 0x42 fallback remains active",
+           rx_overflow?"true":"false",repeated_bad_frames?"true":"false");
  }
  uint16_t raw_state=0;
  const bool status_query_ok=QueryLocked(0x42,raw_state);
@@ -873,7 +875,7 @@ std::string DFPlayerController::Status(){
  const int current_repeat=(state==1||state==2)?std::min<int>(repeat_count_,completed_play_count_+1):completed_play_count_;
  static char b[1600];  // Mutex-serialized; keep the JSON buffer off the task stack.
  std::snprintf(b,sizeof(b),
-  "{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_status_valid\":%s,\"tf_card_present\":%s,\"tf_file_count\":%d,\"player_state\":%d,\"player_state_label\":\"%s\",\"player_reported_state\":\"%s\",\"player_state_valid\":%s,\"module_reports_playing\":%s,\"playback_confirmed\":false,\"playback_confirmation\":\"unknown\",\"is_playing\":null,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"current_folder\":%d,\"target_track\":%d,\"target_track_valid\":%s,\"track_identity_confirmed\":false,\"current_folder_track\":%d,\"current_tf_track_index\":0,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"folder_sequence_index\":%u,\"folder_sequence_attempts\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\",\"status_source\":\"cached_snapshot_no_uart_query\"}",
+  "{\"status\":\"observed\",\"confirmed\":false,\"initialized\":true,\"tf_card_status_valid\":%s,\"tf_card_present\":%s,\"tf_file_count\":%d,\"player_state\":%d,\"player_state_label\":\"%s\",\"player_reported_state\":\"%s\",\"player_state_valid\":%s,\"module_reports_playing\":%s,\"playback_confirmed\":false,\"playback_confirmation\":\"unknown\",\"is_playing\":null,\"sequence_state\":\"%s\",\"sequence_fault\":%s,\"current_folder\":%d,\"target_track\":%d,\"target_track_valid\":%s,\"track_identity_confirmed\":false,\"current_folder_track\":%d,\"current_tf_track_index\":0,\"folder_sequence_active\":%s,\"folder_sequence_track_count\":%u,\"folder_sequence_completed\":%u,\"folder_sequence_skipped\":%u,\"folder_sequence_index\":%u,\"folder_sequence_attempts\":%u,\"busy_state\":\"%s\",\"playback_elapsed_seconds_estimate\":%lld,\"repeat_count\":%u,\"completed_play_count\":%u,\"current_repeat_index\":%d,\"remaining_play_count\":%d,\"progress_is_estimate\":true,\"volume\":%d,\"last_command\":\"status\",\"status_source\":\"cached_snapshot_no_uart_query\"}",
   card_valid?"true":"false",card_valid?(tf_card_present_?"true":"false"):"null",file_count,
   state, label, reported, player_state_valid_?"true":"false",state==1?"true":"false",
   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",
