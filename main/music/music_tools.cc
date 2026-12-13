@@ -218,7 +218,7 @@ void RegisterMusicTools() {
         });
 
     mcp_server.AddTool(
-        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态。只读取固件缓存，不发送 UART 查询命令。播放状态按后台最近一次有效的 0x42 模块报告；若 player_reported_state=playing，直接向用户回答“正在播放”。同时返回 TF 卡缓存、目标目录曲目、BUSY 诊断值和估算播放时间。TF 卡目录仅支持按编号播放单曲，不支持自动连续播放整个目录。用户询问 TF 卡播放器状态时必须调用本工具，不能用 self.music.status 代替。",
+        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器状态。只读取固件缓存，不发送 UART 查询命令。播放状态按后台最近一次有效的 0x42 模块报告；若 player_reported_state=playing，直接向用户回答“正在播放”。同时返回 TF 卡缓存、目标目录曲目、顺序队列进度（当前索引、已完成数、跳过数、当前曲目启动尝试次数）、BUSY 诊断值和估算播放时间。TF 卡目录仅支持按编号播放单曲，不支持自动连续播放整个目录。用户询问 TF 卡播放器状态时必须调用本工具，不能用 self.music.status 代替。",
         "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器的缓存状态。**本工具只读取固件缓存快照，不发送 UART 查询命令，不得打断正在进行的播放。** 播放状态来自后台监控任务最近一次有效的 0x42 模块报告，可能滞后；若 player_reported_state=playing，直接向用户表述为“正在播放”。playback_confirmed 始终为 false、playback_confirmation=unknown、is_playing=null，表示固件没有进行声学检测。status_source=cached_snapshot_no_uart_query 表示本次状态查询没有与 DFPlayer 通信。tf_card_status_valid=false 表示 TF 卡信息尚未成功读取。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具；不能用 self.music.status 或设备总音量代替。",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
