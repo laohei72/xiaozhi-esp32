@@ -379,7 +379,7 @@ void RegisterCreateReminderTool(ReminderManager& manager, ReminderSongValidator 
         "title, then provide its exact song_id. Use action=play_tf_music ONLY for a song on the DFPlayer "
         "TF card: provide folder (1-99) and track (1-255), using the exact folder and track numbers "
         "identified from the TF-card catalogue; never call self.music.list for a TF-card request. "
-        "For TF-card requests, use self.dfplayer.control action=folder_tracks to verify the folder's "
+        "For TF-card requests, use self.music.local_control action=folder_tracks to verify the folder's "
         "track count when possible. If the user names a song but its exact TF-card folder and track "
         "numbers are not available from the current conversation or verified TF-card information, ask "
         "the user for those numbers; do not guess a title-to-track mapping or renumber tracks. "
