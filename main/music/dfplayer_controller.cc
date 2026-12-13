@@ -589,7 +589,7 @@ std::string DFPlayerController::PlayFolderSequence(uint8_t folder,const std::vec
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
  if(tracks.empty()||tracks.size()>20)return ResultLocked("rejected",false,"顺序播放必须指定1到20首曲目","local_player_command_rejected");
- for(uint8_t track:tracks)if(track<1||track>255)
+ for(uint8_t track:tracks)if(track==0)
   return ResultLocked("rejected",false,"每首曲目编号必须为001到255","local_player_command_rejected");
  const int card=CheckCardLocked();
  if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");
