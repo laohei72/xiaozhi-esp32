@@ -48,6 +48,14 @@ python tools/music_index/generate_index.py --root "E:\\" --output "D:\\temp\\son
 - A successful output is written to a temporary file first and then atomically replaces the target file.
 - The generated JSON is ignored by Git because it is specific to the user's TF-card contents.
 
+## One-click desktop update and import
+
+On Windows, after pulling this change, double-click `install_desktop_shortcut.bat` once. It creates **更新小智TF卡歌曲索引** on the Windows desktop. Afterwards, double-click that desktop shortcut whenever the TF card contents change. It scans the default `E:\` source, regenerates `song_index.json`, and POSTs it directly to the ESP32 upload endpoint. The script uses `D:\Python311\python.exe` when present, otherwise it falls back to `python` on PATH. The current ESP32 default address is `192.168.3.183`; update `$Esp32Ip` in `update_tf_music_index.ps1` if DHCP assigns a different address.
+
+The script stops before uploading if scanning fails or the generated index is empty. It also checks that the ESP32-reported song count matches the local index. No firmware rebuild or flash is needed for catalogue-only updates.
+
+The manual web upload page remains available at `http://<ESP32-IP>:8080/music-index` if needed.
+
 ## Import into ESP32
 
 After flashing firmware that includes the TF-card song index feature:
