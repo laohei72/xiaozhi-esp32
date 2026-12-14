@@ -12,6 +12,7 @@
 #include "music/music_tools.h"
 #include "music/music_index_http_server.h"
 #include "music/wifi_ota_http_server.h"
+#include "wifi_log_server.h"
 #include "music/dfplayer_controller.h"
 #include "water/water_tools.h"
 #include "settings.h"
@@ -310,6 +311,16 @@ void Application::Initialize() {
                 std::string msg = Lang::Strings::CONNECTED_TO;
                 msg += data;
                 display->ShowNotification(msg.c_str(), 30000);
+                static bool wifi_log_server_started = false;
+                if (!wifi_log_server_started) {
+                    wifi_log_server_started = WifiLogServer::Start();
+                    if (!wifi_log_server_started) {
+                        ESP_LOGW(TAG, "Wi-Fi TCP log server did not start; will retry on next connection");
+                    } else {
+                        ESP_LOGI(TAG, "Wi-Fi TCP log server ready on port 2323");
+                    }
+                }
+
                 // Start the local upload server only after the network stack is ready.
                 // Starting esp_http_server before lwIP initialization causes an Invalid mbox
                 // assertion while creating its listening socket.
