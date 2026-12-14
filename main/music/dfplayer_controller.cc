@@ -594,11 +594,50 @@ std::string DFPlayerController::PlayFolderSequence(uint8_t folder,const std::vec
  const int card=CheckCardLocked();
  if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");
  if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
- // A new sequence replaces any prior playback plan. Clear queued completion events
- // before issuing the stop/start commands so stale events cannot advance this plan.
+ // A new sequence replaces any prior playback plan. Detach the old monitor first:
+ // an old "playing" report must never be accepted as evidence that this new track started.
+ FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ playback_monitor_active_=false;folder_sequence_active_=false;
+ folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
+ monitor_paused_=false;last_control_paused_=false;last_control_stopped_=true;
+ playback_seen_playing_=false;playback_segment_active_=false;
+ player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+ target_track_valid_=false;current_track_=0;current_folder_=folder;
+ folder_sequence_start_deadline_ms_=0;folder_stopped_confirmations_=0;
+ ClearFolderSequenceEventsLocked();
  if(!SendCommandLocked(0x16,0,false))
-  return ResultLocked("failed",false,"停止旧播放任务失败","local_player_command_failed");
- vTaskDelay(pdMS_TO_TICKS(250));
+  return ResultLocked("failed",false,"停止旧播放任务失败；本次请求已取消","local_player_command_failed");
+
+ // Confirm that the previous playback has actually stopped before issuing a new
+ // folder command. DFPlayer status=playing before this barrier belongs to the old
+ // session and must not poison the new sequence state.
+ bool old_playback_stopped=false;
+ for(int attempt=0;attempt<3;++attempt){
+  vTaskDelay(pdMS_TO_TICKS(250));
+  uint16_t raw_state=0;
+  if(!QueryLocked(0x42,raw_state))continue;
+  const uint8_t device=static_cast<uint8_t>(raw_state>>8);
+  const uint8_t state=static_cast<uint8_t>(raw_state&0xFF);
+  if(device==0x02&&state==0){
+   old_playback_stopped=true;
+   player_reported_state_=0;player_state_valid_=true;
+   break;
+  }
+  ESP_LOGW(TAG,"new folder sequence waiting for stop confirmation: attempt=%d/3 report=0x%04X",
+           attempt+1,raw_state);
+ }
+ if(!old_playback_stopped){
+  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+  playback_monitor_active_=false;folder_sequence_active_=false;
+  folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
+  folder_sequence_track_count_=0;folder_sequence_tracks_.fill(0);
+  folder_sequence_completed_=0;folder_sequence_skipped_=0;
+  folder_sequence_index_=0;folder_sequence_attempts_=0;
+  folder_sequence_start_deadline_ms_=0;target_track_valid_=false;
+  current_track_=0;current_folder_=-1;
+  last_status_="stop_unconfirmed";last_confirmed_=false;
+  return ResultLocked("error",false,"无法确认旧播放已经停止，本次请求已安全取消；播放器状态已释放","local_player_stop_not_confirmed");
+ }
  ClearFolderSequenceEventsLocked();
  folder_sequence_tracks_.fill(0);
  std::copy(tracks.begin(),tracks.end(),folder_sequence_tracks_.begin());
