@@ -221,6 +221,79 @@ bool DFPlayerController::EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& 
  if (count > 0) folder_track_cache_[folder] = count;
  return true;
 }
+bool DFPlayerController::StopAndConfirmPlaybackLocked() {
+ // Every new play request starts a new playback session. First detach all
+ // software state from the previous session, then require a fresh stopped
+ // report before sending a new track command.
+ FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ playback_monitor_active_=false;
+ folder_sequence_active_=false;
+ folder_sequence_state_=FolderSequenceState::kIdle;
+ sequence_fault_=false;
+ monitor_paused_=false;
+ last_control_paused_=false;
+ last_control_stopped_=true;
+ playback_seen_playing_=false;
+ playback_segment_active_=false;
+ playback_confirmed_=false;
+ player_reported_state_=-1;
+ player_state_valid_=false;
+ target_track_valid_=false;
+ current_track_=0;
+ current_folder_=-1;
+ folder_sequence_track_count_=0;
+ folder_sequence_tracks_.fill(0);
+ folder_sequence_completed_=0;
+ folder_sequence_skipped_=0;
+ folder_sequence_index_=0;
+ folder_sequence_attempts_=0;
+ folder_sequence_start_deadline_ms_=0;
+ folder_stopped_confirmations_=0;
+ playback_finished_event_pending_=false;
+ playback_finished_event_track_=0;
+ ClearFolderSequenceEventsLocked();
+
+ if(!SendCommandLocked(0x16,0,false)) {
+  last_status_="stop_failed";
+  last_confirmed_=false;
+  ESP_LOGW(TAG,"new playback session cancelled: stop command TX failed");
+  return false;
+ }
+
+ for(int attempt=0;attempt<3;++attempt) {
+  vTaskDelay(pdMS_TO_TICKS(250));
+  uint16_t raw_state=0;
+  if(!QueryLocked(0x42,raw_state)) continue;
+  const uint8_t device=static_cast<uint8_t>(raw_state>>8);
+  const uint8_t state=static_cast<uint8_t>(raw_state&0xFF);
+  if(device==0x02&&state==0) {
+   player_reported_state_=0;
+   player_state_valid_=true;
+   last_status_="stopped";
+   last_confirmed_=true;
+   ESP_LOGI(TAG,"new playback session stop barrier confirmed (attempt=%d/3)",attempt+1);
+   return true;
+  }
+  ESP_LOGW(TAG,"new playback session waiting for stop confirmation: attempt=%d/3 report=0x%04X",
+           attempt+1,raw_state);
+ }
+
+ player_reported_state_=-1;
+ player_state_valid_=false;
+ playback_confirmed_=false;
+ playback_monitor_active_=false;
+ folder_sequence_active_=false;
+ folder_sequence_state_=FolderSequenceState::kIdle;
+ sequence_fault_=false;
+ target_track_valid_=false;
+ current_track_=0;
+ current_folder_=-1;
+ last_status_="stop_unconfirmed";
+ last_confirmed_=false;
+ ESP_LOGW(TAG,"new playback session cancelled: previous playback stop was not confirmed");
+ return false;
+}
+
 bool DFPlayerController::SendFolderSequenceTrackAttemptLocked() {
  if(!folder_sequence_active_||folder_sequence_index_>=folder_sequence_track_count_)return false;
  if(folder_sequence_attempts_>=3){
@@ -561,6 +634,7 @@ std::string DFPlayerController::Play(uint16_t t, uint8_t repeat_count){
  if(t<1||t>3000)return ResultLocked("rejected",false,"根目录曲目编号必须为1到3000","local_player_command_rejected");
  if(repeat_count<1||repeat_count>99)return ResultLocked("rejected",false,"播放次数必须为1到99","local_player_command_rejected");
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
+ if(!StopAndConfirmPlaybackLocked())return ResultLocked("error",false,"旧播放状态未能确认清除，本次播放已取消；播放器任务状态已释放","local_player_stop_not_confirmed");
  if(!SendCommandLocked(0x03,t))return ResultLocked("failed",false,"播放命令发送失败","local_player_command_failed");
  current_track_=t;current_folder_=0;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"根目录播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
@@ -574,9 +648,8 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  int card=CheckCardLocked();if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
  const uint16_t parameter=static_cast<uint16_t>((static_cast<uint16_t>(folder)<<8)|track);
  ESP_LOGI(TAG,"play folder=%02u track=%03u using command 0x0F parameter=0x%04X",folder,track,parameter);
- // A fresh play request is not a track transition. Do not issue a volume
- // query here; 0x43 is reserved for the confirmed end-of-track transition
- // workaround inside MonitorPlayback().
+ if(!StopAndConfirmPlaybackLocked())return ResultLocked("error",false,"旧播放状态未能确认清除，本次播放已取消；播放器任务状态已释放","local_player_stop_not_confirmed");
+ // 0x43 remains reserved for confirmed end-of-track transitions.
  if(!SendCommandLocked(0x0F,parameter,true))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
  current_folder_=folder;current_track_=track;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
@@ -594,50 +667,9 @@ std::string DFPlayerController::PlayFolderSequence(uint8_t folder,const std::vec
  const int card=CheckCardLocked();
  if(card<0)return ResultLocked("timeout",false,"无法确认TF卡状态","local_player_command_timeout");
  if(card==0)return ResultLocked("error",false,"DFPlayer未检测到TF卡","local_player_no_tf_card");
- // A new sequence replaces any prior playback plan. Detach the old monitor first:
- // an old "playing" report must never be accepted as evidence that this new track started.
- FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
- playback_monitor_active_=false;folder_sequence_active_=false;
- folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
- monitor_paused_=false;last_control_paused_=false;last_control_stopped_=true;
- playback_seen_playing_=false;playback_segment_active_=false;
- player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
- target_track_valid_=false;current_track_=0;current_folder_=folder;
- folder_sequence_start_deadline_ms_=0;folder_stopped_confirmations_=0;
- ClearFolderSequenceEventsLocked();
- if(!SendCommandLocked(0x16,0,false))
-  return ResultLocked("failed",false,"停止旧播放任务失败；本次请求已取消","local_player_command_failed");
-
- // Confirm that the previous playback has actually stopped before issuing a new
- // folder command. DFPlayer status=playing before this barrier belongs to the old
- // session and must not poison the new sequence state.
- bool old_playback_stopped=false;
- for(int attempt=0;attempt<3;++attempt){
-  vTaskDelay(pdMS_TO_TICKS(250));
-  uint16_t raw_state=0;
-  if(!QueryLocked(0x42,raw_state))continue;
-  const uint8_t device=static_cast<uint8_t>(raw_state>>8);
-  const uint8_t state=static_cast<uint8_t>(raw_state&0xFF);
-  if(device==0x02&&state==0){
-   old_playback_stopped=true;
-   player_reported_state_=0;player_state_valid_=true;
-   break;
-  }
-  ESP_LOGW(TAG,"new folder sequence waiting for stop confirmation: attempt=%d/3 report=0x%04X",
-           attempt+1,raw_state);
- }
- if(!old_playback_stopped){
-  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
-  playback_monitor_active_=false;folder_sequence_active_=false;
-  folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
-  folder_sequence_track_count_=0;folder_sequence_tracks_.fill(0);
-  folder_sequence_completed_=0;folder_sequence_skipped_=0;
-  folder_sequence_index_=0;folder_sequence_attempts_=0;
-  folder_sequence_start_deadline_ms_=0;target_track_valid_=false;
-  current_track_=0;current_folder_=-1;
-  last_status_="stop_unconfirmed";last_confirmed_=false;
-  return ResultLocked("error",false,"无法确认旧播放已经停止，本次请求已安全取消；播放器状态已释放","local_player_stop_not_confirmed");
- }
+ // Sequence playback uses the same session boundary as ordinary play requests.
+ if(!StopAndConfirmPlaybackLocked())
+  return ResultLocked("error",false,"旧播放状态未能确认清除，本次顺序播放已取消；播放器任务状态已释放","local_player_stop_not_confirmed");
  ClearFolderSequenceEventsLocked();
  folder_sequence_tracks_.fill(0);
  std::copy(tracks.begin(),tracks.end(),folder_sequence_tracks_.begin());
