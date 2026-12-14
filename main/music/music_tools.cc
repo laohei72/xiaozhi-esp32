@@ -145,7 +145,7 @@ void RegisterMusicTools() {
     static Property local_limit("limit", kPropertyTypeInteger, 10, 1, 10);
     mcp_server.AddTool(
         "self.music.local_list",
-        "查询已经导入ESP32 LittleFS的DFPlayer TF卡歌曲名称索引。**这是TF卡本地曲库，不是电脑局域网网络音乐曲库。** 用户询问TF卡有哪些歌曲、按名称查找TF卡歌曲，或要求播放一首有名字的TF卡歌曲时，必须先调用本工具；不得用self.music.list代替。按歌名查找时将query设为用户说出的歌曲名称，本工具最多返回5个候选，匹配歌曲名称或目录名称；结合候选中的name、folder、track判断语音识别的同音字或小幅转写错误。若候选不唯一，先向用户确认，不得猜测。若用户要求列出曲库，query留空，每次最多返回10首；has_more=true时，下一次调用必须使用上次返回的next_offset，limit保持10，直到has_more=false。**严禁一次性请求或输出全部歌曲。** 找到目标后，调用self.music.local_control action=play_folder，folder使用候选的folder，value使用候选的track。索引尚未导入时，告知用户先通过电脑浏览器导入song_index.json。",
+        "查询已经导入ESP32 LittleFS的DFPlayer TF卡歌曲名称索引。**这是TF卡本地曲库，不是电脑局域网网络音乐曲库。** 用户询问TF卡有哪些歌曲、按名称查找TF卡歌曲，或要求播放一首有名字的TF卡歌曲时，必须先调用本工具；不得用self.music.list代替。按歌名查找时将query设为用户说出的歌曲名称，本工具最多返回5个候选，匹配歌曲名称或目录名称；结合候选中的name、folder、track判断语音识别的同音字或小幅转写错误。若候选不唯一，先向用户确认，不得猜测。若用户要求列出曲库，query留空，每次最多返回10首；has_more=true时，下一次调用必须使用上次返回的next_offset，limit保持10，直到has_more=false。**严禁一次性请求或输出全部歌曲。** 用户只说“随便播放一首”“随机放一首”但没有指定歌曲时，本工具没有随机选歌能力：不得把第一页第一首当成随机结果，不得猜测歌曲编号或调用播放控制；应明确告知目前无法随机选歌。用户说“播放所有歌曲”或“播放全部”时，本工具没有全曲库播放能力：不得把第一页或前20首冒充全部歌曲，不得拼凑不完整队列或调用播放控制；应明确告知目前不支持。找到用户明确指定的歌曲后，调用self.music.local_control action=play_folder，folder使用候选的folder，value使用候选的track。索引尚未导入时，告知用户先通过电脑浏览器导入song_index.json。",
         PropertyList({local_query, local_offset, local_limit}),
         [](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -238,7 +238,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.local_status",
-        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器的缓存状态。**本工具只读取固件缓存快照，不发送 UART 查询命令，不得打断正在进行的播放。** 播放状态来自后台监控任务最近一次有效的 0x42 模块报告，可能滞后；若 player_reported_state=playing，直接向用户表述为“正在播放”。playback_confirmed 始终为 false、playback_confirmation=unknown、is_playing=null，表示固件没有进行声学检测。status_source=cached_snapshot_no_uart_query 表示本次状态查询没有与 DFPlayer 通信。tf_card_status_valid=false 表示 TF 卡信息尚未成功读取。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具；不能用 self.music.status 或设备总音量代替。",
+        "查询 ESP32 外接 DFPlayer Mini 硬件 MP3 播放器的缓存状态。**本工具只读取固件缓存快照，不发送 UART 查询命令，不得打断正在进行的播放。** 播放状态来自后台监控任务最近一次有效的 0x42 模块报告，可能滞后；若 player_reported_state=playing，只能表述为“DFPlayer模块报告播放中，实际播放未确认”，不得直接断言正在出声。playback_confirmed 始终为 false、playback_confirmation=unknown、is_playing=null，表示固件没有进行声学检测；若 sequence_state=starting/active 但播放状态未确认，应如实报告未能确认播放，不得虚报成功。status_source=cached_snapshot_no_uart_query 表示本次状态查询没有与 DFPlayer 通信。tf_card_status_valid=false 表示 TF 卡信息尚未成功读取。用户询问 TF 卡播放器、硬件 MP3 或独立扬声器状态时必须调用本工具；不能用 self.music.status 或设备总音量代替。",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
             return ParseLocalPlayerResult(DFPlayerController::GetInstance().Status());
