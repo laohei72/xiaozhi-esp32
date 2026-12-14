@@ -2,7 +2,7 @@
 
 > 面向第一次接触本项目的使用者。本文说明设备功能、部署、日常语音操作、电脑音乐服务器、DFPlayer TF 卡音乐、串口与烧录命令，以及常见故障处理。
 >
-> 项目分支：\`feature/music-playback\`。本文以该分支当前代码和已经记录的实机验证为依据。不同家庭网络的 IP、盘符和硬件接线可能不同，使用前先核对“本机默认环境”。
+> 项目分支：`feature/music-playback`。本文以该分支当前代码和已经记录的实机验证为依据。不同家庭网络的 IP、盘符和硬件接线可能不同，使用前先核对“本机默认环境”。
 
 ---
 
@@ -102,8 +102,8 @@ DFPlayer Mini 是另一套独立播放器，直接读取插入 DFPlayer 的 TF �
 
 项目还保留水净化器 MCP 接入：
 
-- \`water.get_status\`：查询状态。
-- \`water.control\`：发送控制请求。
+- `water.get_status`：查询状态。
+- `water.control`：发送控制请求。
 
 水净化器当前连接稳定性不足，且设备目前不能方便地重新刷写，因此它不是本手册的主要操作路径。出现超时先确认设备在线，不要为了排查水净化器而改动音乐或提醒模块。
 
@@ -113,14 +113,14 @@ DFPlayer Mini 是另一套独立播放器，直接读取插入 DFPlayer 的 TF �
 
 | 功能 | 电脑网络音乐 | TF 卡本地音乐 |
 |---|---|---|
-| 音源 | 电脑 \`D:\\Music\` | 插在 DFPlayer Mini 上的 TF 卡 |
+| 音源 | 电脑 `D:\Music` | 插在 DFPlayer Mini 上的 TF 卡 |
 | 播放设备 | ESP32 主音频链路 | DFPlayer Mini 模块 |
 | 扬声器 | MAX98357A 主扬声器 | DFPlayer 独立扬声器 |
 | 网络依赖 | 电脑服务器和家庭局域网必须可用 | 播放本身不依赖电脑音乐服务器 |
 | 歌曲查找 | 网络曲库 API | ESP32 LittleFS 中的 song_index.json |
 | 歌曲标识 | 服务器生成的 song_id | folder + track 数字编号 |
 | 更新方式 | 把歌曲放入电脑目录，服务器扫描/刷新 | 更新 TF 卡后重新生成并上传索引 |
-| MCP 工具 | \`self.music.list/control/status/history/refresh\` | \`self.music.local_list/local_control/local_status\` |
+| MCP 工具 | `self.music.list/control/status/history/refresh` | `self.music.local_list/local_control/local_status` |
 
 **最重要的区分：**
 
@@ -130,15 +130,15 @@ DFPlayer Mini 是另一套独立播放器，直接读取插入 DFPlayer 的 TF �
 
 ### 2.1 主要软件模块
 
-- \`Application\`：设备主流程、MCP 调度、音频仲裁、提醒和音乐之间的协调。
-- \`ReminderManager\`：提醒任务创建、状态流转、持久化和到期调度。
-- \`PcmTtsPlayer\`：提醒语音 PCM 播放。
-- \`MusicPlayer\`：电脑网络 PCM 音乐播放、暂停和断点恢复。
-- \`MusicLibraryClient\`：电脑音乐服务器曲库读取。
-- \`DFPlayerController\`：DFPlayer UART 控制、状态接收和播放监控。
-- \`MusicIndexManager\`：TF 卡歌曲名称索引读取、搜索和分页。
-- \`MusicIndexHttpServer\`：ESP32 的 TF 卡索引上传网页和 HTTP 接口。
-- \`MusicHistoryManager\`：网络音乐播放历史记录。
+- `Application`：设备主流程、MCP 调度、音频仲裁、提醒和音乐之间的协调。
+- `ReminderManager`：提醒任务创建、状态流转、持久化和到期调度。
+- `PcmTtsPlayer`：提醒语音 PCM 播放。
+- `MusicPlayer`：电脑网络 PCM 音乐播放、暂停和断点恢复。
+- `MusicLibraryClient`：电脑音乐服务器曲库读取。
+- `DFPlayerController`：DFPlayer UART 控制、状态接收和播放监控。
+- `MusicIndexManager`：TF 卡歌曲名称索引读取、搜索和分页。
+- `MusicIndexHttpServer`：ESP32 的 TF 卡索引上传网页和 HTTP 接口。
+- `MusicHistoryManager`：网络音乐播放历史记录。
 
 ---
 
@@ -189,16 +189,16 @@ GPIO38 的 BUSY 只作为辅助诊断信息；固件不会把 BUSY 电平当成�
 
 | 设备/服务 | 地址 | 用途 |
 |---|---|---|
-| 电脑音乐服务器 | \`192.168.3.180:8765\` | 网络音乐曲库和 PCM 音频流 |
-| ESP32-S3 | \`192.168.3.183\` | 当前设备 Wi-Fi 地址 |
-| ESP32 TF 索引上传 | \`192.168.3.183:8080\` | 上传 TF 卡 song_index.json |
+| 电脑音乐服务器 | `192.168.3.180:8765` | 网络音乐曲库和 PCM 音频流 |
+| ESP32-S3 | `192.168.3.183` | 当前设备 Wi-Fi 地址 |
+| ESP32 TF 索引上传 | `192.168.3.183:8080` | 上传 TF 卡 song_index.json |
 
 这两个 HTTP 服务不是同一台设备：
 
-- \`192.168.3.180:8765\` 是电脑。
-- \`192.168.3.183:8080\` 是 ESP32。
+- `192.168.3.180:8765` 是电脑。
+- `192.168.3.183:8080` 是 ESP32。
 
-IP 地址可能因 DHCP 租约变化。若 ESP32 地址变化，TF 卡一键上传脚本中的 \`$Esp32Ip\` 也需要同步更新。电脑地址变化时，需要同步检查固件中网络音乐服务器的配置，并重新构建/烧录应用固件。
+IP 地址可能因 DHCP 租约变化。若 ESP32 地址变化，TF 卡一键上传脚本中的 `$Esp32Ip` 也需要同步更新。电脑地址变化时，需要同步检查固件中网络音乐服务器的配置，并重新构建/烧录应用固件。
 
 ---
 
@@ -276,17 +276,17 @@ IP 地址可能因 DHCP 租约变化。若 ESP32 地址变化，TF 卡一键上�
 
 TF 卡编号规则：
 
-- 目录编号是目录名前两位数字，例如 \`01-cijiumen\` 对应目录 1。
-- 曲目编号是文件名前三位数字，例如 \`004-歌曲名.mp3\` 对应曲目 4。
+- 目录编号是目录名前两位数字，例如 `01-cijiumen` 对应目录 1。
+- 曲目编号是文件名前三位数字，例如 `004-歌曲名.mp3` 对应曲目 4。
 - 目录播放使用目录号 + 曲目号，不按 Windows 文件资源管理器显示顺序猜编号。
 - 按歌曲名称播放时，助手必须先搜索导入的 TF 卡索引；有多个候选时应先向用户确认。
 
 ### 5.3 网络音乐和 TF 卡状态查询不能混用
 
-- “电脑网络音乐现在播放什么？”查询 \`self.music.status\`。
-- “TF 卡播放器现在什么状态？”查询 \`self.music.local_status\`。
-- 网络音乐播放历史查询 \`self.music.history\`。
-- TF 卡索引歌曲名称查询 \`self.music.local_list\`。
+- “电脑网络音乐现在播放什么？”查询 `self.music.status`。
+- “TF 卡播放器现在什么状态？”查询 `self.music.local_status`。
+- 网络音乐播放历史查询 `self.music.history`。
+- TF 卡索引歌曲名称查询 `self.music.local_list`。
 
 TF 卡状态来自 DFPlayer 最近一次有效状态报告，可能有短暂延迟。它不是声学检测；如果模块报告 playing，但扬声器没有声音，需要另外检查 TF 卡文件、扬声器接线、功放供电和 DFPlayer 模块。
 
@@ -345,7 +345,7 @@ TF 卡状态来自 DFPlayer 最近一次有效状态报告，可能有短暂延�
 
 示例：“10 分钟后提醒我休息，然后播放彩云追月。”
 
-助手必须先从电脑曲库搜索歌曲并取得准确 song_id，再创建一条动作是 \`play_music\` 的复合提醒。
+助手必须先从电脑曲库搜索歌曲并取得准确 song_id，再创建一条动作是 `play_music` 的复合提醒。
 
 到期后：
 
@@ -357,7 +357,7 @@ TF 卡状态来自 DFPlayer 最近一次有效状态报告，可能有短暂延�
 
 示例：“10 分钟后提醒我休息，然后播放 TF 卡里的春晓。”
 
-助手必须先通过 \`self.music.local_list\` 查到准确的目录号和曲目号，再创建 \`play_tf_music\` 提醒。
+助手必须先通过 `self.music.local_list` 查到准确的目录号和曲目号，再创建 `play_tf_music` 提醒。
 
 到期后：
 
@@ -381,15 +381,15 @@ TF 卡状态来自 DFPlayer 最近一次有效状态报告，可能有短暂延�
 
 | 项目 | 默认值 |
 |---|---|
-| Python | \`D:\\Python311\\python.exe\` |
-| FFmpeg | \`C:\\ffmpeg\\ffmpeg.exe\` |
-| 原始音乐目录 | \`D:\\Music\` |
-| PCM 缓存目录 | \`D:\\project\\doubaoreminder\\xiaozhi-esp32\\.xiaozhi_music_cache\` |
-| HTTP 端口 | \`8765\` |
-| 电脑当前局域网 IP | \`192.168.3.180\` |
-| 曲库 API | \`http://192.168.3.180:8765/api/v1/songs\` |
+| Python | `D:\Python311\python.exe` |
+| FFmpeg | `C:\ffmpeg\ffmpeg.exe` |
+| 原始音乐目录 | `D:\Music` |
+| PCM 缓存目录 | `D:\project\doubaoreminder\xiaozhi-esp32\.xiaozhi_music_cache` |
+| HTTP 端口 | `8765` |
+| 电脑当前局域网 IP | `192.168.3.180` |
+| 曲库 API | `http://192.168.3.180:8765/api/v1/songs` |
 
-原始歌曲放在 \`D:\\Music\`。可以使用子目录整理，服务器会递归扫描支持的音频格式。
+原始歌曲放在 `D:\Music`。可以使用子目录整理，服务器会递归扫描支持的音频格式。
 
 支持：MP3、WAV、FLAC、M4A、AAC、OGG、OPUS、WMA、AIFF、APE，以及符合要求的裸 PCM。
 
@@ -402,7 +402,7 @@ ESP32 播放端接收统一格式：
 - 单声道。
 - 裸 PCM，不含 WAV 文件头。
 
-每秒约 48,000 字节。MP3 等源文件由 FFmpeg 转码，生成的 PCM 放在隐藏缓存目录 \`.xiaozhi_music_cache\`。源文件仍保留在 \`D:\\Music\`。
+每秒约 48,000 字节。MP3 等源文件由 FFmpeg 转码，生成的 PCM 放在隐藏缓存目录 `.xiaozhi_music_cache`。源文件仍保留在 `D:\Music`。
 
 服务器会根据源文件大小和修改时间判断缓存是否有效：
 
@@ -412,31 +412,31 @@ ESP32 播放端接收统一格式：
 - 删除缓存：下次扫描会重新生成。
 - 不要把隐藏缓存当成原始音乐目录，也不要随意移动或清空它。
 
-不要将普通 MP3 文件直接改名为 \`.pcm\`。服务器会把 \`.pcm\` 当成已经符合 24kHz、单声道、16-bit little-endian 的裸 PCM 文件，不会再转换。
+不要将普通 MP3 文件直接改名为 `.pcm`。服务器会把 `.pcm` 当成已经符合 24kHz、单声道、16-bit little-endian 的裸 PCM 文件，不会再转换。
 
 ### 7.3 启动、查看和关闭服务器
 
 当前已有 Windows 计划任务：
 
-- \`MusicServer-Startup\`
-- \`MusicServer-Wake\`
-- \`MusicServer-HealthCheck\`
+- `MusicServer-Startup`
+- `MusicServer-Wake`
+- `MusicServer-HealthCheck`
 
 这些任务用于开机、唤醒和健康检查。桌面管理快捷方式只管理这三个已存在任务的启用状态并启动/停止服务，不重写其触发器和执行参数。
 
 如果尚未创建管理快捷方式，在项目目录执行：
 
-\`\`\`powershell
-cd D:\\project\\doubaoreminder\\xiaozhi-esp32
-powershell -NoProfile -ExecutionPolicy Bypass -File .\\tools\\music_server\\windows_service\\Install-MusicServer-Shortcuts.ps1
-\`\`\`
+```powershell
+cd D:\project\doubaoreminder\xiaozhi-esp32
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\music_server\windows_service\Install-MusicServer-Shortcuts.ps1
+```
 
 它会在桌面创建四个快捷方式：
 
-- \`Xiaozhi Music Server Manager\`：菜单。
-- \`Start Xiaozhi Music Server\`：启动。
-- \`Stop Xiaozhi Music Server\`：关闭。
-- \`Xiaozhi Music Server Status\`：查看状态。
+- `Xiaozhi Music Server Manager`：菜单。
+- `Start Xiaozhi Music Server`：启动。
+- `Stop Xiaozhi Music Server`：关闭。
+- `Xiaozhi Music Server Status`：查看状态。
 
 管理器菜单提供启动、关闭、状态查看和退出。启动会启用三个既有计划任务，并调用 Wake 任务，最多等待 75 秒检查 API。关闭会先禁用任务，再停止对应 Python 服务进程，避免自动恢复任务马上重新拉起服务。
 
@@ -444,42 +444,42 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\\tools\\music_server\\wind
 
 如果快捷方式不可用，可在 PowerShell 执行：
 
-\`\`\`powershell
-D:\\Python311\\python.exe .\\tools\\music_server\\music_server.py --music-dir D:\\Music --cache-dir D:\\project\\doubaoreminder\\xiaozhi-esp32\\.xiaozhi_music_cache --ffmpeg C:\\ffmpeg\\ffmpeg.exe --port 8765
-\`\`\`
+```powershell
+D:\Python311\python.exe .\tools\music_server\music_server.py --music-dir D:\Music --cache-dir D:\project\doubaoreminder\xiaozhi-esp32\.xiaozhi_music_cache --ffmpeg C:\ffmpeg\ffmpeg.exe --port 8765
+```
 
-在项目根目录执行。服务启动后保持窗口打开；按 \`Ctrl+C\` 正常停止。
+在项目根目录执行。服务启动后保持窗口打开；按 `Ctrl+C` 正常停止。
 
 ### 7.5 验证服务器是否正常
 
 在电脑浏览器打开：
 
-\`\`\`text
+```text
 http://127.0.0.1:8765/api/v1/songs
-\`\`\`
+```
 
 如果本机可打开，再打开：
 
-\`\`\`text
+```text
 http://192.168.3.180:8765/api/v1/songs
-\`\`\`
+```
 
-应返回 JSON，其中包含 \`version\`、\`format\` 和 \`songs\`。如果歌曲数组为空，检查 \`D:\\Music\` 是否有支持的音频文件，以及 FFmpeg 是否正常。
+应返回 JSON，其中包含 `version`、`format` 和 `songs`。如果歌曲数组为空，检查 `D:\Music` 是否有支持的音频文件，以及 FFmpeg 是否正常。
 
 也可以在 PowerShell 检查：
 
-\`\`\`powershell
+```powershell
 Invoke-RestMethod http://127.0.0.1:8765/api/v1/songs
-\`\`\`
+```
 
 ### 7.6 添加歌曲、刷新曲库
 
-1. 将音乐文件复制到 \`D:\\Music\` 或其子目录。
+1. 将音乐文件复制到 `D:\Music` 或其子目录。
 2. 等待服务器扫描，或通过语音说“刷新电脑音乐曲库”。
 3. 等待刷新完成。
 4. 再说“在电脑曲库里找某某歌曲”。
 
-\`self.music.refresh\` 用于显式启动一次异步刷新；普通歌曲搜索不应该反复刷新。服务器每次收到曲库 API 请求时也会扫描目录，但不变的源文件会复用 PCM 缓存。
+`self.music.refresh` 用于显式启动一次异步刷新；普通歌曲搜索不应该反复刷新。服务器每次收到曲库 API 请求时也会扫描目录，但不变的源文件会复用 PCM 缓存。
 
 ### 7.7 曲库容量边界
 
@@ -493,20 +493,20 @@ Invoke-RestMethod http://127.0.0.1:8765/api/v1/songs
 
 当前索引生成器要求 TF 卡根目录为：
 
-\`\`\`text
-E:\\
-  01-cijiumen\\
+```text
+E:\
+  01-cijiumen\
     001-歌曲名称.mp3
     002-另一首歌曲.mp3
-  02-其他目录\\
+  02-其他目录\
     001-歌曲名称.mp3
-\`\`\`
+```
 
 规则：
 
-- 一级目录名称：两位数字 + 连字符 + 目录名称，例如 \`01-cijiumen\`。
+- 一级目录名称：两位数字 + 连字符 + 目录名称，例如 `01-cijiumen`。
 - 目录编号范围：01-99。
-- 歌曲文件名：三位数字 + 连字符 + 歌曲名称 + \`.mp3\`。
+- 歌曲文件名：三位数字 + 连字符 + 歌曲名称 + `.mp3`。
 - 曲目编号范围：001-255。
 - 歌曲名称可以有中文、英文、空格、括号和连字符。
 - 目录内文件按数字编号映射，不按文件系统排列顺序。
@@ -514,31 +514,31 @@ E:\\
 - 当前生成器只扫描 TF 卡根目录下一层数字目录；不递归扫描更深层目录。
 - 生成器不复制、移动或删除 TF 卡上的歌曲文件。
 
-例如 \`01-cijiumen\\004-小米儿Slap-辞·九门回忆.mp3\` 映射为 folder=1、track=4。
+例如 `01-cijiumen\004-小米儿Slap-辞·九门回忆.mp3` 映射为 folder=1、track=4。
 
 ### 8.2 更新歌曲后的一键索引导入
 
 现在已提供桌面快捷方式。首次安装：
 
-1. 将 TF 卡插入电脑，确认盘符仍为 \`E:\`。
+1. 将 TF 卡插入电脑，确认盘符仍为 `E:`。
 2. 拉取项目最新代码。
-3. 在项目根目录双击 \`install_desktop_shortcut.bat\`。
+3. 在项目根目录双击 `install_desktop_shortcut.bat`。
 4. Windows 桌面会出现 **更新小智TF卡歌曲索引**。
 
 以后每次更换 TF 卡歌曲，只需：
 
 1. 将更新后的 TF 卡插入电脑。
-2. 确认盘符仍为 \`E:\`。
-3. 确认 ESP32 已开机、联网，当前 IP 仍为 \`192.168.3.183\`。
+2. 确认盘符仍为 `E:`。
+3. 确认 ESP32 已开机、联网，当前 IP 仍为 `192.168.3.183`。
 4. 双击桌面的 **更新小智TF卡歌曲索引**。
 5. 等待窗口显示导入成功和歌曲数量。
 
 脚本自动完成：
 
-- 扫描 \`E:\\\`。
+- 扫描 `E:\`。
 - 检查目录和文件编号。
-- 生成 \`tools/music_index/song_index.json\`。
-- POST 上传到 \`http://192.168.3.183:8080/music-index/upload\`。
+- 生成 `tools/music_index/song_index.json`。
+- POST 上传到 `http://192.168.3.183:8080/music-index/upload`。
 - 对比电脑生成数量与 ESP32 返回数量。
 - 显示成功/失败信息。
 
@@ -546,13 +546,13 @@ E:\\
 
 若 ESP32 的 DHCP 地址变化，编辑：
 
-\`tools/music_index/update_tf_music_index.ps1\`
+`tools/music_index/update_tf_music_index.ps1`
 
 将其中：
 
-\`\`\`powershell
+```powershell
 $Esp32Ip = "192.168.3.183"
-\`\`\`
+```
 
 改为设备当前 IP。当前设备 IP 可从串口启动日志中的 Wi-Fi/IP 信息确认。
 
@@ -560,33 +560,33 @@ $Esp32Ip = "192.168.3.183"
 
 从项目根目录运行：
 
-\`\`\`powershell
+```powershell
 python tools/music_index/generate_index.py --check-only
 python tools/music_index/generate_index.py
-\`\`\`
+```
 
 第一条只检查，不写入文件；第二条生成 JSON。
 
 然后浏览器打开：
 
-\`\`\`text
+```text
 http://192.168.3.183:8080/music-index
-\`\`\`
+```
 
-选择 \`tools/music_index/song_index.json\`，点击上传。网页显示“导入成功”和歌曲数量后才算完成。
+选择 `tools/music_index/song_index.json`，点击上传。网页显示“导入成功”和歌曲数量后才算完成。
 
 也可以用 PowerShell 直接 POST（在 ESP32 地址正确时）：
 
-\`\`\`powershell
-Invoke-RestMethod -Uri http://192.168.3.183:8080/music-index/upload -Method Post -InFile .\\tools\\music_index\\song_index.json -ContentType application/json
-\`\`\`
+```powershell
+Invoke-RestMethod -Uri http://192.168.3.183:8080/music-index/upload -Method Post -InFile .\tools\music_index\song_index.json -ContentType application/json
+```
 
 ### 8.4 索引如何保存
 
 ESP32 保存位置：
 
-- 正式索引：\`/reminders/song_index.json\`
-- 上传临时文件：\`/reminders/song_index.upload.tmp\`
+- 正式索引：`/reminders/song_index.json`
+- 上传临时文件：`/reminders/song_index.upload.tmp`
 
 上传以 1KB 分块写入临时文件。ESP32 校验 JSON 版本、歌曲数量、目录编号、曲目编号、重复映射和文件名信息；全部通过后才原子替换旧索引。上传中断或校验失败不会破坏旧索引。
 
@@ -596,37 +596,37 @@ ESP32 保存位置：
 
 MCP 工具为：
 
-- \`self.music.local_list\`：搜索/分页读取已导入的 TF 歌曲索引。
-- \`self.music.local_control\`：控制 DFPlayer。
-- \`self.music.local_status\`：读取最近一次缓存状态，不额外向 DFPlayer 发送 UART 查询。
+- `self.music.local_list`：搜索/分页读取已导入的 TF 歌曲索引。
+- `self.music.local_control`：控制 DFPlayer。
+- `self.music.local_status`：读取最近一次缓存状态，不额外向 DFPlayer 发送 UART 查询。
 
-\`local_control\` 的 action 及参数：
+`local_control` 的 action 及参数：
 
 | action | 参数 | 用途 |
 |---|---|---|
-| \`play\` | \`value=曲目号\` | 播放 TF 卡根目录曲目，范围 1-3000 |
-| \`play_folder\` | \`folder=目录号, value=曲目号\` | 播放指定数字目录曲目 |
-| \`play_folder_sequence\` | \`folder=目录号, tracks="2,3,5"\` | 按指定顺序播放同一目录的曲目，最多 20 首 |
-| \`folder_count\` | 无 | 查询根目录下文件夹数量 |
-| \`folder_tracks\` | \`folder=目录号\` | 查询指定目录曲目数量 |
-| \`pause\` | 无 | 暂停 |
-| \`resume\` | 无 | 从暂停位置继续 |
-| \`stop\` | 无 | 停止 |
-| \`next\` | 无 | 下一首 |
-| \`previous\` | 无 | 上一首 |
-| \`set_volume\` | \`value=0..30\` | 设置 DFPlayer 音量 |
-| \`sleep\` | 无 | 先停止，再发送休眠命令 |
-| \`wake\` | 无 | 唤醒并检查 TF 卡响应 |
+| `play` | `value=曲目号` | 播放 TF 卡根目录曲目，范围 1-3000 |
+| `play_folder` | `folder=目录号, value=曲目号` | 播放指定数字目录曲目 |
+| `play_folder_sequence` | `folder=目录号, tracks="2,3,5"` | 按指定顺序播放同一目录的曲目，最多 20 首 |
+| `folder_count` | 无 | 查询根目录下文件夹数量 |
+| `folder_tracks` | `folder=目录号` | 查询指定目录曲目数量 |
+| `pause` | 无 | 暂停 |
+| `resume` | 无 | 从暂停位置继续 |
+| `stop` | 无 | 停止 |
+| `next` | 无 | 下一首 |
+| `previous` | 无 | 上一首 |
+| `set_volume` | `value=0..30` | 设置 DFPlayer 音量 |
+| `sleep` | 无 | 先停止，再发送休眠命令 |
+| `wake` | 无 | 唤醒并检查 TF 卡响应 |
 
 注意：
 
-- \`play_folder\` 的 folder 是 1-99，value 是 1-255。
-- \`play_folder_sequence\` 的 tracks 必须用英文逗号分隔，不能超过 20 首。
-- \`play\` 和 \`play_folder\` 支持 repeat_count=1-99。
+- `play_folder` 的 folder 是 1-99，value 是 1-255。
+- `play_folder_sequence` 的 tracks 必须用英文逗号分隔，不能超过 20 首。
+- `play` 和 `play_folder` 支持 repeat_count=1-99。
 - 播放顺序由用户明确指定；新播放请求会替换当前队列，停止会取消整个队列。
 - 单首启动首次失败后最多重试两次；仍失败就跳过该首并继续后续曲目。
-- \`sleep\` 只表示休眠命令已发送；实际功耗变化需要电流表确认。
-- \`local_status\` 读取缓存快照，不会打断播放；状态可能比实际模块状态滞后。
+- `sleep` 只表示休眠命令已发送；实际功耗变化需要电流表确认。
+- `local_status` 读取缓存快照，不会打断播放；状态可能比实际模块状态滞后。
 - DFPlayer 报告“正在播放”不等于声学上确认扬声器有声音。
 
 ---
@@ -643,9 +643,9 @@ MCP 工具为：
 
 在 ESP-IDF 环境已加载、项目根目录下：
 
-\`\`\`powershell
+```powershell
 idf.py -p COM10 monitor
-\`\`\`
+```
 
 默认 ESP-IDF monitor 波特率通常为 115200（以当前工程配置为准）。串口监视器主要用来查看：
 
@@ -658,9 +658,9 @@ idf.py -p COM10 monitor
 - 提醒创建、到期、播报和音乐自动启动日志。
 - 网络音乐播放、暂停、恢复和错误日志。
 
-退出 monitor：按 \`Ctrl+]\`。如果串口被 monitor 占用，烧录前先退出监视器。
+退出 monitor：按 `Ctrl+]`。如果串口被 monitor 占用，烧录前先退出监视器。
 
-**重要：当前固件没有提供面向用户的 USB 串口交互式命令行 Shell。**也就是说，不能在串口监视器里输入 \`play\`、\`pause\`、\`status\` 等词来控制音乐。串口主要负责日志和烧录；音乐、提醒等日常操作通过语音触发 MCP 工具完成。
+**重要：当前固件没有提供面向用户的 USB 串口交互式命令行 Shell。**也就是说，不能在串口监视器里输入 `play`、`pause`、`status` 等词来控制音乐。串口主要负责日志和烧录；音乐、提醒等日常操作通过语音触发 MCP 工具完成。
 
 ### 9.3 日志中常见关键词
 
@@ -678,31 +678,31 @@ idf.py -p COM10 monitor
 
 ### 9.4 更新代码
 
-\`\`\`powershell
-cd D:\\project\\doubaoreminder\\xiaozhi-esp32
+```powershell
+cd D:\project\doubaoreminder\xiaozhi-esp32
 git status
 git pull --ff-only origin feature/music-playback
-\`\`\`
+```
 
-如果 \`git status\` 显示本地有未提交修改，先确认这些修改是什么，不要直接 reset 或覆盖。
+如果 `git status` 显示本地有未提交修改，先确认这些修改是什么，不要直接 reset 或覆盖。
 
 ### 9.5 构建固件
 
 当前用户使用的构建命令：
 
-\`\`\`powershell
+```powershell
 python scripts/build.py bread-compact-wifi --name bread-compact-wifi-128x64 --language zh-CN --wake-word nihaoxiaozhi
-\`\`\`
+```
 
-构建前应在项目虚拟环境和 ESP-IDF 环境中执行。构建成功后确认 \`build\\xiaozhi.bin\` 存在。
+构建前应在项目虚拟环境和 ESP-IDF 环境中执行。构建成功后确认 `build\xiaozhi.bin` 存在。
 
 ### 9.6 只更新应用固件（优先推荐）
 
 只修改应用代码且分区表、bootloader、assets 均未变化时，使用：
 
-\`\`\`powershell
-python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio 0x20000 build\\xiaozhi.bin
-\`\`\`
+```powershell
+python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio 0x20000 build\xiaozhi.bin
+```
 
 这只写入应用分区，能最大限度保留 LittleFS 中的提醒数据和 TF 歌曲索引。
 
@@ -714,13 +714,13 @@ python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio
 
 | 内容 | Flash 地址 |
 |---|---:|
-| bootloader | \`0x0\` |
-| partition table | \`0x8000\` |
-| ota_data_initial | \`0xD000\` |
-| xiaozhi.bin 应用 | \`0x20000\` |
-| generated_assets.bin | \`0x800000\` |
+| bootloader | `0x0` |
+| partition table | `0x8000` |
+| ota_data_initial | `0xD000` |
+| xiaozhi.bin 应用 | `0x20000` |
+| generated_assets.bin | `0x800000` |
 
-全量烧录前必须确认本次构建输出和分区表版本一致，并明确是否会擦除/覆盖 LittleFS。提醒数据和 TF 歌曲索引位于设备文件系统中；若全量操作包含擦除或重新格式化文件系统，数据可能丢失。没有明确需要时，优先只烧录 \`0x20000\` 的应用镜像。
+全量烧录前必须确认本次构建输出和分区表版本一致，并明确是否会擦除/覆盖 LittleFS。提醒数据和 TF 歌曲索引位于设备文件系统中；若全量操作包含擦除或重新格式化文件系统，数据可能丢失。没有明确需要时，优先只烧录 `0x20000` 的应用镜像。
 
 ---
 
@@ -737,27 +737,27 @@ python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio
 
 ### 10.2 网络音乐曲库为空或查询失败
 
-1. 在电脑打开 \`http://127.0.0.1:8765/api/v1/songs\`。
+1. 在电脑打开 `http://127.0.0.1:8765/api/v1/songs`。
 2. 若本机打不开，先启动电脑音乐服务器。
 3. 若本机可打开、ESP32 不可用，检查电脑和 ESP32 是否在同一家庭局域网。
-4. 检查电脑 IP 是否仍为 \`192.168.3.180\)，以及固件配置是否指向正确服务器。
+4. 检查电脑 IP 是否仍为 `192.168.3.180\)，以及固件配置是否指向正确服务器。
 5. 检查 Windows 防火墙是否允许专用网络 TCP 8765。
-6. 确认 \`D:\\Music\` 中有支持的文件格式。
+6. 确认 `D:\Music` 中有支持的文件格式。
 7. 若新歌曲未显示，说“刷新电脑音乐曲库”，再重新搜索。
 
 ### 10.3 网络音乐播放中断或无法继续
 
 1. 先查询“电脑网络音乐状态”。
 2. 确认电脑没有休眠，音乐服务器仍在运行。
-3. 确认原始音乐文件和 \`.xiaozhi_music_cache\` 没有被移动或清理。
+3. 确认原始音乐文件和 `.xiaozhi_music_cache` 没有被移动或清理。
 4. 检查服务器控制台是否有 FFmpeg 转码错误或 HTTP 请求错误。
 5. 如果只有单首歌曲失败，播放队列会进行有限重试并跳过失败曲目；不应因此重启整个设备。
 
 ### 10.4 TF 卡歌曲名称搜索不到
 
-1. 确认 TF 卡盘符是 \`E:\`。
-2. 确认目录为两位数字前缀，例如 \`01-cijiumen\`。
-3. 确认 MP3 文件为三位数字前缀，例如 \`004-歌曲名.mp3\`。
+1. 确认 TF 卡盘符是 `E:`。
+2. 确认目录为两位数字前缀，例如 `01-cijiumen`。
+3. 确认 MP3 文件为三位数字前缀，例如 `004-歌曲名.mp3`。
 4. 双击“更新小智TF卡歌曲索引”快捷方式。
 5. 确认显示导入成功且歌曲数量正确。
 6. 语音搜索时明确说“在 TF 卡里找……”，避免与电脑曲库混淆。
@@ -766,8 +766,8 @@ python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio
 
 1. 确认 ESP32 已开机并连接 Wi-Fi。
 2. 在串口日志中查找当前设备 IP。
-3. 浏览器访问 \`http://当前IP:8080/music-index\`。
-4. 若页面能打开，说明上传服务可用；更新 \`update_tf_music_index.ps1\` 中的 \`$Esp32Ip\`。
+3. 浏览器访问 `http://当前IP:8080/music-index`。
+4. 若页面能打开，说明上传服务可用；更新 `update_tf_music_index.ps1` 中的 `$Esp32Ip`。
 5. 确认电脑和 ESP32 在同一局域网，不要连接访客 Wi-Fi 或隔离网络。
 
 ### 10.6 TF 索引生成失败
@@ -806,10 +806,10 @@ python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio
 
 ### 10.9 电脑音乐服务无法自动启动
 
-1. 使用桌面的 \`Xiaozhi Music Server Status\` 查看三个任务的启用状态。
+1. 使用桌面的 `Xiaozhi Music Server Status` 查看三个任务的启用状态。
 2. 如果任务存在但被禁用，使用管理器选择启动。
-3. 检查 Python 路径 \`D:\\Python311\\python.exe\`。
-4. 检查 FFmpeg 路径 \`C:\\ffmpeg\\ffmpeg.exe\`。
+3. 检查 Python 路径 `D:\Python311\python.exe`。
+4. 检查 FFmpeg 路径 `C:\ffmpeg\ffmpeg.exe`。
 5. 检查端口 8765 是否被其他程序占用。
 6. 查看服务状态快捷方式输出的 API 和进程数。
 
@@ -830,14 +830,14 @@ python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio
 
 电脑端：
 
-- \`D:\\Music\`：原始音乐文件。
-- \`.xiaozhi_music_cache\`：网络音乐 PCM 缓存。
-- \`tools/music_index/song_index.json\`：当前 TF 卡索引生成结果（本机专用，Git 忽略）。
+- `D:\Music`：原始音乐文件。
+- `.xiaozhi_music_cache`：网络音乐 PCM 缓存。
+- `tools/music_index/song_index.json`：当前 TF 卡索引生成结果（本机专用，Git 忽略）。
 
 ESP32：
 
 - LittleFS 提醒任务数据。
-- \`/reminders/song_index.json\`：TF 卡歌曲索引。
+- `/reminders/song_index.json`：TF 卡歌曲索引。
 
 ### 11.3 哪些操作不需要刷固件
 
@@ -850,7 +850,7 @@ ESP32：
 
 ### 11.4 变更前原则
 
-- 不要随意删除 \`.xiaozhi_music_cache\`。
+- 不要随意删除 `.xiaozhi_music_cache`。
 - 不要把私人歌曲索引 JSON 提交到 Git。
 - 不要为了更新索引做全量烧录。
 - 不要同时修改提醒状态机、音频仲裁和 DFPlayer UART，除非日志证明问题就在这些模块。
@@ -898,56 +898,56 @@ ESP32：
 
 ### 13.1 Git 更新
 
-\`\`\`powershell
-cd D:\\project\\doubaoreminder\\xiaozhi-esp32
+```powershell
+cd D:\project\doubaoreminder\xiaozhi-esp32
 git status
 git pull --ff-only origin feature/music-playback
-\`\`\`
+```
 
 ### 13.2 查看 ESP32 串口
 
-\`\`\`powershell
+```powershell
 idf.py -p COM10 monitor
-\`\`\`
+```
 
-退出：\`Ctrl+]\`。
+退出：`Ctrl+]`。
 
 ### 13.3 构建固件
 
-\`\`\`powershell
+```powershell
 python scripts/build.py bread-compact-wifi --name bread-compact-wifi-128x64 --language zh-CN --wake-word nihaoxiaozhi
-\`\`\`
+```
 
 ### 13.4 只烧录应用分区
 
-\`\`\`powershell
-python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio 0x20000 build\\xiaozhi.bin
-\`\`\`
+```powershell
+python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio 0x20000 build\xiaozhi.bin
+```
 
 ### 13.5 启动电脑网络音乐服务器
 
-\`\`\`powershell
-D:\\Python311\\python.exe .\\tools\\music_server\\music_server.py --music-dir D:\\Music --cache-dir D:\\project\\doubaoreminder\\xiaozhi-esp32\\.xiaozhi_music_cache --ffmpeg C:\\ffmpeg\\ffmpeg.exe --port 8765
-\`\`\`
+```powershell
+D:\Python311\python.exe .\tools\music_server\music_server.py --music-dir D:\Music --cache-dir D:\project\doubaoreminder\xiaozhi-esp32\.xiaozhi_music_cache --ffmpeg C:\ffmpeg\ffmpeg.exe --port 8765
+```
 
 ### 13.6 检查电脑曲库 API
 
-\`\`\`powershell
+```powershell
 Invoke-RestMethod http://127.0.0.1:8765/api/v1/songs
-\`\`\`
+```
 
 ### 13.7 生成 TF 索引
 
-\`\`\`powershell
+```powershell
 python tools/music_index/generate_index.py --check-only
 python tools/music_index/generate_index.py
-\`\`\`
+```
 
 ### 13.8 上传 TF 索引（手动备用）
 
-\`\`\`powershell
-Invoke-RestMethod -Uri http://192.168.3.183:8080/music-index/upload -Method Post -InFile .\\tools\\music_index\\song_index.json -ContentType application/json
-\`\`\`
+```powershell
+Invoke-RestMethod -Uri http://192.168.3.183:8080/music-index/upload -Method Post -InFile .\tools\music_index\song_index.json -ContentType application/json
+```
 
 ---
 
@@ -957,25 +957,25 @@ DFPlayer 使用 UART2、9600、8N1。固件已封装下列命令，正常用户�
 
 | 命令码 | 含义 | 对应语音动作 |
 |---:|---|---|
-| \`0x03\` | 播放根目录指定曲目 | 根目录播放 |
-| \`0x0F\` | 播放指定目录曲目 | 指定目录播放/目录顺序播放 |
-| \`0x0E\` | 暂停 | 暂停 |
-| \`0x0D\` | 继续 | 继续 |
-| \`0x16\` | 停止 | 停止 |
-| \`0x01\` | 下一首 | 下一首（根目录模式） |
-| \`0x02\` | 上一首 | 上一首（根目录模式） |
-| \`0x06\` | 设置音量 | 音量 0-30 |
-| \`0x0A\` | 休眠 | 休眠 |
-| \`0x0B\` | 唤醒 | 唤醒 |
-| \`0x0C\` | 复位模块 | 固件初始化/恢复流程 |
-| \`0x09\` | 选择播放设备 | 初始化时选择 TF 卡，参数为 \`0x0002\` |
-| \`0x42\` | 查询播放状态 | 固件后台每秒查询一次，返回值是模块状态报告 |
-| \`0x43\` | 查询音量 | 用于播放结束后的恢复/诊断流程 |
-| \`0x48\` | 查询 TF 卡文件总数 | 初始化和恢复时确认 TF 卡响应 |
-| \`0x4E\` | 查询指定目录曲目数量 | 查询目录曲目数或准备目录内播放 |
-| \`0x3D\` | 播放完成事件帧 | DFPlayer 主动上报的事件，不是 ESP32 发出的播放命令 |
+| `0x03` | 播放根目录指定曲目 | 根目录播放 |
+| `0x0F` | 播放指定目录曲目 | 指定目录播放/目录顺序播放 |
+| `0x0E` | 暂停 | 暂停 |
+| `0x0D` | 继续 | 继续 |
+| `0x16` | 停止 | 停止 |
+| `0x01` | 下一首 | 下一首（根目录模式） |
+| `0x02` | 上一首 | 上一首（根目录模式） |
+| `0x06` | 设置音量 | 音量 0-30 |
+| `0x0A` | 休眠 | 休眠 |
+| `0x0B` | 唤醒 | 唤醒 |
+| `0x0C` | 复位模块 | 固件初始化/恢复流程 |
+| `0x09` | 选择播放设备 | 初始化时选择 TF 卡，参数为 `0x0002` |
+| `0x42` | 查询播放状态 | 固件后台每秒查询一次，返回值是模块状态报告 |
+| `0x43` | 查询音量 | 用于播放结束后的恢复/诊断流程 |
+| `0x48` | 查询 TF 卡文件总数 | 初始化和恢复时确认 TF 卡响应 |
+| `0x4E` | 查询指定目录曲目数量 | 查询目录曲目数或准备目录内播放 |
+| `0x3D` | 播放完成事件帧 | DFPlayer 主动上报的事件，不是 ESP32 发出的播放命令 |
 
-固件还读取 DFPlayer 的播放状态报告（例如 \`0x42\`）和 TF 卡信息查询结果。查询命令由固件的统一 UART 接收任务处理，避免多个任务同时读取串口造成响应串扰。不要自行添加第二个 UART 读取程序。
+固件还读取 DFPlayer 的播放状态报告（例如 `0x42`）和 TF 卡信息查询结果。查询命令由固件的统一 UART 接收任务处理，避免多个任务同时读取串口造成响应串扰。不要自行添加第二个 UART 读取程序。
 
 **串口帧是模块协议，不是串口监视器可直接输入的文本命令。**错误发送原始字节可能造成当前播放被打断或模块状态改变。
 
@@ -985,20 +985,20 @@ DFPlayer 使用 UART2、9600、8N1。固件已封装下列命令，正常用户�
 
 | 项目 | 当前默认值 |
 |---|---|
-| 仓库 | \`laohei72/xiaozhi-esp32\` |
-| 分支 | \`feature/music-playback\` |
-| 本地目录 | \`D:\\project\\doubaoreminder\\xiaozhi-esp32\` |
-| 板型 | \`bread-compact-wifi-128x64\` |
+| 仓库 | `laohei72/xiaozhi-esp32` |
+| 分支 | `feature/music-playback` |
+| 本地目录 | `D:\project\doubaoreminder\xiaozhi-esp32` |
+| 板型 | `bread-compact-wifi-128x64` |
 | ESP32 | ESP32-S3，16MB Flash，8MB PSRAM |
 | USB 烧录/日志串口 | COM10 |
-| 网络音乐原始目录 | \`D:\\Music\` |
-| 网络音乐缓存 | \`.xiaozhi_music_cache\` |
+| 网络音乐原始目录 | `D:\Music` |
+| 网络音乐缓存 | `.xiaozhi_music_cache` |
 | 网络音乐端口 | 8765 |
 | TF 卡电脑盘符 | E: |
 | TF 索引上传端口 | ESP32 TCP 8080 |
 | DFPlayer UART | UART2，9600 8N1 |
 | DFPlayer TX/RX/BUSY | GPIO17 / GPIO14 / GPIO38 |
 | 提醒存储 | LittleFS |
-| TF 索引存储 | LittleFS \`/reminders/song_index.json\` |
+| TF 索引存储 | LittleFS `/reminders/song_index.json` |
 
 > 本手册中的 IP 地址、COM 端口和磁盘路径是当前项目环境的默认值，不是所有用户通用值。迁移到新电脑或新设备时，先替换成本机实际配置。
