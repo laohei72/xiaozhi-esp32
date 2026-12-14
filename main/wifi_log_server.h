@@ -7,5 +7,6 @@ bool Start();
 bool Stop();
 // Runtime status for MCP diagnostics.
 bool IsRunning();
+bool IsStopping();
 int GetSocketCount();
 }  // namespace WifiLogServer
