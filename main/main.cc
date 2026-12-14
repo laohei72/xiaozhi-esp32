@@ -11,14 +11,11 @@
 #include "reminder/reminder_storage.h"
 #include "music/music_index_manager.h"
 #include "tts_console.h"
-#include "wifi_log_server.h"
 
 #define TAG "main"
 
 extern "C" void app_main(void)
 {
-    // Capture boot and Wi-Fi startup logs in the bounded queue; the TCP listener starts later.
-    WifiLogServer::Install();
     // Initialize NVS flash for WiFi configuration
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
