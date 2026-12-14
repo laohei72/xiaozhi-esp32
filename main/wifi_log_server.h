@@ -1,8 +1,11 @@
 #pragma once
 
 namespace WifiLogServer {
-// Starts a bounded TCP mirror of ESP-IDF log output on port 2323.
-// Call only after the network interface is ready.
-bool Install();
+// Starts or renews the on-demand TCP log mirror on port 2323.
 bool Start();
+// Requests shutdown and waits briefly for the worker to close every socket.
+bool Stop();
+// Runtime status for MCP diagnostics.
+bool IsRunning();
+int GetSocketCount();
 }  // namespace WifiLogServer
