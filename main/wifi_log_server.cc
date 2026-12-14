@@ -22,6 +22,7 @@ size_t queueHead = 0, queueTail = 0, queueCount = 0;
 portMUX_TYPE queueMux = portMUX_INITIALIZER_UNLOCKED;
 vprintf_like_t originalVprintf = nullptr;
 bool started = false;
+bool hookInstalled = false;
 
 void Enqueue(const char* data, size_t length) {
     if (data == nullptr || length == 0) return;
@@ -151,16 +152,19 @@ void LogServerTask(void*) {
 }
 }  // namespace
 
+bool Install() {
+    if (hookInstalled) return true;
+    originalVprintf = esp_log_set_vprintf(TeeVprintf);
+    hookInstalled = true;
+    return true;
+}
+
 bool Start() {
     if (started) return true;
-    originalVprintf = esp_log_set_vprintf(TeeVprintf);
+    Install();
     const BaseType_t result = xTaskCreate(
         LogServerTask, "wifi_log_server", 4096, nullptr, 3, nullptr);
-    if (result != pdPASS) {
-        esp_log_set_vprintf(originalVprintf);
-        originalVprintf = nullptr;
-        return false;
-    }
+    if (result != pdPASS) return false;
     started = true;
     static const char startup[] = "\r\n[NETLOG] Log mirror enabled on TCP port 2323\r\n";
     Enqueue(startup, sizeof(startup) - 1);
