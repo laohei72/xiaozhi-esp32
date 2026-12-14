@@ -14,6 +14,7 @@
 
 namespace WifiLogServer {
 namespace {
+constexpr char kTag[] = "WifiLogServer";
 constexpr int kPort = 2323;
 constexpr size_t kQueueCapacity = 8192;
 constexpr size_t kChunkSize = 512;
@@ -29,10 +30,8 @@ bool hookInstalled = false;
 
 void Enqueue(const char* data, size_t length) {
     if (data == nullptr || length == 0) return;
-
     portENTER_CRITICAL(&queueMux);
     for (size_t i = 0; i < length; ++i) {
-        // Keep the newest logs when the bounded queue is full.
         if (queueCount == kQueueCapacity) {
             queueTail = (queueTail + 1) % kQueueCapacity;
             --queueCount;
@@ -45,14 +44,11 @@ void Enqueue(const char* data, size_t length) {
 }
 
 int TeeVprintf(const char* format, va_list args) {
-    int outputResult = 0;
     va_list outputArgs;
     va_copy(outputArgs, args);
-    if (originalVprintf != nullptr) {
-        outputResult = originalVprintf(format, outputArgs);
-    } else {
-        outputResult = vprintf(format, outputArgs);
-    }
+    const int outputResult = originalVprintf != nullptr
+        ? originalVprintf(format, outputArgs)
+        : vprintf(format, outputArgs);
     va_end(outputArgs);
 
     char buffer[kChunkSize];
@@ -69,9 +65,8 @@ int TeeVprintf(const char* format, va_list args) {
 }
 
 size_t Dequeue(uint8_t* output, size_t capacity) {
-    size_t count = 0;
     portENTER_CRITICAL(&queueMux);
-    count = queueCount < capacity ? queueCount : capacity;
+    const size_t count = queueCount < capacity ? queueCount : capacity;
     for (size_t i = 0; i < count; ++i) {
         output[i] = logQueue[queueTail];
         queueTail = (queueTail + 1) % kQueueCapacity;
@@ -85,8 +80,9 @@ bool IsWouldBlock(int error) {
     return error == EAGAIN || error == EWOULDBLOCK || error == EINTR;
 }
 
-void CloseClient(int& clientSocket) {
+void CloseClient(int& clientSocket, const char* reason) {
     if (clientSocket >= 0) {
+        ESP_LOGW(kTag, "TCP client disconnected: %s", reason);
         shutdown(clientSocket, SHUT_RDWR);
         close(clientSocket);
         clientSocket = -1;
@@ -98,26 +94,37 @@ void LogServerTask(void*) {
     while (listenSocket < 0) {
         listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
         if (listenSocket < 0) {
+            ESP_LOGE(kTag, "socket() failed, errno=%d; retrying", errno);
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
 
         int reuse = 1;
         setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-
         sockaddr_in address{};
         address.sin_family = AF_INET;
         address.sin_port = htons(kPort);
         address.sin_addr.s_addr = htonl(INADDR_ANY);
-        if (bind(listenSocket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
-            listen(listenSocket, 1) != 0) {
+
+        if (bind(listenSocket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+            const int error = errno;
+            ESP_LOGE(kTag, "bind(port %d) failed, errno=%d; retrying", kPort, error);
             close(listenSocket);
             listenSocket = -1;
             vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+        if (listen(listenSocket, 1) != 0) {
+            const int error = errno;
+            ESP_LOGE(kTag, "listen(port %d) failed, errno=%d; retrying", kPort, error);
+            close(listenSocket);
+            listenSocket = -1;
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
         }
     }
 
-    ESP_LOGI("WifiLogServer", "TCP log server listening on port %d", kPort);
+    ESP_LOGI(kTag, "TCP log server LISTENING on 0.0.0.0:%d", kPort);
 
     int clientSocket = -1;
     uint8_t pending[kChunkSize];
@@ -131,30 +138,56 @@ void LogServerTask(void*) {
             FD_SET(listenSocket, &readSet);
             timeval timeout{1, 0};
             const int ready = select(listenSocket + 1, &readSet, nullptr, nullptr, &timeout);
-            if (ready > 0 && FD_ISSET(listenSocket, &readSet)) {
-                clientSocket = accept(listenSocket, nullptr, nullptr);
-                if (clientSocket >= 0) {
-                    int noDelay = 1;
-                    setsockopt(clientSocket, IPPROTO_TCP, TCP_NODELAY,
-                               &noDelay, sizeof(noDelay));
-                    static const char connected[] =
-                        "\r\n[NETLOG] Xiaozhi TCP log stream connected on port 2323\r\n";
-                    // Queue the connection marker with the logs so it follows the same
-                    // partial-write and reconnect handling as every other log byte.
-                    Enqueue(connected, sizeof(connected) - 1);
-                }
+            if (ready < 0) {
+                ESP_LOGE(kTag, "select() failed, errno=%d", errno);
+                vTaskDelay(pdMS_TO_TICKS(250));
+                continue;
             }
-            continue;
+            if (ready == 0 || !FD_ISSET(listenSocket, &readSet)) continue;
+
+            sockaddr_in peer{};
+            socklen_t peerLength = sizeof(peer);
+            clientSocket = accept(listenSocket, reinterpret_cast<sockaddr*>(&peer), &peerLength);
+            if (clientSocket < 0) {
+                ESP_LOGE(kTag, "accept() failed, errno=%d", errno);
+                continue;
+            }
+
+            timeval sendTimeout{1, 0};
+            setsockopt(clientSocket, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
+            int noDelay = 1;
+            setsockopt(clientSocket, IPPROTO_TCP, TCP_NODELAY, &noDelay, sizeof(noDelay));
+
+            char peerIp[INET_ADDRSTRLEN] = {};
+            inet_ntoa_r(peer.sin_addr, peerIp, sizeof(peerIp));
+            ESP_LOGI(kTag, "TCP client CONNECTED from %s:%u",
+                     peerIp, static_cast<unsigned>(ntohs(peer.sin_port)));
+
+            // Send a diagnostic banner immediately. This distinguishes an accept/send
+            // problem from a log-hook/queue problem without waiting for another log event.
+            static constexpr char banner[] =
+                "\r\n[NETLOG] Xiaozhi TCP log stream connected on port 2323\r\n";
+            const int bannerSent = send(clientSocket, banner, sizeof(banner) - 1, 0);
+            if (bannerSent < 0) {
+                ESP_LOGE(kTag, "initial banner send failed, errno=%d", errno);
+                CloseClient(clientSocket, "initial banner send failed");
+                continue;
+            }
+            if (static_cast<size_t>(bannerSent) < sizeof(banner) - 1) {
+                Enqueue(banner + bannerSent, sizeof(banner) - 1 - static_cast<size_t>(bannerSent));
+            }
         }
 
-        // Detect a peer-initiated close without consuming any client data.
         char probe;
         const int probeResult = recv(clientSocket, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
-        if (probeResult == 0 ||
-            (probeResult < 0 && !IsWouldBlock(errno))) {
-            CloseClient(clientSocket);
-            // Do not discard pendingOffset/pendingLength: an interrupted TCP write must
-            // resume from the first unsent byte when the next client connects.
+        if (probeResult == 0) {
+            CloseClient(clientSocket, "peer closed connection");
+            continue;
+        }
+        if (probeResult < 0 && !IsWouldBlock(errno)) {
+            const int error = errno;
+            CloseClient(clientSocket, "recv probe error");
+            ESP_LOGW(kTag, "recv probe errno=%d", error);
             continue;
         }
 
@@ -169,8 +202,13 @@ void LogServerTask(void*) {
             if (sent > 0) {
                 pendingOffset += static_cast<size_t>(sent);
             } else if (sent == 0 || !IsWouldBlock(errno)) {
-                CloseClient(clientSocket);
-                // Keep the unsent suffix for the next connection.
+                const int error = errno;
+                CloseClient(clientSocket, "log send failed");
+                ESP_LOGW(kTag, "log send result=%d errno=%d", sent, error);
+                // Keep the unsent suffix for the next client.
+            } else {
+                // Avoid a tight CPU loop when the peer's receive window is full.
+                vTaskDelay(pdMS_TO_TICKS(10));
             }
         } else {
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -191,11 +229,15 @@ bool Start() {
     Install();
 
     const BaseType_t result = xTaskCreate(
-        LogServerTask, "wifi_log_server", 4096, nullptr, 3, nullptr);
-    if (result != pdPASS) return false;
+        LogServerTask, "wifi_log_server", 6144, nullptr, 3, nullptr);
+    if (result != pdPASS) {
+        ESP_LOGE(kTag, "failed to create TCP log task");
+        return false;
+    }
 
     started = true;
-    static const char startup[] =
+    ESP_LOGI(kTag, "TCP log task created; waiting for listener startup");
+    static constexpr char startup[] =
         "\r\n[NETLOG] Log mirror enabled on TCP port 2323\r\n";
     Enqueue(startup, sizeof(startup) - 1);
     return true;
