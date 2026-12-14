@@ -279,6 +279,57 @@ void Application::Initialize() {
         });
     RegisterWaterTools(water_purifier_client_);
     RegisterMusicTools();
+
+    // On-demand Wi-Fi log mirror controls. The service is off by default and is
+    // started only when the user explicitly asks Xiaozhi to enable debugging.
+    mcp_server.AddTool(
+        "self.wifi_log.start",
+        "按用户明确要求开启或续期开机设备的无线日志调试服务。用户说“打开无线日志”“我要调试设备”“继续保持调试服务”等意图时调用。服务监听 TCP 2323；连续 10 分钟没有日志传输/调试活动自动关闭，最长运行 30 分钟。重复调用只续期 10 分钟空闲计时，不延长 30 分钟最长运行期限。正常语音、MQTT、UDP 音频不依赖此服务。",
+        PropertyList(),
+        [](const PropertyList&) -> ToolResult {
+            if (!WifiLogServer::Start()) {
+                return std::unexpected("无线日志服务启动失败，检查 USB 串口日志中的 WifiLogServer 错误。");
+            }
+            cJSON* result = cJSON_CreateObject();
+            if (result == nullptr) return std::unexpected("无法创建无线日志服务状态结果。");
+            cJSON_AddStringToObject(result, "status", "running");
+            cJSON_AddNumberToObject(result, "tcp_port", 2323);
+            cJSON_AddNumberToObject(result, "idle_timeout_seconds", 600);
+            cJSON_AddNumberToObject(result, "maximum_runtime_seconds", 1800);
+            cJSON_AddNumberToObject(result, "tracked_open_sockets", WifiLogServer::GetSocketCount());
+            cJSON_AddStringToObject(result, "note", "电脑可连接设备IP的TCP 2323端口查看日志。");
+            return result;
+        });
+
+    mcp_server.AddTool(
+        "self.wifi_log.stop",
+        "按用户明确要求关闭无线日志调试服务。停止后必须等待工作任务关闭客户端和监听 socket；不得只停止日志发送而保留 TCP 监听。",
+        PropertyList(),
+        [](const PropertyList&) -> ToolResult {
+            if (!WifiLogServer::Stop()) {
+                return std::unexpected("已请求关闭无线日志服务，但工作任务尚未完成 socket 回收；请稍后查询 self.wifi_log.status。");
+            }
+            cJSON* result = cJSON_CreateObject();
+            if (result == nullptr) return std::unexpected("无法创建无线日志服务状态结果。");
+            cJSON_AddStringToObject(result, "status", "stopped");
+            cJSON_AddNumberToObject(result, "tracked_open_sockets", WifiLogServer::GetSocketCount());
+            return result;
+        });
+
+    mcp_server.AddTool(
+        "self.wifi_log.status",
+        "查询无线日志调试服务是否运行，以及本服务自己创建且尚未关闭的 TCP socket 数量。用户询问无线日志是否开启或资源回收情况时调用。",
+        PropertyList(),
+        [](const PropertyList&) -> ToolResult {
+            cJSON* result = cJSON_CreateObject();
+            if (result == nullptr) return std::unexpected("无法创建无线日志服务状态结果。");
+            cJSON_AddStringToObject(result, "status", WifiLogServer::IsRunning() ? "running" : "stopped");
+            cJSON_AddNumberToObject(result, "tcp_port", 2323);
+            cJSON_AddNumberToObject(result, "tracked_open_sockets", WifiLogServer::GetSocketCount());
+            cJSON_AddNumberToObject(result, "idle_timeout_seconds", 600);
+            cJSON_AddNumberToObject(result, "maximum_runtime_seconds", 1800);
+            return result;
+        });
     // Registration is complete here, so this is the only place the whole inventory exists.
     // It is logged because a server that accepts a bounded number of tools drops the rest
     // quietly: the only sign on this device was an alert at boot and a sad face, which is
@@ -311,15 +362,7 @@ void Application::Initialize() {
                 std::string msg = Lang::Strings::CONNECTED_TO;
                 msg += data;
                 display->ShowNotification(msg.c_str(), 30000);
-                static bool wifi_log_server_started = false;
-                if (!wifi_log_server_started) {
-                    wifi_log_server_started = WifiLogServer::Start();
-                    if (!wifi_log_server_started) {
-                        ESP_LOGW(TAG, "Wi-Fi TCP log server did not start; will retry on next connection");
-                    } else {
-                        ESP_LOGI(TAG, "Wi-Fi TCP log server ready on port 2323");
-                    }
-                }
+                // The TCP log mirror is intentionally started only by an explicit voice/MCP request.
 
                 // Start the local upload server only after the network stack is ready.
                 // Starting esp_http_server before lwIP initialization causes an Invalid mbox
