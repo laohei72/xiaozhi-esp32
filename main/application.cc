@@ -303,15 +303,15 @@ void Application::Initialize() {
 
     mcp_server.AddTool(
         "self.wifi_log.stop",
-        "按用户明确要求关闭无线日志调试服务。停止后必须等待工作任务关闭客户端和监听 socket；不得只停止日志发送而保留 TCP 监听。",
+        "按用户明确要求关闭无线日志调试服务。立即请求停止，不阻塞语音主任务；无线日志工作任务会在下一次轮询（通常不超过100毫秒）中关闭客户端和监听 socket。返回 stopping 时表示正在回收，后续可用 self.wifi_log.status 确认归零。",
         PropertyList(),
         [](const PropertyList&) -> ToolResult {
-            if (!WifiLogServer::Stop()) {
-                return std::unexpected("已请求关闭无线日志服务，但工作任务尚未完成 socket 回收；请稍后查询 self.wifi_log.status。");
-            }
+            WifiLogServer::Stop();
             cJSON* result = cJSON_CreateObject();
             if (result == nullptr) return std::unexpected("无法创建无线日志服务状态结果。");
-            cJSON_AddStringToObject(result, "status", "stopped");
+            cJSON_AddStringToObject(result, "status",
+                WifiLogServer::IsStopping() ? "stopping" :
+                (WifiLogServer::IsRunning() ? "running" : "stopped"));
             cJSON_AddNumberToObject(result, "tracked_open_sockets", WifiLogServer::GetSocketCount());
             return result;
         });
@@ -323,7 +323,9 @@ void Application::Initialize() {
         [](const PropertyList&) -> ToolResult {
             cJSON* result = cJSON_CreateObject();
             if (result == nullptr) return std::unexpected("无法创建无线日志服务状态结果。");
-            cJSON_AddStringToObject(result, "status", WifiLogServer::IsRunning() ? "running" : "stopped");
+            cJSON_AddStringToObject(result, "status",
+                WifiLogServer::IsStopping() ? "stopping" :
+                (WifiLogServer::IsRunning() ? "running" : "stopped"));
             cJSON_AddNumberToObject(result, "tcp_port", 2323);
             cJSON_AddNumberToObject(result, "tracked_open_sockets", WifiLogServer::GetSocketCount());
             cJSON_AddNumberToObject(result, "idle_timeout_seconds", 600);
