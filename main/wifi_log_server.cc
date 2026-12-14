@@ -227,8 +227,16 @@ void LogServerTask(void*) {
     ESP_LOGW(kTag, "CONFIG_LWIP_MAX_SOCKETS is not visible to this translation unit");
 #endif
 
+    uint32_t lastStatsMs = NowMs();
     while (!stopRequested.load(std::memory_order_relaxed)) {
         const uint32_t now = NowMs();
+        if (now - lastStatsMs >= 30000) {
+            ESP_LOGI(kTag, "socket monitor: running=%d listener=%d client=%d tracked_open=%d",
+                     running.load(std::memory_order_relaxed) ? 1 : 0,
+                     listenSocket >= 0 ? 1 : 0, clientSocket >= 0 ? 1 : 0,
+                     socketCount.load(std::memory_order_relaxed));
+            lastStatsMs = now;
+        }
         const uint32_t runtime = now - startedAtMs.load(std::memory_order_relaxed);
         const uint32_t idle = now - lastActivityMs.load(std::memory_order_relaxed);
         if (runtime >= kMaximumRuntimeMs) {
@@ -332,7 +340,6 @@ cleanup:
 bool Start() {
     std::lock_guard<std::mutex> lock(taskMutex);
     if (running.load(std::memory_order_relaxed)) {
-        startedAtMs.store(startedAtMs.load(std::memory_order_relaxed), std::memory_order_relaxed);
         MarkActivity();
         ESP_LOGI(kTag, "debug service already running; idle timeout renewed");
         return true;
