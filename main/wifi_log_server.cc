@@ -1,0 +1,168 @@
+#include "wifi_log_server.h"
+
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <lwip/inet.h>
+#include <lwip/sockets.h>
+
+namespace WifiLogServer {
+namespace {
+constexpr int kPort = 2323;
+constexpr size_t kQueueCapacity = 8192;
+constexpr size_t kChunkSize = 512;
+uint8_t logQueue[kQueueCapacity];
+size_t queueHead = 0, queueTail = 0, queueCount = 0;
+portMUX_TYPE queueMux = portMUX_INITIALIZER_UNLOCKED;
+vprintf_like_t originalVprintf = nullptr;
+bool started = false;
+
+void Enqueue(const char* data, size_t length) {
+    if (data == nullptr || length == 0) return;
+    portENTER_CRITICAL(&queueMux);
+    for (size_t i = 0; i < length; ++i) {
+        if (queueCount == kQueueCapacity) {
+            queueTail = (queueTail + 1) % kQueueCapacity;
+            --queueCount;
+        }
+        logQueue[queueHead] = static_cast<uint8_t>(data[i]);
+        queueHead = (queueHead + 1) % kQueueCapacity;
+        ++queueCount;
+    }
+    portEXIT_CRITICAL(&queueMux);
+}
+
+int TeeVprintf(const char* format, va_list args) {
+    int outputResult = 0;
+    va_list outputArgs;
+    va_copy(outputArgs, args);
+    if (originalVprintf != nullptr) {
+        outputResult = originalVprintf(format, outputArgs);
+    } else {
+        outputResult = vprintf(format, outputArgs);
+    }
+    va_end(outputArgs);
+
+    char buffer[kChunkSize];
+    va_list copyArgs;
+    va_copy(copyArgs, args);
+    const int formatted = vsnprintf(buffer, sizeof(buffer), format, copyArgs);
+    va_end(copyArgs);
+    if (formatted > 0) {
+        const size_t length = static_cast<size_t>(formatted) < sizeof(buffer)
+            ? static_cast<size_t>(formatted) : sizeof(buffer) - 1;
+        Enqueue(buffer, length);
+    }
+    return outputResult;
+}
+
+size_t Dequeue(uint8_t* output, size_t capacity) {
+    size_t count = 0;
+    portENTER_CRITICAL(&queueMux);
+    count = queueCount < capacity ? queueCount : capacity;
+    for (size_t i = 0; i < count; ++i) {
+        output[i] = logQueue[queueTail];
+        queueTail = (queueTail + 1) % kQueueCapacity;
+    }
+    queueCount -= count;
+    portEXIT_CRITICAL(&queueMux);
+    return count;
+}
+
+void LogServerTask(void*) {
+    const int listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+    if (listenSocket < 0) {
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    int reuse = 1;
+    setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(kPort);
+    address.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(listenSocket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
+        listen(listenSocket, 1) != 0) {
+        close(listenSocket);
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    int clientSocket = -1;
+    uint8_t pending[kChunkSize];
+    size_t pendingLength = 0;
+    size_t pendingOffset = 0;
+
+    while (true) {
+        if (clientSocket < 0) {
+            fd_set readSet;
+            FD_ZERO(&readSet);
+            FD_SET(listenSocket, &readSet);
+            timeval timeout{1, 0};
+            if (select(listenSocket + 1, &readSet, nullptr, nullptr, &timeout) > 0) {
+                clientSocket = accept(listenSocket, nullptr, nullptr);
+                if (clientSocket >= 0) {
+                    const timeval sendTimeout{0, 200000};
+                    setsockopt(clientSocket, SOL_SOCKET, SO_SNDTIMEO,
+                               &sendTimeout, sizeof(sendTimeout));
+                    static const char banner[] =
+                        "\r\n[NETLOG] Xiaozhi TCP log stream, port 2323\r\n";
+                    send(clientSocket, banner, sizeof(banner) - 1, MSG_DONTWAIT);
+                }
+            }
+            continue;
+        }
+
+        char probe;
+        const int probeResult = recv(clientSocket, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
+        if (probeResult == 0 ||
+            (probeResult < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            close(clientSocket);
+            clientSocket = -1;
+            pendingLength = pendingOffset = 0;
+            continue;
+        }
+
+        if (pendingOffset >= pendingLength) {
+            pendingLength = Dequeue(pending, sizeof(pending));
+            pendingOffset = 0;
+        }
+        if (pendingOffset < pendingLength) {
+            const int sent = send(clientSocket, pending + pendingOffset,
+                                  pendingLength - pendingOffset, MSG_DONTWAIT);
+            if (sent > 0) {
+                pendingOffset += static_cast<size_t>(sent);
+            } else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                close(clientSocket);
+                clientSocket = -1;
+                pendingLength = pendingOffset = 0;
+            }
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+}
+}  // namespace
+
+bool Start() {
+    if (started) return true;
+    originalVprintf = esp_log_set_vprintf(TeeVprintf);
+    const BaseType_t result = xTaskCreate(
+        LogServerTask, "wifi_log_server", 4096, nullptr, 3, nullptr);
+    if (result != pdPASS) {
+        esp_log_set_vprintf(originalVprintf);
+        originalVprintf = nullptr;
+        return false;
+    }
+    started = true;
+    static const char startup[] = "\r\n[NETLOG] Log mirror enabled on TCP port 2323\r\n";
+    Enqueue(startup, sizeof(startup) - 1);
+    return true;
+}
+}  // namespace WifiLogServer
