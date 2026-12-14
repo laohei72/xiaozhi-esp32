@@ -249,6 +249,11 @@ bool DFPlayerController::StopAndConfirmPlaybackLocked() {
  folder_sequence_attempts_=0;
  folder_sequence_start_deadline_ms_=0;
  folder_stopped_confirmations_=0;
+ completed_play_count_=0;
+ repeat_count_=1;
+ playback_elapsed_ms_=0;
+ playback_segment_start_ms_=0;
+ consecutive_status_query_failures_=0;
  playback_finished_event_pending_=false;
  playback_finished_event_track_=0;
  ClearFolderSequenceEventsLocked();
