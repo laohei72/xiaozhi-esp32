@@ -71,6 +71,17 @@ void ClearQueue() {
     portEXIT_CRITICAL(&queueMux);
 }
 
+void UsbOnlyLog(const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    if (originalVprintf != nullptr) {
+        originalVprintf(format, args);
+    } else {
+        vprintf(format, args);
+    }
+    va_end(args);
+}
+
 int TeeVprintf(const char* format, va_list args) {
     va_list outputArgs;
     va_copy(outputArgs, args);
@@ -236,10 +247,12 @@ void LogServerTask(void*) {
     while (!stopRequested.load(std::memory_order_relaxed)) {
         const uint32_t now = NowMs();
         if (now - lastStatsMs >= 30000) {
-            ESP_LOGI(kTag, "socket monitor: running=%d listener=%d client=%d tracked_open=%d",
-                     running.load(std::memory_order_relaxed) ? 1 : 0,
-                     listenSocket >= 0 ? 1 : 0, clientSocket >= 0 ? 1 : 0,
-                     socketCount.load(std::memory_order_relaxed));
+            // Keep the periodic resource monitor on USB only. If this line entered the
+            // mirrored stream, its own transmission would continually renew the idle timer.
+            UsbOnlyLog("[WifiLogServer] socket monitor: running=%d listener=%d client=%d tracked_open=%d\n",
+                       running.load(std::memory_order_relaxed) ? 1 : 0,
+                       listenSocket >= 0 ? 1 : 0, clientSocket >= 0 ? 1 : 0,
+                       socketCount.load(std::memory_order_relaxed));
             lastStatsMs = now;
         }
         const uint32_t runtime = now - startedAtMs.load(std::memory_order_relaxed);
