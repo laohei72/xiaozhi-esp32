@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <cstdint>
 #include <cstdio>
 
@@ -166,6 +168,14 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
         return SendJson(request, "400 Bad Request", "error", "固件项目不匹配，请选择本项目生成的 xiaozhi.bin");
     }
 
+    // Keep the transfer buffer on the heap; a 4 KiB local array exceeds the
+    // firmware's 1.5 KiB per-function stack-frame warning threshold.
+    std::unique_ptr<std::array<uint8_t, kChunkBytes>> buffer(
+        new (std::nothrow) std::array<uint8_t, kChunkBytes>());
+    if (buffer == nullptr) {
+        return SendJson(request, "500 Internal Server Error", "error", "内存不足，无法分配上传缓冲区");
+    }
+
     esp_ota_handle_t ota_handle = 0;
     esp_err_t error = esp_ota_begin(update_partition, image_size, &ota_handle);
     if (error != ESP_OK) {
@@ -182,10 +192,9 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
     }
     written = header.size();
 
-    std::array<uint8_t, kChunkBytes> buffer{};
     while (written < image_size) {
-        const size_t wanted = std::min(buffer.size(), image_size - written);
-        const int received = httpd_req_recv(request, reinterpret_cast<char*>(buffer.data()), wanted);
+        const size_t wanted = std::min(buffer->size(), image_size - written);
+        const int received = httpd_req_recv(request, reinterpret_cast<char*>(buffer->data()), wanted);
         if (received <= 0) {
             ESP_LOGW(kTag, "Firmware upload interrupted at %u/%u bytes",
                      static_cast<unsigned>(written), static_cast<unsigned>(image_size));
@@ -193,7 +202,7 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
             return SendJson(request, "400 Bad Request", "error", "上传中断，旧固件保持不变");
         }
 
-        error = esp_ota_write(ota_handle, buffer.data(), static_cast<size_t>(received));
+        error = esp_ota_write(ota_handle, buffer->data(), static_cast<size_t>(received));
         if (error != ESP_OK) {
             ESP_LOGE(kTag, "esp_ota_write failed at %u bytes: %s",
                      static_cast<unsigned>(written), esp_err_to_name(error));
