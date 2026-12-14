@@ -17,8 +17,11 @@ namespace {
 constexpr int kPort = 2323;
 constexpr size_t kQueueCapacity = 8192;
 constexpr size_t kChunkSize = 512;
+
 uint8_t logQueue[kQueueCapacity];
-size_t queueHead = 0, queueTail = 0, queueCount = 0;
+size_t queueHead = 0;
+size_t queueTail = 0;
+size_t queueCount = 0;
 portMUX_TYPE queueMux = portMUX_INITIALIZER_UNLOCKED;
 vprintf_like_t originalVprintf = nullptr;
 bool started = false;
@@ -26,8 +29,10 @@ bool hookInstalled = false;
 
 void Enqueue(const char* data, size_t length) {
     if (data == nullptr || length == 0) return;
+
     portENTER_CRITICAL(&queueMux);
     for (size_t i = 0; i < length; ++i) {
+        // Keep the newest logs when the bounded queue is full.
         if (queueCount == kQueueCapacity) {
             queueTail = (queueTail + 1) % kQueueCapacity;
             --queueCount;
@@ -76,25 +81,43 @@ size_t Dequeue(uint8_t* output, size_t capacity) {
     return count;
 }
 
+bool IsWouldBlock(int error) {
+    return error == EAGAIN || error == EWOULDBLOCK || error == EINTR;
+}
+
+void CloseClient(int& clientSocket) {
+    if (clientSocket >= 0) {
+        shutdown(clientSocket, SHUT_RDWR);
+        close(clientSocket);
+        clientSocket = -1;
+    }
+}
+
 void LogServerTask(void*) {
-    const int listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
-    if (listenSocket < 0) {
-        vTaskDelete(nullptr);
-        return;
+    int listenSocket = -1;
+    while (listenSocket < 0) {
+        listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+        if (listenSocket < 0) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+
+        int reuse = 1;
+        setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(kPort);
+        address.sin_addr.s_addr = htonl(INADDR_ANY);
+        if (bind(listenSocket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
+            listen(listenSocket, 1) != 0) {
+            close(listenSocket);
+            listenSocket = -1;
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
     }
 
-    int reuse = 1;
-    setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(kPort);
-    address.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(listenSocket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
-        listen(listenSocket, 1) != 0) {
-        close(listenSocket);
-        vTaskDelete(nullptr);
-        return;
-    }
+    ESP_LOGI("WifiLogServer", "TCP log server listening on port %d", kPort);
 
     int clientSocket = -1;
     uint8_t pending[kChunkSize];
@@ -107,27 +130,31 @@ void LogServerTask(void*) {
             FD_ZERO(&readSet);
             FD_SET(listenSocket, &readSet);
             timeval timeout{1, 0};
-            if (select(listenSocket + 1, &readSet, nullptr, nullptr, &timeout) > 0) {
+            const int ready = select(listenSocket + 1, &readSet, nullptr, nullptr, &timeout);
+            if (ready > 0 && FD_ISSET(listenSocket, &readSet)) {
                 clientSocket = accept(listenSocket, nullptr, nullptr);
                 if (clientSocket >= 0) {
-                    const timeval sendTimeout{0, 200000};
-                    setsockopt(clientSocket, SOL_SOCKET, SO_SNDTIMEO,
-                               &sendTimeout, sizeof(sendTimeout));
-                    static const char banner[] =
-                        "\r\n[NETLOG] Xiaozhi TCP log stream, port 2323\r\n";
-                    send(clientSocket, banner, sizeof(banner) - 1, MSG_DONTWAIT);
+                    int noDelay = 1;
+                    setsockopt(clientSocket, IPPROTO_TCP, TCP_NODELAY,
+                               &noDelay, sizeof(noDelay));
+                    static const char connected[] =
+                        "\r\n[NETLOG] Xiaozhi TCP log stream connected on port 2323\r\n";
+                    // Queue the connection marker with the logs so it follows the same
+                    // partial-write and reconnect handling as every other log byte.
+                    Enqueue(connected, sizeof(connected) - 1);
                 }
             }
             continue;
         }
 
+        // Detect a peer-initiated close without consuming any client data.
         char probe;
         const int probeResult = recv(clientSocket, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
         if (probeResult == 0 ||
-            (probeResult < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-            close(clientSocket);
-            clientSocket = -1;
-            pendingLength = pendingOffset = 0;
+            (probeResult < 0 && !IsWouldBlock(errno))) {
+            CloseClient(clientSocket);
+            // Do not discard pendingOffset/pendingLength: an interrupted TCP write must
+            // resume from the first unsent byte when the next client connects.
             continue;
         }
 
@@ -135,15 +162,15 @@ void LogServerTask(void*) {
             pendingLength = Dequeue(pending, sizeof(pending));
             pendingOffset = 0;
         }
+
         if (pendingOffset < pendingLength) {
             const int sent = send(clientSocket, pending + pendingOffset,
                                   pendingLength - pendingOffset, MSG_DONTWAIT);
             if (sent > 0) {
                 pendingOffset += static_cast<size_t>(sent);
-            } else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                close(clientSocket);
-                clientSocket = -1;
-                pendingLength = pendingOffset = 0;
+            } else if (sent == 0 || !IsWouldBlock(errno)) {
+                CloseClient(clientSocket);
+                // Keep the unsent suffix for the next connection.
             }
         } else {
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -162,11 +189,14 @@ bool Install() {
 bool Start() {
     if (started) return true;
     Install();
+
     const BaseType_t result = xTaskCreate(
         LogServerTask, "wifi_log_server", 4096, nullptr, 3, nullptr);
     if (result != pdPASS) return false;
+
     started = true;
-    static const char startup[] = "\r\n[NETLOG] Log mirror enabled on TCP port 2323\r\n";
+    static const char startup[] =
+        "\r\n[NETLOG] Log mirror enabled on TCP port 2323\r\n";
     Enqueue(startup, sizeof(startup) - 1);
     return true;
 }
