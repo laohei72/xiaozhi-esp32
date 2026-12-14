@@ -11,6 +11,7 @@
 #include "reminder/reminder_tools.h"
 #include "music/music_tools.h"
 #include "music/music_index_http_server.h"
+#include "music/wifi_ota_http_server.h"
 #include "music/dfplayer_controller.h"
 #include "water/water_tools.h"
 #include "settings.h"
@@ -318,6 +319,14 @@ void Application::Initialize() {
                     if (!song_index_server_started) {
                         ESP_LOGW(TAG, "TF-card song index upload server did not start; will retry on next connection");
                     }
+
+                static bool wifi_ota_server_started = false;
+                if (!wifi_ota_server_started) {
+                    wifi_ota_server_started = WifiOtaHttpServer::Start();
+                    if (!wifi_ota_server_started) {
+                        ESP_LOGW(TAG, "Local Wi-Fi firmware OTA server did not start; will retry on next connection");
+                    }
+                }
                 }
                 xEventGroupSetBits(event_group_, MAIN_EVENT_NETWORK_CONNECTED);
                 break;
