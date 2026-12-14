@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $UpdateScript = Join-Path $PSScriptRoot "update_tf_music_index.ps1"
 $Desktop = [Environment]::GetFolderPath("Desktop")
