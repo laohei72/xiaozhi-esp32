@@ -115,7 +115,12 @@ void CloseTrackedSocket(int& fd, const char* reason) {
     const int closing = fd;
     fd = -1;
     shutdown(closing, SHUT_RDWR);
-    close(closing);
+    if (close(closing) != 0) {
+        const int error = errno;
+        ESP_LOGE(kTag, "close(fd=%d) failed, errno=%d (%s); tracked count retained",
+                 closing, error, strerror(error));
+        return;
+    }
     const int remaining = socketCount.fetch_sub(1, std::memory_order_relaxed) - 1;
     ESP_LOGI(kTag, "socket closed fd=%d reason=%s tracked_open=%d",
              closing, reason, remaining);
@@ -188,6 +193,7 @@ int AcceptClient(int listenSocket) {
 void LogServerTask(void*) {
     int listenSocket = -1;
     int clientSocket = -1;
+    uint32_t lastStatsMs = NowMs();
 
     listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
     if (listenSocket < 0) {
@@ -227,7 +233,6 @@ void LogServerTask(void*) {
     ESP_LOGW(kTag, "CONFIG_LWIP_MAX_SOCKETS is not visible to this translation unit");
 #endif
 
-    uint32_t lastStatsMs = NowMs();
     while (!stopRequested.load(std::memory_order_relaxed)) {
         const uint32_t now = NowMs();
         if (now - lastStatsMs >= 30000) {
@@ -264,7 +269,7 @@ void LogServerTask(void*) {
             fd_set readSet;
             FD_ZERO(&readSet);
             FD_SET(listenSocket, &readSet);
-            timeval timeout{0, static_cast<suseconds_t>(kSelectTimeoutMs * 1000)};
+            timeval timeout{0, kSelectTimeoutMs * 1000};
             const int ready = select(listenSocket + 1, &readSet, nullptr, nullptr, &timeout);
             if (ready < 0) {
                 const int error = errno;
