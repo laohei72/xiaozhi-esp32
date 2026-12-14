@@ -380,28 +380,26 @@ bool Start() {
 }
 
 bool Stop() {
-    {
-        std::lock_guard<std::mutex> lock(taskMutex);
-        if (!running.load(std::memory_order_relaxed)) {
-            mirrorEnabled.store(false, std::memory_order_relaxed);
-            return true;
-        }
-        stopRequested.store(true, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(taskMutex);
+    if (!running.load(std::memory_order_relaxed)) {
         mirrorEnabled.store(false, std::memory_order_relaxed);
+        return true;
     }
-
-    // The worker owns the descriptors and closes them itself. It checks the stop request
-    // at least every 100 ms; wait here so a successful tool result means resources are released.
-    for (int i = 0; i < 30; ++i) {
-        if (!running.load(std::memory_order_relaxed)) return true;
-        vTaskDelay(pdMS_TO_TICKS(20));
-    }
-    ESP_LOGW(kTag, "stop requested but worker has not completed cleanup yet");
-    return false;
+    // Never wait on the Application/MCP task: it also services the voice/audio event loop.
+    // The socket-owning worker notices this request on its next <=100 ms poll and closes
+    // both descriptors itself.
+    stopRequested.store(true, std::memory_order_relaxed);
+    mirrorEnabled.store(false, std::memory_order_relaxed);
+    ESP_LOGI(kTag, "manual shutdown requested");
+    return true;
 }
 
 bool IsRunning() {
     return running.load(std::memory_order_relaxed);
+}
+
+bool IsStopping() {
+    return stopRequested.load(std::memory_order_relaxed);
 }
 
 int GetSocketCount() {
