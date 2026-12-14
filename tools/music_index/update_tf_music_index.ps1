@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $MusicRoot = "E:\"
 $Esp32Ip = "192.168.3.183"
 $UploadUrl = "http://" + $Esp32Ip + ":8080/music-index/upload"
