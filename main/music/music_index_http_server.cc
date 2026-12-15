@@ -18,59 +18,53 @@ constexpr size_t kMaxUploadBytes = 128 * 1024;
 constexpr size_t kReceiveChunkBytes = 1024;
 
 const char kUploadPage[] = R"HTML(
-<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TF卡歌曲索引导入</title>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>小智设备管理</title>
 <style>
-body{font-family:system-ui,sans-serif;max-width:620px;margin:40px auto;padding:0 18px;line-height:1.6}
-main{border:1px solid #ddd;border-radius:12px;padding:22px}
-button{padding:10px 18px;margin-top:16px;cursor:pointer}
-#status{white-space:pre-wrap;margin-top:16px}
-</style>
-</head>
-<body>
-<main>
-<h2>TF卡歌曲索引导入</h2>
-<p>选择电脑生成的 <code>song_index.json</code>，上传到小智。上传过程中会分块写入临时文件；只有完整校验通过后才替换旧索引。</p>
-<input id="file" type="file" accept=".json,application/json">
-<br>
-<button id="upload">上传歌曲索引</button>
-<div id="status">等待选择文件。</div>
-</main>
+body{font-family:system-ui,sans-serif;max-width:760px;margin:28px auto;padding:0 16px;line-height:1.6;color:#202124;background:#f7f8fa}
+header{margin-bottom:20px}h1{font-size:25px;margin:0 0 6px}.subtitle{color:#5f6368;margin:0}
+section{background:#fff;border:1px solid #dfe1e5;border-radius:14px;padding:20px;margin:16px 0}
+h2{font-size:19px;margin:0 0 8px}p{margin:8px 0}input[type=file]{display:block;margin:14px 0;max-width:100%}
+button{border:0;border-radius:8px;padding:11px 18px;background:#1769aa;color:#fff;font-size:15px;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}.status{white-space:pre-wrap;margin-top:12px;min-height:24px}
+progress{width:100%;height:16px;margin-top:10px}.note{font-size:13px;color:#666}
+.warning{color:#8a4b00;background:#fff8e6;border-radius:8px;padding:10px}
+</style></head><body>
+<header><h1>小智设备管理</h1><p class="subtitle">TF卡歌曲索引导入与 Wi-Fi 固件升级，统一在此页面操作。</p></header>
+<section><h2>一、TF卡歌曲索引导入</h2>
+<p>选择电脑生成的 <code>song_index.json</code>，上传到小智。只有完整校验通过后才会替换旧索引。</p>
+<input id="indexFile" type="file" accept=".json,application/json"><button id="indexUpload">上传歌曲索引</button>
+<div id="indexStatus" class="status">等待选择文件。</div></section>
+<section><h2>二、Wi-Fi 固件升级</h2>
+<p>选择本项目构建生成的 <code>xiaozhi.bin</code>。设备只写入非运行中的 OTA 应用分区，不擦除提醒、歌曲索引、NVS 或 assets 数据。</p>
+<p class="warning">升级期间请保持设备供电和 Wi-Fi 连接，不要关闭页面或重启设备。仅在可信的家庭局域网内使用，不要把升级端口映射到公网。</p>
+<input id="firmwareFile" type="file" accept=".bin,application/octet-stream"><button id="firmwareUpload">确认上传并升级</button>
+<progress id="firmwareProgress" max="100" value="0"></progress><div id="firmwareStatus" class="status">等待选择 xiaozhi.bin。</div></section>
 <script>
-const input=document.getElementById('file');
-const button=document.getElementById('upload');
-const status=document.getElementById('status');
-button.addEventListener('click',async()=>{
-  const file=input.files&&input.files[0];
-  if(!file){status.textContent='请先选择song_index.json';return;}
-  if(file.size===0||file.size>131072){status.textContent='文件为空或超过128 KB';return;}
-  button.disabled=true;
-  status.textContent='正在上传 '+file.name+'（'+file.size+' 字节）...';
-  try{
-    const response=await fetch('/music-index/upload',{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:file
-    });
-    const data=await response.json();
-    if(!response.ok||data.status!=='ok'){
-      status.textContent='导入失败：'+(data.error||response.statusText);
-    }else{
-      status.textContent='导入成功！\\n歌曲数量：'+data.song_count+' 首\\n索引已保存到ESP32。';
-    }
-  }catch(error){
-    status.textContent='上传中断：'+error;
-  }finally{
-    button.disabled=false;
-  }
+const indexInput=document.getElementById('indexFile'),indexButton=document.getElementById('indexUpload'),indexStatus=document.getElementById('indexStatus');
+indexButton.addEventListener('click',async()=>{
+ const file=indexInput.files&&indexInput.files[0];if(!file){indexStatus.textContent='请先选择song_index.json';return;}
+ if(file.size===0||file.size>131072){indexStatus.textContent='文件为空或超过128 KB';return;}
+ indexButton.disabled=true;indexStatus.textContent='正在上传 '+file.name+'（'+file.size+' 字节）...';
+ try{const response=await fetch('/music-index/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:file});const data=await response.json();
+ if(!response.ok||data.status!=='ok')indexStatus.textContent='导入失败：'+(data.error||response.statusText);
+ else indexStatus.textContent='导入成功！\n歌曲数量：'+data.song_count+' 首\n索引已保存到ESP32。';
+ }catch(error){indexStatus.textContent='上传中断：'+error;}finally{indexButton.disabled=false;}
 });
-</script>
-</body>
-</html>
+const firmwareInput=document.getElementById('firmwareFile'),firmwareButton=document.getElementById('firmwareUpload'),firmwareStatus=document.getElementById('firmwareStatus'),firmwareProgress=document.getElementById('firmwareProgress');
+firmwareButton.addEventListener('click',()=>{
+ const file=firmwareInput.files&&firmwareInput.files[0];if(!file){firmwareStatus.textContent='请先选择 xiaozhi.bin';return;}
+ if(!file.name.toLowerCase().endsWith('.bin')||file.size<512){firmwareStatus.textContent='请选择有效的 .bin 固件文件';return;}
+ if(!confirm('即将升级设备固件。请确认文件是为本项目 ESP32-S3 小智板构建的 xiaozhi.bin。继续吗？'))return;
+ firmwareButton.disabled=true;firmwareInput.disabled=true;firmwareProgress.value=0;firmwareStatus.textContent='正在连接 OTA 服务...';
+ const xhr=new XMLHttpRequest();xhr.open('POST','http://'+location.hostname+':8081/upload');xhr.setRequestHeader('Content-Type','application/octet-stream');
+ xhr.upload.onprogress=e=>{if(e.lengthComputable){firmwareProgress.value=Math.round(e.loaded/e.total*100);firmwareStatus.textContent='正在上传固件：'+firmwareProgress.value+'%';}};
+ xhr.onload=()=>{let data={};try{data=JSON.parse(xhr.responseText);}catch(e){}
+ if(xhr.status===200&&data.status==='ok'){firmwareProgress.value=100;firmwareStatus.textContent='固件校验通过，设备即将自动重启。\n请等待约半分钟后重新连接设备。';}
+ else{firmwareStatus.textContent='升级失败：'+(data.error||('HTTP '+xhr.status));firmwareButton.disabled=false;firmwareInput.disabled=false;}};
+ xhr.onerror=()=>{firmwareStatus.textContent='连接中断。请检查设备状态；如果设备已开始重启，请等待设备重新上线。';firmwareButton.disabled=false;firmwareInput.disabled=false;};
+ xhr.send(file);
+});
+</script></body></html>
 )HTML";
 
 esp_err_t SendJson(httpd_req_t* request, int status_code, const char* status,
