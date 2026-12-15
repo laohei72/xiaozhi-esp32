@@ -187,7 +187,7 @@ int AcceptClient(int listenSocket) {
         ESP_LOGW(kTag, "failed to enable SO_LINGER on client fd=%d, errno=%d (%s)",
                  client, error, strerror(error));
     } else {
-        UsbOnlyLog("[WifiLogServer] client SO_LINGER=0 enabled fd=%d\\n", client);
+        UsbOnlyLog("[WifiLogServer] client SO_LINGER=0 enabled fd=%d\n", client);
     }
 #else
     ESP_LOGW(kTag, "SO_LINGER support is disabled in lwIP; client close may retain TCP state");
