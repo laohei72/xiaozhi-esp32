@@ -191,14 +191,17 @@ GPIO38 的 BUSY 只作为辅助诊断信息；固件不会把 BUSY 电平当成�
 |---|---|---|
 | 电脑音乐服务器 | `192.168.3.180:8765` | 网络音乐曲库和 PCM 音频流 |
 | ESP32-S3 | `192.168.3.183` | 当前设备 Wi-Fi 地址 |
-| ESP32 TF 索引上传 | `192.168.3.183:8080` | 上传 TF 卡 song_index.json |
+| ESP32 统一管理网页 | `http://192.168.3.183:8080/music-index` | TF 卡索引导入 + Wi-Fi 固件升级统一入口 |
+| ESP32 TF 索引上传接口 | `192.168.3.183:8080` | 接收 song_index.json |
+| ESP32 Wi-Fi OTA 服务 | `192.168.3.183:8081` | 接收固件上传；统一网页在后台调用 |
 
-这两个 HTTP 服务不是同一台设备：
+注意这些服务的归属和端口：
 
-- `192.168.3.180:8765` 是电脑。
-- `192.168.3.183:8080` 是 ESP32。
+- `192.168.3.180:8765` 是电脑网络音乐服务器。
+- `192.168.3.183:8080` 是 ESP32 的统一管理网页和 TF 索引 HTTP 服务。
+- `192.168.3.183:8081` 是 ESP32 的 Wi-Fi OTA 上传服务，由统一网页在后台调用。
 
-IP 地址可能因 DHCP 租约变化。若 ESP32 地址变化，TF 卡一键上传脚本中的 `$Esp32Ip` 也需要同步更新。电脑地址变化时，需要同步检查固件中网络音乐服务器的配置，并重新构建/烧录应用固件。
+IP 地址可能因 DHCP 租约变化。若 ESP32 地址变化，访问统一管理网页时使用新 IP；TF 卡一键索引脚本中的 `$Esp32Ip` 也需要同步更新。电脑地址变化时，需要同步检查固件中网络音乐服务器的配置，并重新构建/烧录应用固件。
 
 ---
 
@@ -556,7 +559,30 @@ $Esp32Ip = "192.168.3.183"
 
 改为设备当前 IP。当前设备 IP 可从串口启动日志中的 Wi-Fi/IP 信息确认。
 
-### 8.3 手动更新索引（备用方式）
+### 8.3 统一管理网页：索引导入与固件升级
+
+TF 卡索引导入和 Wi-Fi 固件升级现在整合在同一个网页中。浏览器打开：
+
+```text
+http://192.168.3.183:8080/music-index
+```
+
+页面包含两个独立区域：
+
+1. **TF 卡歌曲索引导入**：选择 `tools/music_index/song_index.json`，上传后显示导入结果和歌曲数量。索引上传仍由 8080 服务处理。
+2. **Wi-Fi 固件升级**：选择本项目构建生成的 `build/xiaozhi.bin`，确认后上传。页面显示上传进度；设备校验固件镜像和项目名称，通过后写入非运行中的 OTA 分区、切换启动分区并自动重启。上传过程由 8081 服务处理。
+
+统一网页地址始终使用 8080 端口；不要把 `:8081/upload` 当作日常入口。浏览器页面会在后台向同一设备的 8081 端口提交固件，设备只接受来自本机 8080 管理页的跨端口请求来源。
+
+固件升级注意事项：
+
+- 选择本项目对应 ESP32-S3 设备构建的 `xiaozhi.bin`，不要上传 assets、bootloader、分区表或其他设备的固件。
+- 升级期间保持设备供电和 Wi-Fi，不要关闭页面或手动重启。
+- 上传成功并完成校验后设备会自动重启，等待设备重新上线再继续使用。
+- OTA 写入非活动应用分区，不是全片擦除；正常情况下不会覆盖 LittleFS 中的提醒和 TF 歌曲索引。
+- 不要将 8080/8081 端口映射到公网，只在可信家庭局域网使用。
+
+### 8.4 手动更新索引（备用方式）
 
 从项目根目录运行：
 
@@ -567,13 +593,13 @@ python tools/music_index/generate_index.py
 
 第一条只检查，不写入文件；第二条生成 JSON。
 
-然后浏览器打开：
+然后打开统一管理网页：
 
 ```text
 http://192.168.3.183:8080/music-index
 ```
 
-选择 `tools/music_index/song_index.json`，点击上传。网页显示“导入成功”和歌曲数量后才算完成。
+在“TF卡歌曲索引导入”区域选择 `tools/music_index/song_index.json`，点击上传。网页显示“导入成功”和歌曲数量后才算完成。
 
 也可以用 PowerShell 直接 POST（在 ESP32 地址正确时）：
 
@@ -581,7 +607,7 @@ http://192.168.3.183:8080/music-index
 Invoke-RestMethod -Uri http://192.168.3.183:8080/music-index/upload -Method Post -InFile .\tools\music_index\song_index.json -ContentType application/json
 ```
 
-### 8.4 索引如何保存
+### 8.5 索引如何保存
 
 ESP32 保存位置：
 
@@ -592,7 +618,7 @@ ESP32 保存位置：
 
 索引上限 128KB、2048 首。当前 101 首索引已实机导入成功。每次名称搜索最多返回 5 个候选；普通列表每页最多 10 首，避免一次 MCP 响应太大。
 
-### 8.5 DFPlayer 操作能力和限制
+### 8.6 DFPlayer 操作能力和限制
 
 MCP 工具为：
 
@@ -639,7 +665,7 @@ MCP 工具为：
 
 **DFPlayer UART2：**ESP32 内部 GPIO17/GPIO14 与 DFPlayer 通信，9600 8N1。它不是电脑的 COM10，用户不需要将 USB 串口线接到 DFPlayer，也不需要在电脑上手动向 GPIO17/GPIO14 发送命令。
 
-### 9.2 串口监视器
+### 9.2 USB 串口监视器
 
 在 ESP-IDF 环境已加载、项目根目录下：
 
@@ -660,9 +686,49 @@ idf.py -p COM10 monitor
 
 退出 monitor：按 `Ctrl+]`。如果串口被 monitor 占用，烧录前先退出监视器。
 
-**重要：当前固件没有提供面向用户的 USB 串口交互式命令行 Shell。**也就是说，不能在串口监视器里输入 `play`、`pause`、`status` 等词来控制音乐。串口主要负责日志和烧录；音乐、提醒等日常操作通过语音触发 MCP 工具完成。
+**重要：当前固件没有提供面向用户的 USB 串口交互式命令行 Shell。**不能在串口监视器里输入 `play`、`pause`、`status` 等词来控制音乐。串口主要负责日志和烧录；音乐、提醒等日常操作通过语音触发 MCP 工具完成。
 
-### 9.3 日志中常见关键词
+### 9.3 无线串口实时日志（推荐日常查看）
+
+设备还提供按需启动的 TCP 无线日志服务。它把 ESP-IDF 实时日志发送到电脑，不需要 USB 串口线：
+
+| 项目 | 当前值 |
+|---|---|
+| ESP32 地址 | `192.168.3.183` |
+| TCP 端口 | `2323` |
+| 电脑桌面快捷方式 | `小智无线串口` |
+| 快捷方式脚本 | `%LOCALAPPDATA%\\XiaozhiTools\\XiaozhiSerial.ps1` |
+
+**日常使用：**
+
+1. 先对小智说“打开无线串口服务”，设备调用 `self.wifi_log.start` 开始监听 TCP 2323。
+2. 双击 Windows 桌面的 **小智无线串口** 快捷方式。
+3. PowerShell 窗口自动连接 `192.168.3.183:2323`，持续显示实时日志。
+4. 结束查看时关闭 PowerShell 窗口，或对小智说“断开无线串口服务”。
+5. 可以说“查询无线串口服务状态”，设备调用 `self.wifi_log.status` 返回运行状态、端口和连接信息。
+
+也可以在 PowerShell 手动查看（先启动设备端无线串口服务）：
+
+```powershell
+$client = [System.Net.Sockets.TcpClient]::new()
+$client.Connect("192.168.3.183", 2323)
+$reader = [System.IO.StreamReader]::new($client.GetStream(), [System.Text.Encoding]::UTF8)
+try {
+    while ($null -ne ($line = $reader.ReadLine())) { Write-Host $line }
+}
+finally {
+    $reader.Dispose()
+    $client.Close()
+}
+```
+
+无线日志服务按需启停，不是设备启动后永久占用 TCP 端口。服务有空闲超时和最长运行时间；重复启动可续期空闲计时。停止后应释放客户端和监听 Socket。已完成实机验证：电脑持续接收实时日志期间，小智仍可正常唤醒和对话；停止服务后状态查询显示已停止、当前无本服务打开的 Socket，MQTT UDP 音频继续正常。
+
+**注意：** TCP 日志服务是调试辅助功能，不要将 2323 端口映射到公网。若桌面快捷方式连接失败，先确认设备端服务已经启动、设备 IP 正确且电脑与 ESP32 位于同一局域网。
+
+### 9.4 日志中常见关键词
+
+### 9.5 日志中常见关键词
 
 | 日志关键词 | 含义 |
 |---|---|
@@ -676,7 +742,7 @@ idf.py -p COM10 monitor
 
 判断问题时先找第一条 ERROR/WARNING 和其前后日志，不要只看最后一条错误。
 
-### 9.4 更新代码
+### 9.6 更新代码
 
 ```powershell
 cd D:\project\doubaoreminder\xiaozhi-esp32
@@ -686,7 +752,7 @@ git pull --ff-only origin feature/music-playback
 
 如果 `git status` 显示本地有未提交修改，先确认这些修改是什么，不要直接 reset 或覆盖。
 
-### 9.5 构建固件
+### 9.7 构建固件
 
 当前用户使用的构建命令：
 
@@ -696,7 +762,7 @@ python scripts/build.py bread-compact-wifi --name bread-compact-wifi-128x64 --la
 
 构建前应在项目虚拟环境和 ESP-IDF 环境中执行。构建成功后确认 `build\xiaozhi.bin` 存在。
 
-### 9.6 只更新应用固件（优先推荐）
+### 9.8 只更新应用固件（优先推荐）
 
 只修改应用代码且分区表、bootloader、assets 均未变化时，使用：
 
@@ -708,7 +774,7 @@ python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio
 
 **不要为了更新歌曲索引而刷固件。**更新 TF 卡歌曲映射只需运行桌面快捷方式。
 
-### 9.7 全量烧录与数据保护
+### 9.9 全量烧录与数据保护
 
 全量烧录会涉及多个分区，常见地址布局：
 
@@ -875,10 +941,13 @@ ESP32：
 - 网络歌曲提醒与 TF 卡歌曲提醒。
 - 复合提醒先播报两遍、随后自动播放指定歌曲。
 - TF 歌曲索引已成功导入 ESP32；最近一次导入结果为 101 首。
+- TF 卡索引导入与 Wi-Fi 固件 OTA 上传已整合到统一管理网页 `http://192.168.3.183:8080/music-index`，两项上传功能均已完成实机验证。
+- 统一管理网页的固件上传可向 8081 OTA 服务提交 `xiaozhi.bin`，设备完成镜像校验、切换 OTA 启动分区并自动重启；本项目 OTA 上传流程已实机验证。
+- 无线串口 TCP 日志服务已实机验证：启动、电脑持续接收日志、持续连接期间语音交互、手动停止、状态查询和 Socket 释放均通过。
+- Windows 桌面快捷方式 **小智无线串口** 已创建并验证，可双击启动 PowerShell，自动连接设备 TCP 2323 并实时显示日志。
 
 ### 12.2 尚需继续观察的项目
 
-- 101 首索引导入成功；按名称搜索新导入歌曲并完成播放，应作为后续日常验收。
 - 长时间连续播放和长期无人值守压力测试没有充分覆盖。
 - 水净化器 WebSocket 连接偶有超时。
 - 偶尔出现 MQTT 音频包乱序/重复类告警，目前没有证据证明影响主要功能，不建议仅凭告警修改音频链路。
@@ -904,7 +973,7 @@ git status
 git pull --ff-only origin feature/music-playback
 ```
 
-### 13.2 查看 ESP32 串口
+### 13.2 查看 ESP32 USB 串口
 
 ```powershell
 idf.py -p COM10 monitor
@@ -912,38 +981,51 @@ idf.py -p COM10 monitor
 
 退出：`Ctrl+]`。
 
-### 13.3 构建固件
+### 13.3 查看无线串口实时日志
+
+先对小智说“打开无线串口服务”，然后双击桌面的 **小智无线串口**。也可以在 PowerShell 使用：
+
+```powershell
+$client = [System.Net.Sockets.TcpClient]::new()
+$client.Connect("192.168.3.183", 2323)
+$reader = [System.IO.StreamReader]::new($client.GetStream(), [System.Text.Encoding]::UTF8)
+while ($null -ne ($line = $reader.ReadLine())) { Write-Host $line }
+```
+
+结束时关闭窗口，或语音要求设备停止无线串口服务。
+
+### 13.4 构建固件
 
 ```powershell
 python scripts/build.py bread-compact-wifi --name bread-compact-wifi-128x64 --language zh-CN --wake-word nihaoxiaozhi
 ```
 
-### 13.4 只烧录应用分区
+### 13.5 只烧录应用分区
 
 ```powershell
 python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio 0x20000 build\xiaozhi.bin
 ```
 
-### 13.5 启动电脑网络音乐服务器
+### 13.6 启动电脑网络音乐服务器
 
 ```powershell
 D:\Python311\python.exe .\tools\music_server\music_server.py --music-dir D:\Music --cache-dir D:\project\doubaoreminder\xiaozhi-esp32\.xiaozhi_music_cache --ffmpeg C:\ffmpeg\ffmpeg.exe --port 8765
 ```
 
-### 13.6 检查电脑曲库 API
+### 13.7 检查电脑曲库 API
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8765/api/v1/songs
 ```
 
-### 13.7 生成 TF 索引
+### 13.8 生成 TF 索引
 
 ```powershell
 python tools/music_index/generate_index.py --check-only
 python tools/music_index/generate_index.py
 ```
 
-### 13.8 上传 TF 索引（手动备用）
+### 13.9 上传 TF 索引（手动备用）
 
 ```powershell
 Invoke-RestMethod -Uri http://192.168.3.183:8080/music-index/upload -Method Post -InFile .\tools\music_index\song_index.json -ContentType application/json
@@ -995,7 +1077,10 @@ DFPlayer 使用 UART2、9600、8N1。固件已封装下列命令，正常用户�
 | 网络音乐缓存 | `.xiaozhi_music_cache` |
 | 网络音乐端口 | 8765 |
 | TF 卡电脑盘符 | E: |
-| TF 索引上传端口 | ESP32 TCP 8080 |
+| TF 索引/统一管理网页 | `http://192.168.3.183:8080/music-index` |
+| Wi-Fi OTA 上传端口 | ESP32 TCP 8081 |
+| 无线串口日志 | ESP32 TCP 2323 |
+| 无线串口桌面快捷方式 | `小智无线串口` |
 | DFPlayer UART | UART2，9600 8N1 |
 | DFPlayer TX/RX/BUSY | GPIO17 / GPIO14 / GPIO38 |
 | 提醒存储 | LittleFS |
