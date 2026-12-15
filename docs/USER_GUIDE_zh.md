@@ -740,7 +740,7 @@ finally {
 
 判断问题时先找第一条 ERROR/WARNING 和其前后日志，不要只看最后一条错误。
 
-### 9.6 更新代码
+### 9.5 更新代码
 
 ```powershell
 cd D:\project\doubaoreminder\xiaozhi-esp32
@@ -882,7 +882,7 @@ python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio
 1. 先通过语音让小智执行“打开无线串口服务”。
 2. 说“查询无线串口服务状态”，确认服务已经启动并监听 TCP 2323。
 3. 确认电脑和 ESP32 位于同一家庭局域网，设备 IP 仍为 `192.168.3.183`。
-4. 双击桌面的 **小智无线串口**。如果设备 IP 已变化，更新快捷方式脚本 `%LOCALAPPDATA%\\XiaozhiTools\\XiaozhiSerial.ps1` 中的设备地址。
+4. 双击桌面的 **小智无线串口**。如果设备 IP 已变化，更新快捷方式脚本 `%LOCALAPPDATA%\XiaozhiTools\XiaozhiSerial.ps1` 中的设备地址。
 5. 若仍无法连接，先关闭旧 PowerShell 窗口，再重新启动无线串口服务并连接。
 6. 结束查看时关闭电脑客户端，并可用 `self.wifi_log.status` 确认设备端状态。TCP 连接成功不等于已收到日志；应确认窗口中出现欢迎消息和持续日志文本。
 
