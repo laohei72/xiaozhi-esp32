@@ -181,7 +181,7 @@ int AcceptClient(int listenSocket) {
     inet_ntoa_r(peer.sin_addr, peerIp, sizeof(peerIp));
     ESP_LOGI(kTag, "TCP client CONNECTED from %s:%u",
              peerIp, static_cast<unsigned>(ntohs(peer.sin_port)));
-    UsbOnlyLog("[WifiLogServer] accepted client fd=%d peer=%s:%u\\n",
+    UsbOnlyLog("[WifiLogServer] accepted client fd=%d peer=%s:%u\n",
                client, peerIp, static_cast<unsigned>(ntohs(peer.sin_port)));
     MarkActivity();
 
@@ -191,7 +191,7 @@ int AcceptClient(int listenSocket) {
     if (sent < 0) {
         const int error = errno;
         ESP_LOGE(kTag, "initial banner send failed, errno=%d (%s)", error, strerror(error));
-        UsbOnlyLog("[WifiLogServer] banner send FAILED fd=%d errno=%d (%s)\\n",
+        UsbOnlyLog("[WifiLogServer] banner send FAILED fd=%d errno=%d (%s)\n",
                    client, error, strerror(error));
         int failed = client;
         CloseTrackedSocket(failed, "initial banner send failed");
@@ -202,7 +202,7 @@ int AcceptClient(int listenSocket) {
     } else {
         MarkActivity();
     }
-    UsbOnlyLog("[WifiLogServer] banner send result=%d expected=%u fd=%d\\n",
+    UsbOnlyLog("[WifiLogServer] banner send result=%d expected=%u fd=%d\n",
                sent, static_cast<unsigned>(sizeof(banner) - 1), client);
     return client;
 }
@@ -245,7 +245,7 @@ void LogServerTask(void*) {
 
     ESP_LOGI(kTag, "TCP log server LISTENING on 0.0.0.0:%d; idle_timeout=%u s max_runtime=%u s",
              kPort, kIdleTimeoutMs / 1000, kMaximumRuntimeMs / 1000);
-    UsbOnlyLog("[WifiLogServer] listener ready port=%d fd=%d\\n", kPort, listenSocket);
+    UsbOnlyLog("[WifiLogServer] listener ready port=%d fd=%d\n", kPort, listenSocket);
 #ifdef CONFIG_LWIP_MAX_SOCKETS
     ESP_LOGI(kTag, "CONFIG_LWIP_MAX_SOCKETS=%d", CONFIG_LWIP_MAX_SOCKETS);
 #else
@@ -329,7 +329,7 @@ void LogServerTask(void*) {
                 if (sent > 0) {
                     MarkActivity();
                     if (!firstQueuedPayloadReported) {
-                        UsbOnlyLog("[WifiLogServer] first queued log payload sent bytes=%d fd=%d\\n",
+                        UsbOnlyLog("[WifiLogServer] first queued log payload sent bytes=%d fd=%d\n",
                                    sent, clientSocket);
                         firstQueuedPayloadReported = true;
                     }
