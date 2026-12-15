@@ -101,6 +101,44 @@ button.addEventListener('click',()=>{
 </html>
 )HTML";
 
+
+bool GetAllowedPageOrigin(httpd_req_t* request, char* origin, size_t origin_size) {
+    char host[96] = {};
+    if (httpd_req_get_hdr_value_str(request, "Origin", origin, origin_size) != ESP_OK ||
+        httpd_req_get_hdr_value_str(request, "Host", host, sizeof(host)) != ESP_OK) {
+        return false;
+    }
+
+    // The combined management page is served by the sibling HTTP server on port 8080.
+    char* port_separator = std::strrchr(host, ':');
+    if (port_separator != nullptr) {
+        *port_separator = '\0';
+    }
+
+    char expected_origin[128] = {};
+    std::snprintf(expected_origin, sizeof(expected_origin), "http://%s:8080", host);
+    return std::strcmp(origin, expected_origin) == 0;
+}
+
+void AddPageCorsHeaders(httpd_req_t* request, const char* origin) {
+    httpd_resp_set_hdr(request, "Access-Control-Allow-Origin", origin);
+    httpd_resp_set_hdr(request, "Vary", "Origin");
+}
+
+esp_err_t UploadOptionsHandler(httpd_req_t* request) {
+    char origin[128] = {};
+    if (!GetAllowedPageOrigin(request, origin, sizeof(origin))) {
+        return SendJson(request, "403 Forbidden", "error", "不允许的网页来源");
+    }
+
+    AddPageCorsHeaders(request, origin);
+    httpd_resp_set_hdr(request, "Access-Control-Allow-Methods", "POST, OPTIONS");
+    httpd_resp_set_hdr(request, "Access-Control-Allow-Headers", "Content-Type");
+    httpd_resp_set_hdr(request, "Access-Control-Max-Age", "600");
+    httpd_resp_set_status(request, "204 No Content");
+    return httpd_resp_send(request, "", 0);
+}
+
 esp_err_t SendJson(httpd_req_t* request, const char* status_code,
                    const char* status, const char* message = nullptr) {
     char body[256] = {};
@@ -109,6 +147,10 @@ esp_err_t SendJson(httpd_req_t* request, const char* status_code,
     } else {
         std::snprintf(body, sizeof(body), "{\"status\":\"%s\",\"error\":\"%s\"}",
                       status, message);
+    }
+    char origin[128] = {};
+    if (GetAllowedPageOrigin(request, origin, sizeof(origin))) {
+        AddPageCorsHeaders(request, origin);
     }
     httpd_resp_set_type(request, "application/json; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
@@ -123,6 +165,14 @@ esp_err_t UploadPageHandler(httpd_req_t* request) {
 }
 
 esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
+    char origin[128] = {};
+    if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof(origin)) == ESP_OK) {
+        char allowed_origin[128] = {};
+        if (!GetAllowedPageOrigin(request, allowed_origin, sizeof(allowed_origin))) {
+            return SendJson(request, "403 Forbidden", "error", "不允许的网页来源");
+        }
+        AddPageCorsHeaders(request, allowed_origin);
+    }
     if (request->content_len < static_cast<int>(kRequiredHeaderBytes)) {
         return SendJson(request, "400 Bad Request", "error", "固件文件太小或上传内容不完整");
     }
@@ -248,7 +298,7 @@ bool Start() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 8081;
     config.ctrl_port = 32769;  // The song-index server uses the default control port.
-    config.max_uri_handlers = 2;
+    config.max_uri_handlers = 3;
     config.max_open_sockets = 2;
     config.stack_size = 8192;
     config.recv_wait_timeout = 60;
@@ -272,8 +322,14 @@ bool Start() {
     upload.method = HTTP_POST;
     upload.handler = FirmwareUploadHandler;
 
+    httpd_uri_t upload_options = {};
+    upload_options.uri = "/upload";
+    upload_options.method = HTTP_OPTIONS;
+    upload_options.handler = UploadOptionsHandler;
+
     if (httpd_register_uri_handler(server, &page) != ESP_OK ||
-        httpd_register_uri_handler(server, &upload) != ESP_OK) {
+        httpd_register_uri_handler(server, &upload) != ESP_OK ||
+        httpd_register_uri_handler(server, &upload_options) != ESP_OK) {
         ESP_LOGE(kTag, "Failed to register local firmware OTA routes");
         httpd_stop(server);
         server = nullptr;
