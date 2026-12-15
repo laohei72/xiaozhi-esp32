@@ -750,7 +750,7 @@ git pull --ff-only origin feature/music-playback
 
 如果 `git status` 显示本地有未提交修改，先确认这些修改是什么，不要直接 reset 或覆盖。
 
-### 9.7 构建固件
+### 9.6 构建固件
 
 当前用户使用的构建命令：
 
@@ -760,7 +760,7 @@ python scripts/build.py bread-compact-wifi --name bread-compact-wifi-128x64 --la
 
 构建前应在项目虚拟环境和 ESP-IDF 环境中执行。构建成功后确认 `build\xiaozhi.bin` 存在。
 
-### 9.8 只更新应用固件（优先推荐）
+### 9.7 只更新应用固件（优先推荐）
 
 只修改应用代码且分区表、bootloader、assets 均未变化时，使用：
 
@@ -772,7 +772,7 @@ python -m esptool --chip esp32s3 -p COM10 -b 460800 write-flash --flash-mode dio
 
 **不要为了更新歌曲索引而刷固件。**更新 TF 卡歌曲映射只需运行桌面快捷方式。
 
-### 9.9 全量烧录与数据保护
+### 9.8 全量烧录与数据保护
 
 全量烧录会涉及多个分区，常见地址布局：
 
