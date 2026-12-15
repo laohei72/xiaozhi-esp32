@@ -102,6 +102,9 @@ button.addEventListener('click',()=>{
 )HTML";
 
 
+esp_err_t SendJson(httpd_req_t* request, const char* status_code,
+                   const char* status, const char* message);
+
 bool GetAllowedPageOrigin(httpd_req_t* request, char* origin, size_t origin_size) {
     char host[96] = {};
     if (httpd_req_get_hdr_value_str(request, "Origin", origin, origin_size) != ESP_OK ||
