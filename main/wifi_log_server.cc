@@ -174,6 +174,24 @@ int AcceptClient(int listenSocket) {
 
     timeval sendTimeout{1, 0};
     setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
+#ifdef CONFIG_LWIP_SO_LINGER
+    // This is a diagnostic stream: discard unsent log bytes on disconnect so a
+    // closed client does not retain a TCP control block through the 2*MSL period.
+    // SO_LINGER=0 is intentionally abortive; log delivery is best-effort.
+    struct linger abortiveClose {};
+    abortiveClose.l_onoff = 1;
+    abortiveClose.l_linger = 0;
+    if (setsockopt(client, SOL_SOCKET, SO_LINGER, &abortiveClose,
+                   sizeof(abortiveClose)) != 0) {
+        const int error = errno;
+        ESP_LOGW(kTag, "failed to enable SO_LINGER on client fd=%d, errno=%d (%s)",
+                 client, error, strerror(error));
+    } else {
+        UsbOnlyLog("[WifiLogServer] client SO_LINGER=0 enabled fd=%d\\n", client);
+    }
+#else
+    ESP_LOGW(kTag, "SO_LINGER support is disabled in lwIP; client close may retain TCP state");
+#endif
     int noDelay = 1;
     setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &noDelay, sizeof(noDelay));
 
@@ -250,6 +268,11 @@ void LogServerTask(void*) {
     ESP_LOGI(kTag, "CONFIG_LWIP_MAX_SOCKETS=%d", CONFIG_LWIP_MAX_SOCKETS);
 #else
     ESP_LOGW(kTag, "CONFIG_LWIP_MAX_SOCKETS is not visible to this translation unit");
+#endif
+#ifdef CONFIG_LWIP_SO_LINGER
+    ESP_LOGI(kTag, "CONFIG_LWIP_SO_LINGER=enabled");
+#else
+    ESP_LOGW(kTag, "CONFIG_LWIP_SO_LINGER=disabled");
 #endif
 
     while (!stopRequested.load(std::memory_order_relaxed)) {
