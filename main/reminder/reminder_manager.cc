@@ -190,12 +190,23 @@ std::string ReminderManager::BuildSchedule(ReminderType type, uint64_t delay_ms,
     task.weekly_minute = 0;
 
     switch (type) {
-        case ReminderType::kRelative:
+        case ReminderType::kRelative: {
             if (delay_ms == 0) return "invalid-time";
             task.trigger_ms = created_ms + delay_ms;
             if (task.trigger_ms < created_ms) return "invalid-time";
+            // Persist a wall-clock deadline as well as the boot-local monotonic deadline.
+            // The Unix deadline lets a reboot account for time spent powered off.
+            if (IsSystemTimeSynced()) {
+                const uint64_t delay_seconds = delay_ms / 1000 + (delay_ms % 1000 != 0 ? 1 : 0);
+                const int64_t now_unix = NowUnixSeconds();
+                if (now_unix <= 0 ||
+                    delay_seconds > static_cast<uint64_t>(INT64_MAX - now_unix))
+                    return "invalid-time";
+                task.trigger_unix = now_unix + static_cast<int64_t>(delay_seconds);
+            }
             task.recurring_active = false;
             return "";
+        }
         case ReminderType::kAbsolute: {
             if (!IsSystemTimeSynced()) return "time-not-synced";
             const bool has_hour = hour >= 0 && hour <= 23;
@@ -566,6 +577,7 @@ void ReminderManager::Init() {
     const bool time_synced = IsSystemTimeSynced();
     const int64_t now_unix = time_synced ? NowUnixSeconds() : 0;
     bool changed = false;
+    relative_restore_pending_ = false;
     for (auto& task : tasks_) {
         if (task.action == ReminderAction::kUnsupported) {
             if (task.state != ReminderState::kCompleted && task.state != ReminderState::kCancelled) {
@@ -585,16 +597,52 @@ void ReminderManager::Init() {
         }
         if (task.state != ReminderState::kPending) continue;
         if (task.type == ReminderType::kRelative) {
-            // trigger_ms counts from esp_timer_get_time(), which restarts at 0 on every boot, so a
-            // stored deadline cannot be compared with the new uptime. Re-arm the original delay
-            // from now instead: the reminder may be up to one delay late, but never hours late.
+            if (task.trigger_unix > 0) {
+                if (!time_synced) {
+                    // Wi-Fi/SNTP may not be ready during Init(). Defer rebasing until the
+                    // first clock tick with trusted wall time; never restart the full delay.
+                    relative_restore_pending_ = true;
+                    ESP_LOGI(TAG, "Reminder %u restore deferred until system time sync", task.id);
+                    continue;
+                }
+                if (now_unix >= task.trigger_unix) {
+                    const int64_t overdue_seconds = now_unix - task.trigger_unix;
+                    if (overdue_seconds <= kLateGraceSeconds) {
+                        task.state = ReminderState::kDue;
+                        ESP_LOGI(TAG, "Relative reminder %u expired while off; it will play now",
+                                 task.id);
+                    } else {
+                        task.state = ReminderState::kCompleted;
+                        ESP_LOGW(TAG, "Relative reminder %u expired while off; marked completed",
+                                 task.id);
+                    }
+                } else {
+                    const uint64_t remaining_ms =
+                        static_cast<uint64_t>(task.trigger_unix - now_unix) * 1000ULL;
+                    if (remaining_ms > UINT64_MAX - now_ms) {
+                        ESP_LOGE(TAG, "Relative reminder %u remaining delay overflow", task.id);
+                        task.state = ReminderState::kPaused;
+                    } else {
+                        task.trigger_ms = now_ms + remaining_ms;
+                        task.created_ms = now_ms;
+                        ESP_LOGI(TAG, "Reminder %u restored with %llu ms remaining", task.id,
+                                 static_cast<unsigned long long>(remaining_ms));
+                    }
+                }
+                changed = true;
+                continue;
+            }
+
+            // Legacy relative reminders have no wall-clock deadline. Preserve compatibility
+            // by re-arming their original delay; newly created reminders never use this path
+            // when the system clock was trusted at creation.
             const uint64_t delay_ms = task.trigger_ms > task.created_ms
                                           ? task.trigger_ms - task.created_ms
                                           : task.trigger_ms;
             task.trigger_ms = now_ms + delay_ms;
             task.created_ms = now_ms;
             changed = true;
-            ESP_LOGI(TAG, "Reminder %u re-armed for %llu ms after boot", task.id,
+            ESP_LOGW(TAG, "Legacy reminder %u re-armed for %llu ms after boot", task.id,
                      static_cast<unsigned long long>(delay_ms));
             continue;
         }
@@ -813,6 +861,14 @@ bool ReminderManager::UpdateReminder(uint32_t id, const std::string& text, int h
                 updated.created_ms = now_ms;
                 updated.trigger_ms = now_ms + delay_ms;
                 updated.trigger_unix = 0;
+                if (IsSystemTimeSynced()) {
+                    const int64_t now_unix = NowUnixSeconds();
+                    if (now_unix <= 0 || delay_seconds > INT64_MAX - now_unix) {
+                        out_error = "invalid-time";
+                        return false;
+                    }
+                    updated.trigger_unix = now_unix + delay_seconds;
+                }
                 break;
             }
             case ReminderType::kAbsolute: {
@@ -1004,10 +1060,49 @@ size_t ReminderManager::MarkDueTasks() {
     int64_t now_unix = NowUnixSeconds();
     if (now_unix <= kMinTrustedUnix) now_unix = 0;
     size_t marked = 0;
+    bool changed = false;
+
+    // Init can run before Wi-Fi/SNTP is available. Rebase persisted relative reminders
+    // exactly once when trusted wall time first becomes available.
+    bool restore_completed = false;
+    if (relative_restore_pending_ && now_unix > 0) {
+        for (auto& task : tasks_) {
+            if (task.type != ReminderType::kRelative || task.state != ReminderState::kPending ||
+                task.trigger_unix <= 0) continue;
+            if (now_unix >= task.trigger_unix) {
+                const int64_t overdue_seconds = now_unix - task.trigger_unix;
+                if (overdue_seconds <= kLateGraceSeconds) {
+                    task.state = ReminderState::kDue;
+                    ++marked;
+                    ESP_LOGI(TAG, "Relative reminder %u expired during reboot; marking due", task.id);
+                } else {
+                    task.state = ReminderState::kCompleted;
+                    ESP_LOGW(TAG, "Relative reminder %u expired during reboot; marking completed",
+                             task.id);
+                }
+            } else {
+                const uint64_t remaining_ms =
+                    static_cast<uint64_t>(task.trigger_unix - now_unix) * 1000ULL;
+                if (remaining_ms > UINT64_MAX - now_ms) {
+                    task.state = ReminderState::kPaused;
+                    ESP_LOGE(TAG, "Relative reminder %u remaining delay overflow; paused", task.id);
+                } else {
+                    task.trigger_ms = now_ms + remaining_ms;
+                    task.created_ms = now_ms;
+                    ESP_LOGI(TAG, "Reminder %u restored after time sync with %llu ms remaining",
+                             task.id, static_cast<unsigned long long>(remaining_ms));
+                }
+            }
+            changed = true;
+        }
+        restore_completed = true;
+    }
+
     for (auto& task : tasks_) {
         if (task.state != ReminderState::kPending) continue;
         bool due = false;
         if (task.type == ReminderType::kRelative) {
+            if (relative_restore_pending_ && now_unix == 0 && task.trigger_unix > 0) continue;
             due = now_ms >= task.trigger_ms;
         } else if (now_unix > 0 && task.trigger_unix > 0) {
             due = now_unix >= task.trigger_unix;
@@ -1016,14 +1111,15 @@ size_t ReminderManager::MarkDueTasks() {
         task.state = ReminderState::kDue;
         if (!IsRecurring(task.type)) task.recurring_active = false;
         ++marked;
+        changed = true;
         ESP_LOGI(TAG, "Reminder %u is due", task.id);
     }
-    if (marked > 0 && !SaveLocked()) {
+    if (changed && !SaveLocked()) {
         tasks_ = original_tasks;
-        ESP_LOGE(TAG, "Failed to persist %u reminder due-state change(s); restored in-memory state",
-                 static_cast<unsigned>(marked));
+        ESP_LOGE(TAG, "Failed to persist reminder state/deadline changes; restored in-memory state");
         return 0;
     }
+    if (restore_completed) relative_restore_pending_ = false;
     return marked;
 }
 
