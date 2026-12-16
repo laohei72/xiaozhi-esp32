@@ -792,7 +792,7 @@ void RunList() {
                                              StateOf(tasks[0]));
     Check(tasks.size() == 2 && tasks[0].trigger_ms > tasks[0].created_ms,
           "list/relative_has_deadline", "");
-    Check(tasks.size() == 2 && tasks[0].trigger_unix == 0, "list/relative_has_no_unix_trigger", "");
+    Check(tasks.size() == 2 && tasks[0].trigger_unix == 0, "list/relative_without_synced_clock_has_no_unix_trigger", "");
     Check(tasks.size() == 2 && !tasks[0].recurring_active && !tasks[1].recurring_active,
           "list/one_shot_not_recurring", "");
 
@@ -953,8 +953,10 @@ void RunPersistAndRestore() {
     }
     Check(!Settings::store[kNvsKey].empty(), "persist/written_to_nvs", "");
 
-    // Reboot: the monotonic clock restarted while the wall clock kept its value.
+    // Reboot before SNTP is ready. The persisted Unix deadline must survive until
+    // the first trusted wall-clock tick, then only the true remaining time is armed.
     g_fake_time_us = 500ULL * 1000;
+    g_fake_unix = 0;
     ReminderManager restored;
     restored.Init();
     std::vector<ReminderTask> tasks = restored.ListReminders();
@@ -964,8 +966,14 @@ void RunPersistAndRestore() {
           "persist/relative_fields", tasks.empty() ? "missing" : TypeOf(tasks[0]));
     Check(tasks.size() == 2 && tasks[0].state == ReminderState::kPending, "persist/relative_pending",
           tasks.empty() ? "missing" : StateOf(tasks[0]));
-    Check(tasks.size() == 2 && tasks[0].trigger_ms == 60500,
-          "persist/relative_rearmed_after_boot",
+    Check(tasks.size() == 2 && tasks[0].trigger_ms == 3660000,
+          "persist/relative_deadline_not_rebased_before_time_sync",
+          tasks.empty() ? "missing" : Num(static_cast<int64_t>(tasks[0].trigger_ms)));
+    g_fake_unix = kJan1 + 30;  // 30 of the original 60 seconds elapsed while powered off.
+    Check(restored.MarkDueTasks() == 0, "persist/relative_not_due_after_sync", "");
+    tasks = restored.ListReminders();
+    Check(tasks.size() == 2 && tasks[0].trigger_ms == 30500,
+          "persist/relative_rearmed_with_true_remaining_time",
           tasks.empty() ? "missing" : Num(static_cast<int64_t>(tasks[0].trigger_ms)));
     Check(tasks.size() == 2 && tasks[0].created_ms == 500, "persist/relative_created_ms_rebased",
           tasks.empty() ? "missing" : Num(static_cast<int64_t>(tasks[0].created_ms)));
@@ -976,7 +984,7 @@ void RunPersistAndRestore() {
           "persist/daily_trigger_unix",
           tasks.size() < 2 ? "missing" : Num(tasks[1].trigger_unix));
 
-    g_fake_time_us = 60500ULL * 1000;  // exactly the original 60 s delay after this boot
+    g_fake_time_us = 30500ULL * 1000;  // exactly the remaining 30 s after time sync
     Check(restored.MarkDueTasks() == 1, "persist/relative_fires_after_reboot", "");
     const uint32_t next =
         restored.CreateReminder("新任务", ReminderType::kRelative, 1000, 0, 0, 0, 0, 0, 0, error);
