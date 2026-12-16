@@ -257,12 +257,20 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
 
     int64_t next_unix = 0;
     if (task.type == ReminderType::kRelative) {
-        // trigger_ms counts from boot, so only the remaining delay is meaningful here.
-        const uint64_t remaining_ms = task.trigger_ms > now_ms ? task.trigger_ms - now_ms : 0;
-        cJSON_AddNumberToObject(item, "remaining_seconds",
-                                static_cast<double>((remaining_ms + 999) / 1000));
-        if (now_unix > 0) {
-            next_unix = now_unix + static_cast<int64_t>(remaining_ms / 1000);
+        // Prefer the persisted wall-clock deadline so listings remain correct across reboot.
+        if (task.trigger_unix > 0 && now_unix > 0) {
+            const int64_t remaining_seconds =
+                task.trigger_unix > now_unix ? task.trigger_unix - now_unix : 0;
+            cJSON_AddNumberToObject(item, "remaining_seconds",
+                                    static_cast<double>(remaining_seconds));
+            next_unix = task.trigger_unix;
+        } else {
+            const uint64_t remaining_ms = task.trigger_ms > now_ms ? task.trigger_ms - now_ms : 0;
+            cJSON_AddNumberToObject(item, "remaining_seconds",
+                                    static_cast<double>((remaining_ms + 999) / 1000));
+            if (now_unix > 0) {
+                next_unix = now_unix + static_cast<int64_t>((remaining_ms + 999) / 1000);
+            }
         }
     } else {
         next_unix = task.trigger_unix;
