@@ -85,7 +85,7 @@ public:
     ReminderManager& operator=(const ReminderManager&) = delete;
 
     // Restores tasks from LittleFS (migrating the legacy NVS value once) and settles tasks that expired while off.
-    // Relative tasks are re-armed for their original delay, because trigger_ms counts from boot.
+    // Relative tasks use a persisted Unix deadline across reboots; legacy tasks without one are re-armed.
     void Init();
 
     // Creates a task and returns its id (> 0), or 0 with out_error set to one of:
