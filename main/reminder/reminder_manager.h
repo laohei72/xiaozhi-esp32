@@ -46,7 +46,7 @@ struct ReminderTask {
     int tf_track = 0;                  // kPlayTfMusic 时必填，目录内曲目编号 1-255
     bool recurring_active = false;   // 周期任务本身是否仍有效；一次性任务恒为 false
     uint64_t trigger_ms = 0;         // 相对时间任务：esp_timer_get_time()/1000 + delay_ms
-    int64_t trigger_unix = 0;        // 绝对/每天/每周：下次触发的 Unix 秒
+    int64_t trigger_unix = 0;        // Unix deadline: relative (when clock is synced), absolute/daily/weekly
     uint64_t created_ms = 0;         // 创建时的 esp_timer_get_time()/1000
     uint64_t retry_not_before_ms = 0; // 仅运行期：超时/稍后提醒的重播门限，不持久化
     uint8_t retry_count = 0;           // 自动重播次数，持久化到提醒存储
