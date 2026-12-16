@@ -181,6 +181,7 @@ private:
     mutable std::mutex mutex_;
     std::vector<ReminderTask> tasks_;
     uint32_t next_id_ = 1;
+    bool relative_restore_pending_ = false;  // Wait for SNTP before restoring persisted relative deadlines.
 };
 
 #endif  // REMINDER_MANAGER_H_
