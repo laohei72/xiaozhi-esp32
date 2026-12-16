@@ -258,13 +258,19 @@ cJSON* TaskToJson(const ReminderTask& task, int64_t now_unix, uint64_t now_ms) {
     int64_t next_unix = 0;
     if (task.type == ReminderType::kRelative) {
         // Prefer the persisted wall-clock deadline so listings remain correct across reboot.
-        if (task.trigger_unix > 0 && now_unix > 0) {
-            const int64_t remaining_seconds =
-                task.trigger_unix > now_unix ? task.trigger_unix - now_unix : 0;
-            cJSON_AddNumberToObject(item, "remaining_seconds",
-                                    static_cast<double>(remaining_seconds));
-            next_unix = task.trigger_unix;
+        if (task.trigger_unix > 0) {
+            if (now_unix > 0) {
+                const int64_t remaining_seconds =
+                    task.trigger_unix > now_unix ? task.trigger_unix - now_unix : 0;
+                cJSON_AddNumberToObject(item, "remaining_seconds",
+                                        static_cast<double>(remaining_seconds));
+                next_unix = task.trigger_unix;
+            } else {
+                // The old boot's monotonic deadline is not meaningful until SNTP is ready.
+                cJSON_AddStringToObject(item, "time_status", "waiting_for_sync");
+            }
         } else {
+            // Legacy reminders created before a trusted wall clock have no cross-boot deadline.
             const uint64_t remaining_ms = task.trigger_ms > now_ms ? task.trigger_ms - now_ms : 0;
             cJSON_AddNumberToObject(item, "remaining_seconds",
                                     static_cast<double>((remaining_ms + 999) / 1000));
