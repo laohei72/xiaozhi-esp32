@@ -253,12 +253,21 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
         return SendJson(request, "500 Internal Server Error", "error", "设置新启动分区失败");
     }
 
-    ESP_LOGI(kTag, "Firmware upload validated: version=%s size=%u partition=%s",
-             app_description.version, static_cast<unsigned>(image_size),
-             update_partition->label);
+    char firmware_sha256[65] = {};
+    for (size_t i = 0; i < sizeof(app_description.app_elf_sha256); ++i) {
+        std::snprintf(firmware_sha256 + i * 2, 3, "%02x", app_description.app_elf_sha256[i]);
+    }
+    ESP_LOGI(kTag, "Firmware upload validated: version=%s build_date=%s build_time=%s sha256=%s size=%u partition=%s",
+             app_description.version, app_description.date, app_description.time,
+             firmware_sha256, static_cast<unsigned>(image_size), update_partition->label);
+    char success_body[512] = {};
+    std::snprintf(success_body, sizeof(success_body),
+                  "{\"status\":\"ok\",\"version\":\"%s\",\"build_date\":\"%s\",\"build_time\":\"%s\",\"sha256\":\"%s\"}",
+                  app_description.version, app_description.date, app_description.time,
+                  firmware_sha256);
     httpd_resp_set_type(request, "application/json; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    httpd_resp_sendstr(request, "{\"status\":\"ok\"}");
+    httpd_resp_sendstr(request, success_body);
 
     // Restore the original OTA sequence that was used by the earlier working implementation.
     vTaskDelay(pdMS_TO_TICKS(1200));
