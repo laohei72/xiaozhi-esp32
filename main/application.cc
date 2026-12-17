@@ -22,6 +22,7 @@
 
 #include <driver/gpio.h>
 #include <esp_log.h>
+#include <esp_app_desc.h>
 #include <arpa/inet.h>
 #include <cJSON.h>
 #include <algorithm>
@@ -189,6 +190,21 @@ Application::~Application() {
 bool Application::SetDeviceState(DeviceState state) { return state_machine_.TransitionTo(state); }
 
 void Application::Initialize() {
+    const esp_app_desc_t* firmware = esp_app_get_description();
+    if (firmware != nullptr) {
+        char firmware_sha256[65] = {};
+        for (size_t i = 0; i < sizeof(firmware->app_elf_sha256); ++i) {
+            std::snprintf(firmware_sha256 + i * 2, 3, "%02x", firmware->app_elf_sha256[i]);
+        }
+        ESP_LOGI("Firmware", "=================================");
+        ESP_LOGI("Firmware", "Version: %s", firmware->version);
+        ESP_LOGI("Firmware", "Build date: %s", firmware->date);
+        ESP_LOGI("Firmware", "Build time: %s", firmware->time);
+        ESP_LOGI("Firmware", "Project: %s", firmware->project_name);
+        ESP_LOGI("Firmware", "App SHA256: %s", firmware_sha256);
+        ESP_LOGI("Firmware", "=================================");
+    }
+
     auto& board = Board::GetInstance();
     SetDeviceState(kDeviceStateStarting);
 
