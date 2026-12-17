@@ -119,7 +119,13 @@ bool GetAllowedPageOrigin(httpd_req_t* request, char* origin, size_t origin_size
     }
 
     char expected_origin[128] = {};
+    // Accept both the combined management page (8080) and this standalone
+    // OTA page (8081). A same-origin upload from the OTA page carries :8081.
     std::snprintf(expected_origin, sizeof(expected_origin), "http://%s:8080", host);
+    if (std::strcmp(origin, expected_origin) == 0) {
+        return true;
+    }
+    std::snprintf(expected_origin, sizeof(expected_origin), "http://%s:8081", host);
     return std::strcmp(origin, expected_origin) == 0;
 }
 
