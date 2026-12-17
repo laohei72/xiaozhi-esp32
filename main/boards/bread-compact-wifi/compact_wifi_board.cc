@@ -114,7 +114,9 @@ private:
                 EnterWifiConfigMode();
                 return;
             }
-            app.ToggleChatState();
+            // A short BOOT click is an explicit manual wake: silence all playback paths
+            // and enter listening without requiring the wake word to be heard.
+            app.StartListening();
         });
         boot_button_.OnDoubleClick([this]() {
             // Stage-4a PCM TTS self test: plays a local 24 kHz tone through AudioService.
