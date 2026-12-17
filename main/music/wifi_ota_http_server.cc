@@ -173,6 +173,13 @@ esp_err_t UploadPageHandler(httpd_req_t* request) {
     return httpd_resp_send(request, kUploadPage, HTTPD_RESP_USE_STRLEN);
 }
 
+void DelayedRestartTask(void* /*argument*/) {
+    // Let the HTTP handler return and the server finish the response before rebooting.
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    ESP_LOGI(kTag, "Restarting after successful OTA response");
+    esp_restart();
+}
+
 esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
     char origin[128] = {};
     if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof(origin)) == ESP_OK) {
@@ -297,10 +304,14 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
                  esp_err_to_name(response_error));
     }
 
-    // The boot partition is already switched. Allow the browser more time to
-    // receive the final response before restarting into the new firmware.
-    vTaskDelay(pdMS_TO_TICKS(3000));
-    esp_restart();
+    // Return from the HTTP handler first so esp_http_server can complete the
+    // response and release the request socket. Reboot from a separate task.
+    if (xTaskCreate(DelayedRestartTask, "ota_restart", 2048, nullptr,
+                    tskIDLE_PRIORITY + 1, nullptr) != pdPASS) {
+        ESP_LOGE(kTag, "Failed to create OTA restart task; using delayed fallback");
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        esp_restart();
+    }
     return ESP_OK;
 }
 
