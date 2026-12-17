@@ -1296,15 +1296,25 @@ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
 }
 
 void Application::HandleStartListeningEvent() {
+    // DFPlayer is an independent audio output path; silence it before opening the microphone.
+    // Pause is safe when the TF player is already idle and preserves its current track position.
+    const std::string tf_pause_result = DFPlayerController::GetInstance().Pause();
+    ESP_LOGI(TAG, "Manual listening requested: TF-player pause command: %s", tf_pause_result.c_str());
+
     if (music_player_.IsBusy()) {
+        pending_manual_listening_ = true;
         music_pause_reason_ = MusicHistoryManager::PauseReason::kConversation;
-        music_resume_after_interruption_ = music_player_.Pause();
-        if (!music_resume_after_interruption_) {
+        music_resume_after_interruption_ = false;  // A manual wake leaves the song paused.
+        if (!music_player_.Pause()) {
+            pending_manual_listening_ = false;
             music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
+            ESP_LOGW(TAG, "Manual listening could not pause MusicPlayer; listening request cancelled");
+        } else {
+            ESP_LOGI(TAG, "Manual listening queued until MusicPlayer PCM output drains");
         }
-        ESP_LOGI(TAG, "Music pause requested before push-to-talk; retry after it pauses");
         return;
     }
+    pending_manual_listening_ = false;
     auto state = GetDeviceState();
 
     if (state == kDeviceStateNotifying) {
@@ -1339,6 +1349,7 @@ void Application::HandleStartListeningEvent() {
         }
         SetListeningMode(kListeningModeManualStop);
     } else if (state == kDeviceStateSpeaking) {
+        // Interrupt cloud/server audio as well as local PCM TTS, then enter push-to-talk mode.
         AbortSpeaking(kAbortReasonNone);
         SetListeningMode(kListeningModeManualStop);
     }
@@ -1917,6 +1928,21 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
     }
 
     if (GetDeviceState() == kDeviceStateIdle && !music_player_.IsBusy()) {
+        if (pending_manual_listening_) {
+            pending_manual_listening_ = false;
+            pending_music_wake_word_.clear();
+            if (protocol_) {
+                if (!protocol_->IsAudioChannelOpened()) {
+                    SetDeviceState(kDeviceStateConnecting);
+                    Schedule([this]() { ContinueOpenAudioChannel(kListeningModeManualStop); });
+                } else {
+                    SetListeningMode(kListeningModeManualStop);
+                }
+            } else {
+                ESP_LOGE(TAG, "Manual listening could not start: protocol is unavailable");
+            }
+            return;
+        }
         if (!pending_music_wake_word_.empty() && !pending_music_reminder_ &&
             !pending_music_alarm_) {
             std::string wake_word = std::move(pending_music_wake_word_);
