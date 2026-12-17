@@ -804,6 +804,24 @@ std::string DFPlayerController::Pause(){
  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
  return ResultLocked("sent",false,"暂停命令已发送，播放状态待重新读取");
 }
+std::string DFPlayerController::PauseIfPlaying(){
+ std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
+ if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
+ if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
+ uint16_t raw_state=0;
+ if(!QueryLocked(0x42,raw_state))return ResultLocked("timeout",false,"无法读取DFPlayer播放状态，未发送暂停命令","local_player_command_timeout");
+ const uint8_t device=static_cast<uint8_t>(raw_state>>8),state=static_cast<uint8_t>(raw_state&0xFF);
+ if(device!=0x02||state>2)return ResultLocked("error",false,"DFPlayer返回了无法识别的设备或播放状态，未发送暂停命令","local_player_command_failed");
+ player_reported_state_=state;player_state_valid_=true;
+ if(state!=1)return ResultLocked("unchanged",true,"DFPlayer当前未报告正在播放，未发送暂停命令");
+ last_command_="pause";
+ if(!SendCommandLocked(0x0E,0))return ResultLocked("failed",false,"暂停命令发送失败","local_player_command_failed");
+ FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ monitor_paused_=true;last_control_paused_=true;last_control_stopped_=false;
+ player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
+ return ResultLocked("sent",false,"DFPlayer报告正在播放，暂停命令已发送，状态待重新读取");
+}
+
 std::string DFPlayerController::Resume(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
  if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
