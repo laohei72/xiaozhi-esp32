@@ -173,13 +173,6 @@ esp_err_t UploadPageHandler(httpd_req_t* request) {
     return httpd_resp_send(request, kUploadPage, HTTPD_RESP_USE_STRLEN);
 }
 
-void DelayedRestartTask(void* /*argument*/) {
-    // Let the HTTP handler return and the server finish the response before rebooting.
-    vTaskDelay(pdMS_TO_TICKS(1500));
-    ESP_LOGI(kTag, "Restarting after successful OTA response");
-    esp_restart();
-}
-
 esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
     char origin[128] = {};
     if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof(origin)) == ESP_OK) {
@@ -295,23 +288,11 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
              update_partition->label);
     httpd_resp_set_type(request, "application/json; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    const esp_err_t response_error =
-        httpd_resp_sendstr(request, "{\"status\":\"ok\"}");
-    if (response_error == ESP_OK) {
-        ESP_LOGI(kTag, "OTA success response handed to HTTP server");
-    } else {
-        ESP_LOGW(kTag, "OTA success response send failed: %s",
-                 esp_err_to_name(response_error));
-    }
+    httpd_resp_sendstr(request, "{\"status\":\"ok\"}");
 
-    // Return from the HTTP handler first so esp_http_server can complete the
-    // response and release the request socket. Reboot from a separate task.
-    if (xTaskCreate(DelayedRestartTask, "ota_restart", 2048, nullptr,
-                    tskIDLE_PRIORITY + 1, nullptr) != pdPASS) {
-        ESP_LOGE(kTag, "Failed to create OTA restart task; using delayed fallback");
-        vTaskDelay(pdMS_TO_TICKS(3000));
-        esp_restart();
-    }
+    // Restore the original OTA sequence that was used by the earlier working implementation.
+    vTaskDelay(pdMS_TO_TICKS(1200));
+    esp_restart();
     return ESP_OK;
 }
 
