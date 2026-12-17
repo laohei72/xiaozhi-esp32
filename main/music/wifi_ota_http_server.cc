@@ -288,10 +288,18 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
              update_partition->label);
     httpd_resp_set_type(request, "application/json; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    httpd_resp_sendstr(request, "{\"status\":\"ok\"}");
+    const esp_err_t response_error =
+        httpd_resp_sendstr(request, "{\"status\":\"ok\"}");
+    if (response_error == ESP_OK) {
+        ESP_LOGI(kTag, "OTA success response handed to HTTP server");
+    } else {
+        ESP_LOGW(kTag, "OTA success response send failed: %s",
+                 esp_err_to_name(response_error));
+    }
 
-    // Give the HTTP response time to reach the browser before rebooting into the new image.
-    vTaskDelay(pdMS_TO_TICKS(1200));
+    // The boot partition is already switched. Allow the browser more time to
+    // receive the final response before restarting into the new firmware.
+    vTaskDelay(pdMS_TO_TICKS(3000));
     esp_restart();
     return ESP_OK;
 }
