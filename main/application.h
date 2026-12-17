@@ -258,7 +258,7 @@ private:
     bool assets_version_checked_ = false;
     bool play_popup_on_listening_ = false;  // Flag to play popup sound after state changes to listening
     bool pending_listening_start_ = false;  // Waiting for playback to drain before starting listening (auto mode)
-    bool pending_manual_listening_ = false; // BOOT requested listening while MusicPlayer drains its PCM queue
+    bool pending_toggle_chat_after_music_ = false; // Continue the native BOOT chat toggle after MusicPlayer drains
     std::optional<ReminderTask> pending_reminder_after_chime_;
     // Holds the active reminder across both announcements and the non-blocking repeat delay.
     std::optional<ReminderTask> reminder_repeat_task_;
