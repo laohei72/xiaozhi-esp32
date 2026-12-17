@@ -26,6 +26,7 @@ public:
     std::string QueryFolderTrackCount(uint8_t folder);
     std::string TogglePlayPause();
     std::string Pause();
+    std::string PauseIfPlaying();
     std::string Resume();
     std::string Stop();
     std::string Next();
