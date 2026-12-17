@@ -59,9 +59,9 @@ firmwareButton.addEventListener('click',()=>{
  const xhr=new XMLHttpRequest();xhr.open('POST','http://'+location.hostname+':8081/upload');xhr.setRequestHeader('Content-Type','application/octet-stream');
  xhr.upload.onprogress=e=>{if(e.lengthComputable){firmwareProgress.value=Math.round(e.loaded/e.total*100);firmwareStatus.textContent='正在上传固件：'+firmwareProgress.value+'%';}};
  xhr.onload=()=>{let data={};try{data=JSON.parse(xhr.responseText);}catch(e){}
- if(xhr.status===200&&data.status==='ok'){firmwareProgress.value=100;firmwareStatus.textContent='固件校验通过，设备即将自动重启。\n请等待约半分钟后重新连接设备。';}
+ if(xhr.status===200&&data.status==='ok'){firmwareProgress.value=100;firmwareStatus.textContent='固件已完成校验并设置为下次启动分区，设备即将自动重启。\n请等待约半分钟，设备重新上线后再刷新本页面。';}
  else{firmwareStatus.textContent='升级失败：'+(data.error||('HTTP '+xhr.status));firmwareButton.disabled=false;firmwareInput.disabled=false;}};
- xhr.onerror=()=>{firmwareStatus.textContent='连接中断。请检查设备状态；如果设备已开始重启，请等待设备重新上线。';firmwareButton.disabled=false;firmwareInput.disabled=false;};
+ xhr.onerror=()=>{firmwareStatus.textContent='与设备的连接已断开。固件可能已经写入成功，设备正在重启；也可能是连接异常导致结果暂时无法确认。\n请等待约1分钟，待设备重新上线后刷新本页面并检查固件版本。不要立即重复上传。';};
  xhr.send(file);
 });
 </script></body></html>
