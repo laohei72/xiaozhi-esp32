@@ -247,7 +247,6 @@ void DFPlayerController::ResetPlaybackSessionLocked() {
  folder_sequence_tracks_.fill(0);
  folder_sequence_completed_=0;
  folder_sequence_skipped_=0;
- folder_sequence_repeat_count_=1;folder_sequence_completed_rounds_=0;
  folder_sequence_index_=0;
  folder_sequence_attempts_=0;
  folder_sequence_start_deadline_ms_=0;
