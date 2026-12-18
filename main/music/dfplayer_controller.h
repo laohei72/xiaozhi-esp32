@@ -60,7 +60,7 @@ private:
     bool PrepareControlAfterPlaybackEndLocked();
     bool EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& count,
                                       bool& playing, bool& folder_not_found);
-    bool StopAndConfirmPlaybackLocked();
+    void ResetPlaybackSessionLocked();
     bool SendFolderSequenceTrackAttemptLocked();
     void CompleteFolderSequenceTrackLocked(const char* reason, bool skipped = false);
 
