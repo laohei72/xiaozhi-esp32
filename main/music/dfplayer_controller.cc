@@ -667,7 +667,7 @@ std::string DFPlayerController::PlayFolderSequence(uint8_t folder,const std::vec
  folder_stopped_confirmations_=0;consecutive_status_query_failures_=0;
  SendFolderSequenceTrackAttemptLocked();
  char message[256];
- std::snprintf(message,sizeof(message),"已接受目录%02u的%u首指定曲目，整组播放%u轮",folder,static_cast<unsigned>(tracks.size()),repeat_count);
+ std::snprintf(message,sizeof(message),"已接受目录%02u的%u首指定曲目，整组播放%u轮",folder,static_cast<unsigned>(tracks.size()),static_cast<unsigned>(repeat_count));
  return ResultLocked("sent",false,message);
 }
 std::string DFPlayerController::QueryFolderCount(){
