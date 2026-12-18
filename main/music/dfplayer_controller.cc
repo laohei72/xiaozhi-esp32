@@ -618,7 +618,6 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  // then issue the new track command without requiring a stale 0x42 stop report.
  if(!PrepareControlAfterPlaybackEndLocked())
   return ResultLocked("timeout",false,"播放前音量查询失败，未发送文件夹播放命令","local_player_command_timeout");
- // 0x43 remains reserved for confirmed end-of-track transitions.
  if(!SendCommandLocked(0x0F,parameter,true))return ResultLocked("failed",false,"文件夹播放命令发送失败","local_player_command_failed");
  current_folder_=folder;current_track_=track;StartPlaybackTrackingLocked(repeat_count);
  return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
