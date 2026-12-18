@@ -302,7 +302,7 @@ void DFPlayerController::CompleteFolderSequenceTrackLocked(const char* reason,bo
  ESP_LOGI(TAG,"folder sequence track advanced (%s): finished/skipped=%u/%u previous_track=%03u round=%u/%u",
           reason?reason:"completion",folder_sequence_completed_,
           static_cast<unsigned>(folder_sequence_track_count_)*folder_sequence_repeat_count_,completed_track,
-          folder_sequence_completed_rounds_+1,folder_sequence_repeat_count_);
+          static_cast<unsigned>(folder_sequence_completed_rounds_+1),static_cast<unsigned>(folder_sequence_repeat_count_));
  if(folder_sequence_index_>=folder_sequence_track_count_){
   ++folder_sequence_completed_rounds_;
   if(folder_sequence_completed_rounds_>=folder_sequence_repeat_count_){
@@ -310,13 +310,13 @@ void DFPlayerController::CompleteFolderSequenceTrackLocked(const char* reason,bo
    folder_sequence_state_=FolderSequenceState::kCompleted;target_track_valid_=false;
    player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
    ESP_LOGI(TAG,"folder sequence COMPLETED: rounds=%u/%u tracks=%u skipped=%u",
-            folder_sequence_completed_rounds_,folder_sequence_repeat_count_,
-            folder_sequence_completed_,folder_sequence_skipped_);
+            static_cast<unsigned>(folder_sequence_completed_rounds_),static_cast<unsigned>(folder_sequence_repeat_count_),
+            static_cast<unsigned>(folder_sequence_completed_),static_cast<unsigned>(folder_sequence_skipped_));
    return;
   }
   folder_sequence_index_=0;
   ESP_LOGI(TAG,"folder sequence starting next complete round: %u/%u",
-           folder_sequence_completed_rounds_+1,folder_sequence_repeat_count_);
+           static_cast<unsigned>(folder_sequence_completed_rounds_+1),static_cast<unsigned>(folder_sequence_repeat_count_));
  }
  // Some module revisions need a volume query before the next play command.
  // A failed workaround query is logged but must not terminate the user queue.
@@ -953,7 +953,7 @@ std::string DFPlayerController::Status(){
   state, label, reported, player_state_valid_?"true":"false",state==1?"true":"false",
   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",
   current_folder_,current_track_,target_track_valid_?"true":"false",current_folder_>0?current_track_:0,
-  folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,folder_sequence_skipped_,folder_sequence_repeat_count_,folder_sequence_completed_rounds_,folder_sequence_index_,folder_sequence_attempts_,BusyStateName(busy),
+  folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,folder_sequence_skipped_,static_cast<unsigned>(folder_sequence_repeat_count_),static_cast<unsigned>(folder_sequence_completed_rounds_),folder_sequence_index_,folder_sequence_attempts_,BusyStateName(busy),
   static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
  return b;
 }
