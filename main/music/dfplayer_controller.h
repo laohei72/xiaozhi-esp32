@@ -21,7 +21,7 @@ public:
 
     std::string Play(uint16_t track, uint8_t repeat_count = 1);
     std::string PlayFolder(uint8_t folder, uint8_t track, uint8_t repeat_count = 1);
-    std::string PlayFolderSequence(uint8_t folder, const std::vector<uint8_t>& tracks);
+    std::string PlayFolderSequence(uint8_t folder, const std::vector<uint8_t>& tracks, uint8_t repeat_count = 1);
     std::string QueryFolderCount();
     std::string QueryFolderTrackCount(uint8_t folder);
     std::string TogglePlayPause();
@@ -111,6 +111,8 @@ private:
     uint16_t folder_sequence_track_count_ = 0;
     uint16_t folder_sequence_completed_ = 0;
     uint16_t folder_sequence_skipped_ = 0;
+    uint8_t folder_sequence_repeat_count_ = 1;
+    uint8_t folder_sequence_completed_rounds_ = 0;
     std::array<uint8_t, 20> folder_sequence_tracks_{};
     uint8_t folder_sequence_index_ = 0;
     uint8_t folder_sequence_attempts_ = 0;
