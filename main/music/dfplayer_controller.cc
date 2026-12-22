@@ -143,7 +143,7 @@ void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
  playback_segment_active_=false;playback_seen_playing_=false;
  folder_sequence_active_=false;folder_sequence_track_count_=0;folder_sequence_completed_=0;
  folder_sequence_repeat_count_=1;folder_sequence_completed_rounds_=0;
- folder_sequence_tracks_.fill(DFPlayerTrackRef{});folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;folder_sequence_skipped_=0;busy_state_mismatch_samples_=0;
+ folder_sequence_tracks_.fill(DFPlayerTrackRef{});folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;folder_sequence_skipped_=0;
  folder_stopped_confirmations_=0;busy_state_mismatch_samples_=0;playback_finished_event_pending_=false;playback_finished_event_track_=0;
  playback_monitor_active_=true;
 }
@@ -251,7 +251,7 @@ void DFPlayerController::ResetPlaybackSessionLocked() {
  folder_sequence_index_=0;
  folder_sequence_attempts_=0;
  folder_sequence_start_deadline_ms_=0;
- folder_stopped_confirmations_=0;
+ folder_stopped_confirmations_=0;busy_state_mismatch_samples_=0;
  completed_play_count_=0;
  repeat_count_=1;
  playback_elapsed_ms_=0;
