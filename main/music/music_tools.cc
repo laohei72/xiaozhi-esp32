@@ -1,5 +1,7 @@
 #include "music_tools.h"
 
+#include <algorithm>
+
 #include <string>
 #include <vector>
 #include <cstdlib>
