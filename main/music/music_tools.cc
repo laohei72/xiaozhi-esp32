@@ -219,7 +219,12 @@ void RegisterMusicTools() {
                 if (folder < 1 || folder > 99) return std::unexpected("play_folder 的 folder 必须是 1 到 99");
                 if (value < 1 || value > 255) return std::unexpected("play_folder 的 value 必须是 1 到 255");
                 if (repeat_count < 1 || repeat_count > 99) return std::unexpected("repeat_count 必须是 1 到 99");
-                return ParseLocalPlayerResult(player.PlayFolder(static_cast<uint8_t>(folder), static_cast<uint8_t>(value), static_cast<uint8_t>(repeat_count)));
+                const DFPlayerTrackRef first{static_cast<uint8_t>(folder), static_cast<uint8_t>(value)};
+                const std::string result = player.PlayFolder(first.folder, first.track, static_cast<uint8_t>(repeat_count));
+                const std::string suffix = repeat_count > 1
+                    ? "》，这首会播放" + std::to_string(repeat_count) + "遍。"
+                    : "》，现在放给你听。";
+                return ParseLocalPlayerResultWithAnnouncement(result, first, "好的，现在为你播放《", suffix);
             }
             if (action == "play_folder_sequence") {
                 if (folder < 1 || folder > 99) return std::unexpected("play_folder_sequence 的 folder 必须是 1 到 99");
@@ -246,7 +251,9 @@ void RegisterMusicTools() {
                 }
                 if (tracks.empty()) return std::unexpected("play_folder_sequence 必须提供 tracks，例如 2,3,5");
                 if (repeat_count < 1 || repeat_count > 99) return std::unexpected("repeat_count 必须是 1 到 99");
-                return ParseLocalPlayerResult(player.PlayFolderSequence(static_cast<uint8_t>(folder), tracks, static_cast<uint8_t>(repeat_count)));
+                const DFPlayerTrackRef first{static_cast<uint8_t>(folder), tracks.front()};
+                const std::string result = player.PlayFolderSequence(static_cast<uint8_t>(folder), tracks, static_cast<uint8_t>(repeat_count));
+                return ParseLocalPlayerResultWithAnnouncement(result, first, "接下来先播放《", "》。");
             }
             if (action == "play_sequence") {
                 std::vector<DFPlayerTrackRef> playlist;
