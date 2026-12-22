@@ -11,6 +11,8 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 
+#include "dfplayer_track.h"
+
 #include <driver/gpio.h>
 #include <driver/uart.h>
 
@@ -22,6 +24,7 @@ public:
     std::string Play(uint16_t track, uint8_t repeat_count = 1);
     std::string PlayFolder(uint8_t folder, uint8_t track, uint8_t repeat_count = 1);
     std::string PlayFolderSequence(uint8_t folder, const std::vector<uint8_t>& tracks, uint8_t repeat_count = 1);
+    std::string PlaySequence(const std::vector<DFPlayerTrackRef>& tracks, uint8_t repeat_count = 1);
     std::string QueryFolderCount();
     std::string QueryFolderTrackCount(uint8_t folder);
     std::string TogglePlayPause();
@@ -38,6 +41,7 @@ public:
 
 private:
     DFPlayerController() = default;
+    static constexpr size_t kMaxSequenceTracks = 2048;
 
     bool SendCommandLocked(uint8_t command, uint16_t parameter, bool feedback = false);
     bool QueryLocked(uint8_t command, uint16_t& value, uint16_t parameter = 0, bool* folder_not_found = nullptr);
@@ -109,12 +113,12 @@ private:
     bool playback_seen_playing_ = false;
     bool folder_sequence_active_ = false;
     uint16_t folder_sequence_track_count_ = 0;
-    uint16_t folder_sequence_completed_ = 0;
-    uint16_t folder_sequence_skipped_ = 0;
+    uint32_t folder_sequence_completed_ = 0;
+    uint32_t folder_sequence_skipped_ = 0;
     uint8_t folder_sequence_repeat_count_ = 1;
     uint8_t folder_sequence_completed_rounds_ = 0;
-    std::array<uint8_t, 20> folder_sequence_tracks_{};
-    uint8_t folder_sequence_index_ = 0;
+    std::array<DFPlayerTrackRef, kMaxSequenceTracks> folder_sequence_tracks_{};
+    uint16_t folder_sequence_index_ = 0;
     uint8_t folder_sequence_attempts_ = 0;
     int64_t folder_sequence_start_deadline_ms_ = 0;
     uint8_t folder_stopped_confirmations_ = 0;
