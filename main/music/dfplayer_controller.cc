@@ -966,7 +966,7 @@ std::string DFPlayerController::Status(){
   state, label, reported, player_state_valid_?"true":"false",state==1?"true":"false",
   FolderSequenceStateNameLocked(),sequence_fault_?"true":"false",
   current_folder_,current_track_,target_track_valid_?"true":"false",current_folder_>0?current_track_:0,
-  folder_sequence_active_?"true":"false",folder_sequence_track_count_,folder_sequence_completed_,folder_sequence_skipped_,static_cast<unsigned>(folder_sequence_repeat_count_),static_cast<unsigned>(folder_sequence_completed_rounds_),folder_sequence_index_,folder_sequence_attempts_,BusyStateName(busy),
+  folder_sequence_active_?"true":"false",static_cast<unsigned>(folder_sequence_track_count_),static_cast<unsigned>(folder_sequence_completed_),static_cast<unsigned>(folder_sequence_skipped_),static_cast<unsigned>(folder_sequence_repeat_count_),static_cast<unsigned>(folder_sequence_completed_rounds_),static_cast<unsigned>(folder_sequence_index_),static_cast<unsigned>(folder_sequence_attempts_),BusyStateName(busy),
   static_cast<long long>(elapsed_ms/1000),repeat_count_,completed_play_count_,current_repeat,remaining,volume_);
  return b;
 }
