@@ -608,7 +608,7 @@ std::string DFPlayerController::ResultLocked(const char* s, bool confirmed, cons
  return b;
 }
 std::string DFPlayerController::Play(uint16_t t, uint8_t repeat_count){
- std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\",\"message\":\"本地播放器正忙\"}";
+  return "{\"status\":\"failed\",\"confirmed\":false,\"code\":\"local_player_command_failed\"}";
  last_command_="play";if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(t<1||t>3000)return ResultLocked("rejected",false,"根目录曲目编号必须为1到3000","local_player_command_rejected");
  if(repeat_count<1||repeat_count>99)return ResultLocked("rejected",false,"播放次数必须为1到99","local_player_command_rejected");
