@@ -637,7 +637,6 @@ std::string DFPlayerController::PlayFolder(uint8_t folder,uint8_t track,uint8_t 
  return ResultLocked("sent",false,"文件夹播放命令已发送；有限次数与播放时间按DFPlayer状态查询估算");
 }
 std::string DFPlayerController::PlayFolderSequence(uint8_t folder,const std::vector<uint8_t>& tracks,uint8_t repeat_count){
- if(folder<1||folder>99)return ResultLocked("rejected",false,"文件夹编号必须为01到99","local_player_command_rejected");
  std::vector<DFPlayerTrackRef> playlist;
  playlist.reserve(tracks.size());
  for(uint8_t track:tracks)playlist.push_back({folder,track});
