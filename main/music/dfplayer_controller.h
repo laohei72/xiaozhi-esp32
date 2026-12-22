@@ -2,6 +2,7 @@
 #define DFPLAYER_CONTROLLER_H_
 
 #include <cstdint>
+#include <cstddef>
 #include <array>
 #include <string>
 #include <mutex>
@@ -41,7 +42,7 @@ public:
 
 private:
     DFPlayerController() = default;
-    static constexpr size_t kMaxSequenceTracks = 2048;
+    static constexpr std::size_t kMaxSequenceTracks = 2048;
 
     bool SendCommandLocked(uint8_t command, uint16_t parameter, bool feedback = false);
     bool QueryLocked(uint8_t command, uint16_t& value, uint16_t parameter = 0, bool* folder_not_found = nullptr);
