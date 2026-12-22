@@ -645,7 +645,7 @@ std::string DFPlayerController::PlayFolderSequence(uint8_t folder,const std::vec
 std::string DFPlayerController::PlaySequence(const std::vector<DFPlayerTrackRef>& tracks,uint8_t repeat_count){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
  if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))
-  return ResultLocked("failed",false,"本地播放器正忙","local_player_command_failed");
+  return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"message\\":\\"本地播放器正忙\\"}";
  last_command_="play_sequence";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(tracks.empty()||tracks.size()>kMaxSequenceTracks)
