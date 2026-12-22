@@ -126,6 +126,7 @@ private:
     uint8_t folder_stopped_confirmations_ = 0;
     uint8_t consecutive_status_query_failures_ = 0;
     uint8_t busy_state_mismatch_samples_ = 0;
+    bool busy_mismatch_recovery_attempted_ = false;
     bool playback_finished_event_pending_ = false;
     uint16_t playback_finished_event_track_ = 0;
     // Zero means unknown; cache only confirmed non-empty folder counts.
