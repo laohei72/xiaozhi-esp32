@@ -66,6 +66,7 @@ private:
     bool EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& count,
                                       bool& playing, bool& folder_not_found);
     void ResetPlaybackSessionLocked();
+    std::string PlaySequenceInternal(const std::vector<DFPlayerTrackRef>& tracks, uint8_t repeat_count, const char* command_name);
     bool SendFolderSequenceTrackAttemptLocked();
     void CompleteFolderSequenceTrackLocked(const char* reason, bool skipped = false);
 
