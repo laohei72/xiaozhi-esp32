@@ -328,6 +328,30 @@ void AbortUpload() {
     g_upload_bytes = 0;
 }
 
+bool GetAllTracks(std::vector<DFPlayerTrackRef>& tracks, std::string& error) {
+    std::vector<DFPlayerTrackRef> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (!g_initialized) {
+            error = "TF卡歌曲索引尚未初始化";
+            return false;
+        }
+        if (g_songs.empty()) {
+            error = "TF卡歌曲索引尚未导入，请先通过浏览器上传song_index.json";
+            return false;
+        }
+        snapshot.reserve(g_songs.size());
+        for (const Song& song : g_songs) {
+            snapshot.push_back({
+                static_cast<uint8_t>(song.folder),
+                static_cast<uint8_t>(song.track)
+            });
+        }
+    }
+    tracks.swap(snapshot);
+    return true;
+}
+
 bool List(const std::string& query, int offset, int limit,
           std::string& result, std::string& error) {
     if (offset < 0 || limit < 1 || limit > 10 || offset > 100000) {
