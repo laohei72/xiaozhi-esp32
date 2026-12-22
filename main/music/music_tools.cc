@@ -268,7 +268,7 @@ void RegisterMusicTools() {
                 if (random_count > 0 && static_cast<size_t>(random_count) > playlist.size()) {
                     return std::unexpected("count 超过已导入的歌曲总数");
                 }
-                std::mt19937 generator(esp_random());
+                std::minstd_rand generator(esp_random());
                 std::shuffle(playlist.begin(), playlist.end(), generator);
                 if (random_count > 0) playlist.resize(static_cast<size_t>(random_count));
                 return ParseLocalPlayerResult(player.PlaySequence(playlist, static_cast<uint8_t>(repeat_count)));
