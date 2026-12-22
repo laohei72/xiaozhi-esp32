@@ -227,9 +227,9 @@ void RegisterMusicTools() {
             if (action == "play_sequence") {
                 std::vector<DFPlayerTrackRef> playlist;
                 const char* cursor = playlist_text.c_str();
-                while (*cursor != '\\0') {
+                while (*cursor != '\0') {
                     while (std::isspace(static_cast<unsigned char>(*cursor))) ++cursor;
-                    if (*cursor == '\\0') break;
+                    if (*cursor == '\0') break;
                     char* end = nullptr;
                     const long folder_number = std::strtol(cursor, &end, 10);
                     if (end == cursor || folder_number < 1 || folder_number > 99) {
@@ -250,8 +250,8 @@ void RegisterMusicTools() {
                     while (std::isspace(static_cast<unsigned char>(*cursor))) ++cursor;
                     if (*cursor == ',') {
                         ++cursor;
-                        if (*cursor == '\\0') return std::unexpected("playlist 末尾不能有逗号");
-                    } else if (*cursor != '\\0') {
+                        if (*cursor == '\0') return std::unexpected("playlist 末尾不能有逗号");
+                    } else if (*cursor != '\0') {
                         return std::unexpected("playlist 各项必须使用英文逗号分隔");
                     }
                 }
