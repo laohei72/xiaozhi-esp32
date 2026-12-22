@@ -332,6 +332,15 @@ void DFPlayerController::DrainPlaybackEventsLocked() {
  while(xQueueReceive(playback_event_queue_,&track,0)==pdTRUE){
   if(!folder_sequence_active_){ESP_LOGW(TAG,"0x3D event ignored: no active folder sequence (event_track=%u)",track);continue;}
   if(track!=0&&track!=static_cast<uint16_t>(current_track_)){ESP_LOGW(TAG,"0x3D event ignored: event track=%u does not match current folder=%02d track=%03d",track,current_folder_,current_track_);continue;}
+  if(track!=0){
+   uint16_t same_number_count=0;
+   for(uint16_t i=0;i<folder_sequence_track_count_;++i)
+    if(folder_sequence_tracks_[i].track==track)++same_number_count;
+   if(same_number_count>1){
+    ESP_LOGW(TAG,"0x3D event ignored: track number %u appears multiple times in the cross-folder queue; 0x42 stopped-state fallback will confirm completion",track);
+    continue;
+   }
+  }
   if(!playback_seen_playing_&&track==0){ESP_LOGW(TAG,"0x3D event ignored: track number unavailable before playback was confirmed");continue;}
   playback_finished_event_pending_=true;playback_finished_event_track_=track;
   ESP_LOGW(TAG,"0x3D event accepted into playback state machine: folder=%02d track=%03d",current_folder_,current_track_);
