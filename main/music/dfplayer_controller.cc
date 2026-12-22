@@ -665,7 +665,7 @@ std::string DFPlayerController::PlaySequenceInternal(const std::vector<DFPlayerT
  if(repeat_count<1||repeat_count>99)
   return ResultLocked("rejected",false,"整组重复次数必须为1到99","local_player_command_rejected");
  for(const auto& track:tracks){
-  if(track.folder<1||track.folder>99||track.track<1||track.track>255)
+  if(track.folder<1||track.folder>99||track.track<1)
    return ResultLocked("rejected",false,"每首曲目必须提供有效目录编号01-99和曲目编号001-255","local_player_command_rejected");
  }
  const int card=CheckCardLocked();
