@@ -2,6 +2,9 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
+
+#include "dfplayer_track.h"
 
 namespace MusicIndexManager {
 
@@ -13,5 +16,6 @@ void AbortUpload();
 
 bool List(const std::string& query, int offset, int limit,
           std::string& result, std::string& error);
+bool GetAllTracks(std::vector<DFPlayerTrackRef>& tracks, std::string& error);
 
 }  // namespace MusicIndexManager
