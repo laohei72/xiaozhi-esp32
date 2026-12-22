@@ -144,7 +144,7 @@ void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
  folder_sequence_active_=false;folder_sequence_track_count_=0;folder_sequence_completed_=0;
  folder_sequence_repeat_count_=1;folder_sequence_completed_rounds_=0;
  folder_sequence_tracks_.fill(DFPlayerTrackRef{});folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;folder_sequence_skipped_=0;
- folder_stopped_confirmations_=0;busy_state_mismatch_samples_=0;playback_finished_event_pending_=false;playback_finished_event_track_=0;
+ folder_stopped_confirmations_=0;busy_state_mismatch_samples_=0;busy_mismatch_recovery_attempted_=false;playback_finished_event_pending_=false;playback_finished_event_track_=0;
  playback_monitor_active_=true;
 }
 void DFPlayerController::ClearFolderSequenceEventsLocked() {
@@ -251,7 +251,7 @@ void DFPlayerController::ResetPlaybackSessionLocked() {
  folder_sequence_index_=0;
  folder_sequence_attempts_=0;
  folder_sequence_start_deadline_ms_=0;
- folder_stopped_confirmations_=0;busy_state_mismatch_samples_=0;
+ folder_stopped_confirmations_=0;busy_state_mismatch_samples_=0;busy_mismatch_recovery_attempted_=false;
  completed_play_count_=0;
  repeat_count_=1;
  playback_elapsed_ms_=0;
@@ -298,6 +298,7 @@ void DFPlayerController::CompleteFolderSequenceTrackLocked(const char* reason,bo
  ++folder_sequence_completed_;
  if(skipped)++folder_sequence_skipped_;
  ++folder_sequence_index_;
+ busy_mismatch_recovery_attempted_=false;
  folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;
  playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;
  playback_finished_event_pending_=false;playback_finished_event_track_=0;
@@ -502,9 +503,15 @@ void DFPlayerController::MonitorPlayback() {
   if(folder_sequence_active_&&busy_pin_configured_&&gpio_get_level(kBusy)==1){
    if(busy_state_mismatch_samples_<255)++busy_state_mismatch_samples_;
    if(busy_state_mismatch_samples_>=kBusyMismatchRecoverySamples){
-    ESP_LOGE(TAG,"DFPlayer state mismatch: 0x42 reports playing while BUSY is inactive for %u consecutive samples; recovering module and resuming sequence at current track",
-             static_cast<unsigned>(busy_state_mismatch_samples_));
     busy_state_mismatch_samples_=0;
+    if(busy_mismatch_recovery_attempted_){
+     ESP_LOGE(TAG,"DFPlayer state mismatch persisted after one module recovery; stopping this sequence to prevent repeated reset loops");
+     FailFolderSequenceLocked("0x42 playing/BUSY inactive mismatch persisted after recovery");
+     return;
+    }
+    busy_mismatch_recovery_attempted_=true;
+    ESP_LOGE(TAG,"DFPlayer state mismatch: 0x42 reports playing while BUSY is inactive for %u consecutive samples; recovering module and resuming sequence at current track",
+             static_cast<unsigned>(kBusyMismatchRecoverySamples));
     RecoverModuleLocked();
     return;
    }
