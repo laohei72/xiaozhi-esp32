@@ -649,13 +649,16 @@ std::string DFPlayerController::PlayFolderSequence(uint8_t folder,const std::vec
  std::vector<DFPlayerTrackRef> playlist;
  playlist.reserve(tracks.size());
  for(uint8_t track:tracks)playlist.push_back({folder,track});
- return PlaySequence(playlist,repeat_count);
+ return PlaySequenceInternal(playlist,repeat_count,"play_folder_sequence");
 }
 std::string DFPlayerController::PlaySequence(const std::vector<DFPlayerTrackRef>& tracks,uint8_t repeat_count){
+ return PlaySequenceInternal(tracks,repeat_count,"play_sequence");
+}
+std::string DFPlayerController::PlaySequenceInternal(const std::vector<DFPlayerTrackRef>& tracks,uint8_t repeat_count,const char* command_name){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
  if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))
   return "{\\"status\\":\\"failed\\",\\"confirmed\\":false,\\"message\\":\\"本地播放器正忙\\"}";
- last_command_="play_sequence";
+ last_command_=(command_name!=nullptr?command_name:"play_sequence");
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(tracks.empty()||tracks.size()>kMaxSequenceTracks)
   return ResultLocked("rejected",false,"播放队列必须指定1到2048首曲目","local_player_command_rejected");
@@ -689,8 +692,13 @@ std::string DFPlayerController::PlaySequence(const std::vector<DFPlayerTrackRef>
  folder_stopped_confirmations_=0;consecutive_status_query_failures_=0;
  SendFolderSequenceTrackAttemptLocked();
  char message[256];
- std::snprintf(message,sizeof(message),"已接受%u首指定曲目，整组播放%u轮（支持跨目录）",
-               static_cast<unsigned>(tracks.size()),static_cast<unsigned>(repeat_count));
+ if(command_name!=nullptr&&std::strcmp(command_name,"play_folder_sequence")==0){
+  std::snprintf(message,sizeof(message),"已接受目录%02u的%u首指定曲目，整组播放%u轮",
+                static_cast<unsigned>(tracks.front().folder),static_cast<unsigned>(tracks.size()),static_cast<unsigned>(repeat_count));
+ }else{
+  std::snprintf(message,sizeof(message),"已接受%u首指定曲目，整组播放%u轮（支持跨目录）",
+                static_cast<unsigned>(tracks.size()),static_cast<unsigned>(repeat_count));
+ }
  return ResultLocked("sent",false,message);
 }
 std::string DFPlayerController::QueryFolderCount(){
