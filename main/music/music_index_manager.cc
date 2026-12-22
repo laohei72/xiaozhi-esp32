@@ -352,6 +352,18 @@ bool GetAllTracks(std::vector<DFPlayerTrackRef>& tracks, std::string& error) {
     return true;
 }
 
+bool GetTrackName(uint8_t folder, uint8_t track, std::string& name) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_initialized) return false;
+    const auto it = std::find_if(g_songs.begin(), g_songs.end(),
+        [folder, track](const Song& song) {
+            return song.folder == folder && song.track == track;
+        });
+    if (it == g_songs.end()) return false;
+    name = it->name;
+    return true;
+}
+
 bool List(const std::string& query, int offset, int limit,
           std::string& result, std::string& error) {
     if (offset < 0 || limit < 1 || limit > 10 || offset > 100000) {
