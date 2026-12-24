@@ -35,20 +35,22 @@ bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
     if (partition == nullptr) return false;
     const size_t scan_size = std::min(image_size, partition->size);
     constexpr size_t kScanChunkBytes = 4096;
-    std::array<uint8_t, kScanChunkBytes + XIAOZHI_BUILD_META_MAGIC_SIZE - 1> buffer{};
+    using ScanBuffer = std::array<uint8_t, kScanChunkBytes + XIAOZHI_BUILD_META_MAGIC_SIZE - 1>;
+    std::unique_ptr<ScanBuffer> buffer(new (std::nothrow) ScanBuffer{});
+    if (buffer == nullptr) return false;
     size_t carry = 0;
     size_t offset = 0;
 
     while (offset < scan_size) {
         const size_t amount = std::min(kScanChunkBytes, scan_size - offset);
-        if (esp_partition_read(partition, offset, buffer.data() + carry, amount) != ESP_OK) {
+        if (esp_partition_read(partition, offset, buffer->data() + carry, amount) != ESP_OK) {
             ESP_LOGW(kTag, "Failed reading project build metadata at offset %u",
                      static_cast<unsigned>(offset));
             return false;
         }
         const size_t total = carry + amount;
         for (size_t i = 0; i + XIAOZHI_BUILD_META_MAGIC_SIZE <= total; ++i) {
-            if (std::memcmp(buffer.data() + i, XIAOZHI_BUILD_META_MAGIC,
+            if (std::memcmp(buffer->data() + i, XIAOZHI_BUILD_META_MAGIC,
                             XIAOZHI_BUILD_META_MAGIC_SIZE) != 0) continue;
             const size_t record_offset = offset - carry + i;
             if (record_offset + sizeof(XiaozhiBuildMetadata) > scan_size) continue;
@@ -86,7 +88,7 @@ bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
         }
         carry = std::min(total, XIAOZHI_BUILD_META_MAGIC_SIZE - 1);
         if (carry > 0) {
-            std::memmove(buffer.data(), buffer.data() + total - carry, carry);
+            std::memmove(buffer->data(), buffer->data() + total - carry, carry);
         }
         offset += amount;
     }
