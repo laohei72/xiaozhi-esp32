@@ -64,9 +64,8 @@ set(SOURCES "audio/audio_codec.cc"
 
 set(INCLUDE_DIRS "." "reminder" "display" "display/lvgl_display" "display/lvgl_display/jpg" "audio" "audio/demuxer" "protocols")
 
-# The build wrapper refreshes this header before each compile. Explicit object
-# dependencies ensure the timestamp/commit are compiled into the image even
-# when the C++ source files themselves have not changed.
+# The build wrapper generates this header before CMake configuration.
+# The compiler tracks it through the normal include dependency scanner.
 set(XIAOZHI_BUILD_INFO_HEADER "${CMAKE_BINARY_DIR}/generated/xiaozhi_build_info.h")
 list(APPEND INCLUDE_DIRS "${CMAKE_BINARY_DIR}/generated")
 
