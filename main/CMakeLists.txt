@@ -52,6 +52,7 @@ set(SOURCES "audio/audio_codec.cc"
             "protocols/websocket_protocol.cc"
             "mcp_server.cc"
             "system_info.cc"
+            "build_metadata.cc"
             "application.cc"
             "tts_console.cc"
             "ota.cc"
@@ -62,6 +63,14 @@ set(SOURCES "audio/audio_codec.cc"
             )
 
 set(INCLUDE_DIRS "." "reminder" "display" "display/lvgl_display" "display/lvgl_display/jpg" "audio" "audio/demuxer" "protocols")
+
+# The build wrapper refreshes this header before each compile. Explicit object
+# dependencies ensure the timestamp/commit are compiled into the image even
+# when the C++ source files themselves have not changed.
+set(XIAOZHI_BUILD_INFO_HEADER "${CMAKE_BINARY_DIR}/generated/xiaozhi_build_info.h")
+list(APPEND INCLUDE_DIRS "${CMAKE_BINARY_DIR}/generated")
+set_source_files_properties("application.cc" "build_metadata.cc"
+    PROPERTIES OBJECT_DEPENDS "${XIAOZHI_BUILD_INFO_HEADER}")
 
 # Add board common files
 list(APPEND SOURCES
