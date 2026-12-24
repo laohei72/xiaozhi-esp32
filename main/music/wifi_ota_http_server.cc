@@ -74,9 +74,11 @@ bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
                     [](char c) {
                         return (c >= '0' && c <= '9') || c == '-' || c == ' ' || c == ':';
                     });
-            const bool commit_safe = commit_length == 12 &&
-                std::all_of(candidate.git_commit, candidate.git_commit + commit_length,
-                    [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+            const bool commit_safe =
+                (commit_length == 12 &&
+                 std::all_of(candidate.git_commit, candidate.git_commit + commit_length,
+                    [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); })) ||
+                (commit_length == 7 && std::memcmp(candidate.git_commit, "unknown", 7) == 0);
             const bool valid =
                 std::memcmp(candidate.magic, XIAOZHI_BUILD_META_MAGIC,
                             XIAOZHI_BUILD_META_MAGIC_SIZE) == 0 &&
