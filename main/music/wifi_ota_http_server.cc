@@ -48,7 +48,7 @@ bool IsSafeFirmwareVersion(const char* value, size_t capacity) {
 bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
                        XiaozhiBuildMetadata& metadata) {
     if (partition == nullptr) return false;
-    const size_t scan_size = std::min(image_size, partition->size);
+    const size_t scan_size = std::min<size_t>(image_size, static_cast<size_t>(partition->size));
     constexpr size_t kScanChunkBytes = 4096;
     using ScanBuffer = std::array<uint8_t, kScanChunkBytes + XIAOZHI_BUILD_META_MAGIC_SIZE - 1>;
     std::unique_ptr<ScanBuffer> buffer(new (std::nothrow) ScanBuffer{});
@@ -98,7 +98,7 @@ bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
                 return true;
             }
         }
-        carry = std::min(total, XIAOZHI_BUILD_META_MAGIC_SIZE - 1);
+        carry = std::min<size_t>(total, static_cast<size_t>(XIAOZHI_BUILD_META_MAGIC_SIZE - 1));
         if (carry > 0) {
             std::memmove(buffer->data(), buffer->data() + total - carry, carry);
         }
