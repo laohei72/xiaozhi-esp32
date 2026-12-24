@@ -176,6 +176,11 @@ esp_err_t FirmwareInfoHandler(httpd_req_t* request) {
         metadata_valid ? metadata.build_datetime : "",
         metadata_valid ? metadata.git_commit : "",
         upload_time.c_str(), sha256);
+    char origin[128] = {};
+    if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof(origin)) == ESP_OK) {
+        httpd_resp_set_hdr(request, "Access-Control-Allow-Origin", origin);
+        httpd_resp_set_hdr(request, "Vary", "Origin");
+    }
     httpd_resp_set_type(request, "application/json; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     return httpd_resp_sendstr(request, body);
