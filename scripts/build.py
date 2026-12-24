@@ -1680,6 +1680,17 @@ def build_board(
         for item in sdkconfig_append:
             print(f"sdkconfig_append: {item}")
 
+        # Generate the project-owned build metadata before CMake configures the
+        # component. The generated header is then tracked by the compiler's
+        # normal include dependency scanner; no non-scriptable CMake command
+        # is needed in the component requirements pass.
+        metadata_generator = Path("scripts/generate_build_info.py")
+        metadata_result = subprocess.run(
+            [sys.executable, str(metadata_generator)], check=False
+        )
+        if metadata_result.returncode != 0:
+            raise RuntimeError("Failed to generate Xiaozhi firmware build metadata")
+
         _emit_build_stage("dependencies_resolving")
         os.environ.pop("IDF_TARGET", None)
         _prepare_target(target, preview)
@@ -1692,16 +1703,6 @@ def build_board(
         for symbols, option_name in validation_symbols:
             _validate_configured_symbols(symbols, option_name)
         _validate_configured_options(build_option_sdkconfig, "--build-options-json")
-
-        # Refresh project-owned metadata on every build. ESP-IDF app descriptor
-        # date/time can reflect a prebuilt framework object, so it is not the
-        # authoritative timestamp for this firmware build.
-        metadata_generator = Path("scripts/generate_build_info.py")
-        metadata_result = subprocess.run(
-            [sys.executable, str(metadata_generator)], check=False
-        )
-        if metadata_result.returncode != 0:
-            raise RuntimeError("Failed to generate Xiaozhi firmware build metadata")
 
         # build.name is the compatibility-sensitive OTA-reported board identity.
         _emit_build_stage("compiling")
