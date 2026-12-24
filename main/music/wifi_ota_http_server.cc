@@ -30,6 +30,16 @@ constexpr size_t kAppDescriptionOffset =
     sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
 constexpr size_t kRequiredHeaderBytes = kAppDescriptionOffset + sizeof(esp_app_desc_t);
 
+bool IsSafeFirmwareVersion(const char* value, size_t capacity) {
+    const size_t length = strnlen(value, capacity);
+    return length > 0 && length < capacity &&
+        std::all_of(value, value + length, [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+                   (c >= 'a' && c <= 'z') || c == '.' || c == '-' ||
+                   c == '_' || c == '+';
+        });
+}
+
 bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
                        XiaozhiBuildMetadata& metadata) {
     if (partition == nullptr) return false;
@@ -57,15 +67,10 @@ bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
             XiaozhiBuildMetadata candidate{};
             if (esp_partition_read(partition, record_offset, &candidate,
                                    sizeof(candidate)) != ESP_OK) continue;
-            const size_t version_length = strnlen(candidate.version, sizeof(candidate.version));
             const size_t datetime_length = strnlen(candidate.build_datetime, sizeof(candidate.build_datetime));
             const size_t commit_length = strnlen(candidate.git_commit, sizeof(candidate.git_commit));
-            const bool version_safe = version_length > 0 &&
-                std::all_of(candidate.version, candidate.version + version_length, [](char c) {
-                    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
-                           (c >= 'a' && c <= 'z') || c == '.' || c == '-' ||
-                           c == '_' || c == '+';
-                });
+            const bool version_safe = IsSafeFirmwareVersion(candidate.version,
+                                                              sizeof(candidate.version));
             const bool datetime_safe = datetime_length == 19 &&
                 candidate.build_datetime[4] == '-' && candidate.build_datetime[7] == '-' &&
                 candidate.build_datetime[10] == ' ' && candidate.build_datetime[13] == ':' &&
@@ -160,7 +165,9 @@ esp_err_t FirmwareInfoHandler(httpd_req_t* request) {
         "\"build_datetime\":\"%s\",\"git_commit\":\"%s\","
         "\"last_upload_time\":\"%s\",\"app_sha256\":\"%s\"}",
         metadata_valid ? "true" : "false",
-        metadata_valid ? metadata.version : "unknown",
+        metadata_valid ? metadata.version :
+            (app_valid && IsSafeFirmwareVersion(app_description.version, sizeof(app_description.version))
+                ? app_description.version : "unknown"),
         metadata_valid ? metadata.build_datetime : "",
         metadata_valid ? metadata.git_commit : "",
         upload_time.c_str(), sha256);
@@ -486,7 +493,9 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
         "\"build_datetime\":\"%s\",\"git_commit\":\"%s\","
         "\"upload_time\":\"%s\",\"sha256\":\"%s\"}",
         metadata_valid ? "true" : "false",
-        metadata_valid ? build_metadata.version : "unknown",
+        metadata_valid ? build_metadata.version :
+            (IsSafeFirmwareVersion(app_description.version, sizeof(app_description.version))
+                ? app_description.version : "unknown"),
         build_date, build_time,
         metadata_valid ? build_metadata.build_datetime : "",
         metadata_valid ? build_metadata.git_commit : "",
