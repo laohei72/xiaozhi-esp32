@@ -28,6 +28,7 @@ button{border:0;border-radius:8px;padding:11px 18px;background:#1769aa;color:#ff
 button:disabled{opacity:.55;cursor:wait}.status{white-space:pre-wrap;margin-top:12px;min-height:24px}
 progress{width:100%;height:16px;margin-top:10px}.note{font-size:13px;color:#666}
 .warning{color:#8a4b00;background:#fff8e6;border-radius:8px;padding:10px}
+.info{margin-top:12px;padding:14px;background:#f8fafc;border:1px solid #dfe1e5;border-radius:10px;font-size:14px;overflow-wrap:anywhere}.info b{display:block;margin-bottom:6px}.info .hash{font-family:ui-monospace,monospace;word-break:break-all}
 </style></head><body>
 <header><h1>小智设备管理</h1><p class="subtitle">TF卡歌曲索引导入与 Wi-Fi 固件升级，统一在此页面操作。</p></header>
 <section><h2>一、TF卡歌曲索引导入</h2>
@@ -37,6 +38,7 @@ progress{width:100%;height:16px;margin-top:10px}.note{font-size:13px;color:#666}
 <section><h2>二、Wi-Fi 固件升级</h2>
 <p>选择本项目构建生成的 <code>xiaozhi.bin</code>。设备只写入非运行中的 OTA 应用分区，不擦除提醒、歌曲索引、NVS 或 assets 数据。</p>
 <p class="warning">升级期间请保持设备供电和 Wi-Fi 连接，不要关闭页面或重启设备。仅在可信的家庭局域网内使用，不要把升级端口映射到公网。</p>
+<div id="runningFirmwareInfo" class="info" aria-live="polite">正在读取当前运行固件信息……</div>
 <input id="firmwareFile" type="file" accept=".bin,application/octet-stream"><button id="firmwareUpload">确认上传并升级</button>
 <progress id="firmwareProgress" max="100" value="0"></progress><div id="firmwareStatus" class="status">等待选择 xiaozhi.bin。</div></section>
 <script>
@@ -50,7 +52,15 @@ indexButton.addEventListener('click',async()=>{
  else indexStatus.textContent='导入成功！\n歌曲数量：'+data.song_count+' 首\n索引已保存到ESP32。';
  }catch(error){indexStatus.textContent='上传中断：'+error;}finally{indexButton.disabled=false;}
 });
-const firmwareInput=document.getElementById('firmwareFile'),firmwareButton=document.getElementById('firmwareUpload'),firmwareStatus=document.getElementById('firmwareStatus'),firmwareProgress=document.getElementById('firmwareProgress');
+const firmwareInput=document.getElementById('firmwareFile'),firmwareButton=document.getElementById('firmwareUpload'),firmwareStatus=document.getElementById('firmwareStatus'),firmwareProgress=document.getElementById('firmwareProgress'),runningFirmwareInfo=document.getElementById('runningFirmwareInfo');
+function showRunningFirmwareInfo(info){
+ runningFirmwareInfo.replaceChildren();
+ const heading=document.createElement('b');heading.textContent='当前运行固件信息';runningFirmwareInfo.appendChild(heading);
+ const fields=[['软件版本',info.version],['编译日期和时间',info.build_datetime?info.build_datetime+' (UTC+8)':''],['Git Commit',info.git_commit],['最近上传时间',info.last_upload_time]];
+ fields.forEach(([label,value])=>{const line=document.createElement('div');line.textContent=label+'：'+(value||'未知');runningFirmwareInfo.appendChild(line);});
+ const hash=document.createElement('div');hash.className='hash';hash.textContent='App SHA256：'+(info.app_sha256||'未知');runningFirmwareInfo.appendChild(hash);
+}
+fetch('http://'+location.hostname+':8081/firmware',{cache:'no-store'}).then(response=>{if(!response.ok)throw new Error('HTTP '+response.status);return response.json();}).then(info=>{if(info.status!=='ok')throw new Error('设备返回数据异常');showRunningFirmwareInfo(info);}).catch(error=>{runningFirmwareInfo.textContent='当前固件信息读取失败：'+error.message+'。请确认设备 OTA 服务（8081端口）已启动后刷新页面。';});
 firmwareButton.addEventListener('click',()=>{
  const file=firmwareInput.files&&firmwareInput.files[0];if(!file){firmwareStatus.textContent='请先选择 xiaozhi.bin';return;}
  if(!file.name.toLowerCase().endsWith('.bin')||file.size<512){firmwareStatus.textContent='请选择有效的 .bin 固件文件';return;}
