@@ -30,8 +30,13 @@ constexpr size_t kAppDescriptionOffset =
     sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
 constexpr size_t kRequiredHeaderBytes = kAppDescriptionOffset + sizeof(esp_app_desc_t);
 
+size_t BoundedStringLength(const char* value, size_t capacity) {
+    const char* end = static_cast<const char*>(std::memchr(value, '\0', capacity));
+    return end == nullptr ? capacity : static_cast<size_t>(end - value);
+}
+
 bool IsSafeFirmwareVersion(const char* value, size_t capacity) {
-    const size_t length = strnlen(value, capacity);
+    const size_t length = BoundedStringLength(value, capacity);
     return length > 0 && length < capacity &&
         std::all_of(value, value + length, [](char c) {
             return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
@@ -67,8 +72,8 @@ bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
             XiaozhiBuildMetadata candidate{};
             if (esp_partition_read(partition, record_offset, &candidate,
                                    sizeof(candidate)) != ESP_OK) continue;
-            const size_t datetime_length = strnlen(candidate.build_datetime, sizeof(candidate.build_datetime));
-            const size_t commit_length = strnlen(candidate.git_commit, sizeof(candidate.git_commit));
+            const size_t datetime_length = BoundedStringLength(candidate.build_datetime, sizeof(candidate.build_datetime));
+            const size_t commit_length = BoundedStringLength(candidate.git_commit, sizeof(candidate.git_commit));
             const bool version_safe = IsSafeFirmwareVersion(candidate.version,
                                                               sizeof(candidate.version));
             const bool datetime_safe = datetime_length == 19 &&
