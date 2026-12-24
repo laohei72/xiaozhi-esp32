@@ -164,7 +164,7 @@ esp_err_t FirmwareInfoHandler(httpd_req_t* request) {
                      sizeof(app_description.app_elf_sha256), sha256);
     }
     const std::string upload_time = FormatUtc8Time(ReadLastUploadEpoch());
-    char body[512] = {};
+    char body[384] = {};
     std::snprintf(body, sizeof(body),
         "{\"status\":\"ok\",\"metadata_valid\":%s,\"version\":\"%s\","
         "\"build_datetime\":\"%s\",\"git_commit\":\"%s\","
@@ -493,7 +493,7 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
         std::memcpy(build_date, build_metadata.build_datetime, 10);
         std::memcpy(build_time, build_metadata.build_datetime + 11, 8);
     }
-    char success_body[512] = {};
+    char success_body[384] = {};
     std::snprintf(success_body, sizeof(success_body),
         "{\"status\":\"ok\",\"metadata_valid\":%s,\"version\":\"%s\","
         "\"build_date\":\"%s\",\"build_time\":\"%s\","
