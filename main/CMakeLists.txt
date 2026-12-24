@@ -69,8 +69,6 @@ set(INCLUDE_DIRS "." "reminder" "display" "display/lvgl_display" "display/lvgl_d
 # when the C++ source files themselves have not changed.
 set(XIAOZHI_BUILD_INFO_HEADER "${CMAKE_BINARY_DIR}/generated/xiaozhi_build_info.h")
 list(APPEND INCLUDE_DIRS "${CMAKE_BINARY_DIR}/generated")
-set_source_files_properties("build_metadata.cc"
-    PROPERTIES OBJECT_DEPENDS "${XIAOZHI_BUILD_INFO_HEADER}")
 
 # Add board common files
 list(APPEND SOURCES
