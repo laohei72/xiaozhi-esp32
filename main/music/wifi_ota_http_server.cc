@@ -452,6 +452,8 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
         written += static_cast<size_t>(received);
     }
 
+    // Release the upload buffer before allocating the metadata scan buffer.
+    buffer.reset();
     error = esp_ota_end(ota_handle);
     if (error != ESP_OK) {
         ESP_LOGE(kTag, "Firmware image validation failed: %s", esp_err_to_name(error));
