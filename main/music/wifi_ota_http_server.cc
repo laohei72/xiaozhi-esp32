@@ -34,7 +34,7 @@ bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
                        XiaozhiBuildMetadata& metadata) {
     if (partition == nullptr) return false;
     const size_t scan_size = std::min(image_size, partition->size);
-    constexpr size_t kScanChunkBytes = 1024;
+    constexpr size_t kScanChunkBytes = 4096;
     std::array<uint8_t, kScanChunkBytes + XIAOZHI_BUILD_META_MAGIC_SIZE - 1> buffer{};
     size_t carry = 0;
     size_t offset = 0;
