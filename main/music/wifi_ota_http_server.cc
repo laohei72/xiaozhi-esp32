@@ -55,18 +55,30 @@ bool ReadBuildMetadata(const esp_partition_t* partition, size_t image_size,
             XiaozhiBuildMetadata candidate{};
             if (esp_partition_read(partition, record_offset, &candidate,
                                    sizeof(candidate)) != ESP_OK) continue;
+            const size_t version_length = strnlen(candidate.version, sizeof(candidate.version));
+            const size_t datetime_length = strnlen(candidate.build_datetime, sizeof(candidate.build_datetime));
+            const size_t commit_length = strnlen(candidate.git_commit, sizeof(candidate.git_commit));
+            const bool version_safe = version_length > 0 &&
+                std::all_of(candidate.version, candidate.version + version_length, [](char c) {
+                    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+                           (c >= 'a' && c <= 'z') || c == '.' || c == '-' ||
+                           c == '_' || c == '+';
+                });
+            const bool datetime_safe = datetime_length == 19 &&
+                candidate.build_datetime[4] == '-' && candidate.build_datetime[7] == '-' &&
+                candidate.build_datetime[10] == ' ' && candidate.build_datetime[13] == ':' &&
+                candidate.build_datetime[16] == ':' &&
+                std::all_of(candidate.build_datetime, candidate.build_datetime + datetime_length,
+                    [](char c) {
+                        return (c >= '0' && c <= '9') || c == '-' || c == ' ' || c == ':';
+                    });
+            const bool commit_safe = commit_length == 12 &&
+                std::all_of(candidate.git_commit, candidate.git_commit + commit_length,
+                    [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
             const bool valid =
                 std::memcmp(candidate.magic, XIAOZHI_BUILD_META_MAGIC,
                             XIAOZHI_BUILD_META_MAGIC_SIZE) == 0 &&
-                candidate.format == 1 &&
-                std::memchr(candidate.version, '\0', sizeof(candidate.version)) != nullptr &&
-                std::memchr(candidate.build_datetime, '\0',
-                            sizeof(candidate.build_datetime)) != nullptr &&
-                std::memchr(candidate.git_commit, '\0',
-                            sizeof(candidate.git_commit)) != nullptr &&
-                std::strlen(candidate.version) > 0 &&
-                std::strlen(candidate.build_datetime) == 19 &&
-                std::strlen(candidate.git_commit) > 0;
+                candidate.format == 1 && version_safe && datetime_safe && commit_safe;
             if (valid) {
                 metadata = candidate;
                 return true;
@@ -144,7 +156,7 @@ esp_err_t FirmwareInfoHandler(httpd_req_t* request) {
         "\"build_datetime\":\"%s\",\"git_commit\":\"%s\","
         "\"last_upload_time\":\"%s\",\"app_sha256\":\"%s\"}",
         metadata_valid ? "true" : "false",
-        metadata_valid ? metadata.version : (app_valid ? app_description.version : "unknown"),
+        metadata_valid ? metadata.version : "unknown",
         metadata_valid ? metadata.build_datetime : "",
         metadata_valid ? metadata.git_commit : "",
         upload_time.c_str(), sha256);
@@ -257,7 +269,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
       try{data=JSON.parse(xhr.responseText);}catch(e){}
       if(xhr.status===200&&data.status==='ok'){
         bar.style.width='100%';
-        status.textContent='固件上传并校验成功，已设置为下次启动分区。\\n设备即将重启，请等待约半分钟后重新连接。';
+        status.textContent='固件上传并校验成功，已设置为下次启动分区。\n设备即将重启，请等待约半分钟后重新连接。';
         if(data.metadata_valid){
           uploaded.hidden=false;
           showInfo(uploaded,'待启动固件信息',data);
@@ -470,7 +482,7 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
         "\"build_datetime\":\"%s\",\"git_commit\":\"%s\","
         "\"upload_time\":\"%s\",\"sha256\":\"%s\"}",
         metadata_valid ? "true" : "false",
-        metadata_valid ? build_metadata.version : app_description.version,
+        metadata_valid ? build_metadata.version : "unknown",
         build_date, build_time,
         metadata_valid ? build_metadata.build_datetime : "",
         metadata_valid ? build_metadata.git_commit : "",
