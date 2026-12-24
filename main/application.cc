@@ -17,6 +17,7 @@
 #include "water/water_tools.h"
 #include "settings.h"
 #include "system_info.h"
+#include "xiaozhi_build_info.h"
 #include "text_glyph_payload.h"
 #include "websocket_protocol.h"
 
@@ -197,10 +198,13 @@ void Application::Initialize() {
             std::snprintf(firmware_sha256 + i * 2, 3, "%02x", firmware->app_elf_sha256[i]);
         }
         ESP_LOGI("Firmware", "=================================");
-        ESP_LOGI("Firmware", "Version: %s", firmware->version);
-        ESP_LOGI("Firmware", "Build date: %s", firmware->date);
-        ESP_LOGI("Firmware", "Build time: %s", firmware->time);
+        ESP_LOGI("Firmware", "Version: %s", XIAOZHI_BUILD_VERSION);
+        ESP_LOGI("Firmware", "Build date: %s", XIAOZHI_BUILD_DATE);
+        ESP_LOGI("Firmware", "Build time: %s (UTC+8)", XIAOZHI_BUILD_TIME);
+        ESP_LOGI("Firmware", "Git commit: %s", XIAOZHI_GIT_COMMIT);
         ESP_LOGI("Firmware", "Project: %s", firmware->project_name);
+        ESP_LOGI("Firmware", "ESP-IDF descriptor date/time (framework metadata): %s %s",
+                 firmware->date, firmware->time);
         ESP_LOGI("Firmware", "App SHA256: %s", firmware_sha256);
         ESP_LOGI("Firmware", "=================================");
     }
