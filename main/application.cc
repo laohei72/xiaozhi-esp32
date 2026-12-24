@@ -18,6 +18,7 @@
 #include "settings.h"
 #include "system_info.h"
 #include "xiaozhi_build_info.h"
+#include "build_metadata.h"
 #include "text_glyph_payload.h"
 #include "websocket_protocol.h"
 
@@ -202,6 +203,9 @@ void Application::Initialize() {
         ESP_LOGI("Firmware", "Build date: %s", XIAOZHI_BUILD_DATE);
         ESP_LOGI("Firmware", "Build time: %s (UTC+8)", XIAOZHI_BUILD_TIME);
         ESP_LOGI("Firmware", "Git commit: %s", XIAOZHI_GIT_COMMIT);
+        ESP_LOGI("Firmware", "Embedded metadata: %s | %s | %s",
+                 xiaozhiBuildMetadata.version, xiaozhiBuildMetadata.build_datetime,
+                 xiaozhiBuildMetadata.git_commit);
         ESP_LOGI("Firmware", "Project: %s", firmware->project_name);
         ESP_LOGI("Firmware", "ESP-IDF descriptor date/time (framework metadata): %s %s",
                  firmware->date, firmware->time);
