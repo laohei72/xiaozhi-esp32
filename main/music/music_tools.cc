@@ -244,17 +244,22 @@ void RegisterMusicTools() {
         });
 
 
-    static Property recommendation_kind("kind", kPropertyTypeString, std::string("favorite"));
+    static Property recommendation_kind("kind", kPropertyTypeString, std::string("time"));
     recommendation_kind.SetMaxLength(8);
+    static Property recommendation_count("count", kPropertyTypeInteger, 3, 1, 100);
+    static Property recommendation_action("action", kPropertyTypeString, std::string("prepare"));
+    recommendation_action.SetMaxLength(8);
     mcp_server.AddTool(
         "self.music.recommend",
-        "根据合并后的网络音乐和TF卡偏好排名播放歌曲。kind=favorite表示长期累计最喜欢的前三首；kind=recent表示最近30天常听的前三首；kind=time表示按设备当前本地时间所属时段，从最近30天最多100条有效播放记录中选出该时段播放次数最多的一首。必须用本工具处理“播放我最喜欢的前三首”“最近常听的歌放三首”以及“我要睡觉了，播放我这个时段常听的歌”等请求。kind=time没有当前时段的有效记录时明确返回无数据，不得随机替代。若网络曲库尚未加载，先调用 self.music.list 等待 status=ready；若网络曲库明确 unavailable，仍调用本工具使用可用的TF卡曲库。系统严格按综合排名排列，每首歌只使用当前曲库中实际存在的来源；某首歌在一个来源缺失就使用另一个来源，不做跨来源回退、重试或替代；两个来源都找不到的歌曲跳过。推荐播放正常计入偏好统计。favorite/recent返回最多三首，time只返回一首。若返回错误，不要改用随机播放。",
-        PropertyList({recommendation_kind}),
+        "按合并后的网络音乐和TF卡偏好排名准备推荐歌单。kind=time按设备当前本地时间所属时段，从最近30天最多100条有效播放记录中排名；kind=favorite按长期累计排名；kind=recent按最近30天排名。count是用户要求的歌曲数量，1到100，未说明时默认3；符合条件或曲库可用的歌曲不足count时，有多少选多少，不得报错、随机补足或跨时段补足。必须分两阶段执行：第一阶段action=prepare，只选择歌曲并返回完整歌名清单，绝不启动播放；助手必须先向用户逐一报出所有歌名并询问是否播放。只有用户明确同意后，第二阶段才调用action=confirm启动已确认歌单；用户拒绝时调用action=cancel清除待确认歌单。不得把工具返回的选中或排队状态说成已经开始播放。若当前时段没有有效记录或没有任何曲库可用歌曲，返回空清单并如实告知，不要报错或随机替代。若网络曲库尚未加载，先调用self.music.list等待status=ready；若网络曲库明确unavailable，仍使用可用TF卡曲库。按综合排名排列，每首歌只使用实际存在的来源；一个来源缺失就用另一个来源，不做跨来源回退、重试或替代；两个来源都找不到的歌曲跳过。推荐播放正常计入偏好统计。",
+        PropertyList({recommendation_kind, recommendation_count, recommendation_action}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
             std::string error;
             const bool success = app.MusicMcpRecommend(
-                properties["kind"].value<std::string>(), result, error);
+                properties["kind"].value<std::string>(),
+                properties["count"].value<int>(),
+                properties["action"].value<std::string>(), result, error);
             return ParseApplicationResult(success, result, error);
         });
 
