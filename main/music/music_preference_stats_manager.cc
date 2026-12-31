@@ -211,7 +211,8 @@ void MusicPreferenceStatsManager::WorkerLoop() {
 
     for (;;) {
         Event event;
-        if (xQueueReceive(queue_, &event, portMAX_DELAY) == pdTRUE) {
+        if (xQueueReceive(queue_, &event, portMAX_DELAY) == pdTRUE &&
+            accepting_events_.load()) {
             if (ProcessEvent(event) && !SaveSnapshot()) {
                 accepting_events_.store(false);
                 ESP_LOGE(kTag, "Statistics storage write failed; disabling statistics only");
