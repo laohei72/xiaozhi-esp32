@@ -29,6 +29,7 @@ public:
         uint8_t folder;
         uint16_t track;
         uint64_t monotonic_ms;
+        bool stats_excluded = false;
     };
     using PlaybackObserver = std::function<void(const PlaybackEvent&)>;
     void SetPlaybackObserver(PlaybackObserver observer);
