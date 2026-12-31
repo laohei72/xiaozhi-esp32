@@ -195,8 +195,7 @@ void MusicPreferenceStatsManager::WorkerEntry(void* context) {
 }
 
 void MusicPreferenceStatsManager::WorkerLoop() {
-    // All filesystem work, including index loading and recovery, stays off playback tasks.
-    MusicIndexManager::Initialize();
+    // Statistics storage is handled only by this independent worker.
     if (!Load()) {
         accepting_events_.store(false);
         ESP_LOGW(kTag, "Statistics file is invalid or unreadable; statistics disabled without modifying it");
