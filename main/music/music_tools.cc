@@ -248,7 +248,7 @@ void RegisterMusicTools() {
     recommendation_kind.SetMaxLength(8);
     mcp_server.AddTool(
         "self.music.recommend",
-        "根据合并后的网络音乐和TF卡偏好排名播放三首歌。kind=favorite表示长期累计最喜欢的前三首；kind=recent表示最近30天常听的前三首。必须用本工具处理“播放我最喜欢的前三首”“最近常听的歌放三首”等请求。若网络曲库尚未加载，先调用 self.music.list 等待 status=ready；若网络曲库明确 unavailable，仍调用本工具使用可用的TF卡曲库。系统严格按综合排名排列，每首歌只使用当前曲库中实际存在的来源；某首歌在一个来源缺失就使用另一个来源，不做跨来源回退、重试或替代；两个来源都找不到的歌曲跳过。推荐播放正常计入偏好统计。返回的songs是实际选中的播放顺序；selected_count可能少于3。若返回错误，不要改用随机播放。",
+        "根据合并后的网络音乐和TF卡偏好排名播放歌曲。kind=favorite表示长期累计最喜欢的前三首；kind=recent表示最近30天常听的前三首；kind=time表示按设备当前本地时间所属时段，从最近30天最多100条有效播放记录中选出该时段播放次数最多的一首。必须用本工具处理“播放我最喜欢的前三首”“最近常听的歌放三首”以及“我要睡觉了，播放我这个时段常听的歌”等请求。kind=time没有当前时段的有效记录时明确返回无数据，不得随机替代。若网络曲库尚未加载，先调用 self.music.list 等待 status=ready；若网络曲库明确 unavailable，仍调用本工具使用可用的TF卡曲库。系统严格按综合排名排列，每首歌只使用当前曲库中实际存在的来源；某首歌在一个来源缺失就使用另一个来源，不做跨来源回退、重试或替代；两个来源都找不到的歌曲跳过。推荐播放正常计入偏好统计。favorite/recent返回最多三首，time只返回一首。若返回错误，不要改用随机播放。",
         PropertyList({recommendation_kind}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -292,7 +292,8 @@ void RegisterMusicTools() {
                 "把我最近常听的歌播放三首",
                 "我通常在什么时间听歌",
                 "我最喜欢早上还是晚上听歌",
-                "晚上我常听哪些歌"
+                "晚上我常听哪些歌",
+                "我要睡觉了，给我放睡觉时常听的歌"
             };
             for (const char* phrase : phrases) cJSON_AddItemToArray(examples, cJSON_CreateString(phrase));
             cJSON_AddItemToObject(root, "examples", examples);
