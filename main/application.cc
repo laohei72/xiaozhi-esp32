@@ -2764,6 +2764,7 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         return true;
     }
     if (action == "stop") {
+        const bool had_recommendation = music_recommendation_plan_active_;
         MusicMcpCancelRecommendations();
         const bool cancelled_pending = pending_music_play_.has_value();
         const bool had_plan = music_plan_active_;
@@ -2780,7 +2781,7 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         const auto state = music_player_.GetState();
         if (state == MusicPlayer::State::kIdle || state == MusicPlayer::State::kStopped ||
             state == MusicPlayer::State::kCompleted) {
-            if (!cancelled_pending && !had_plan) { error = "当前没有正在播放、暂停或等待播放的歌曲。"; return false; }
+            if (!cancelled_pending && !had_plan && !had_recommendation) { error = "当前没有正在播放、暂停或等待播放的歌曲。"; return false; }
             result = R"({"accepted":true,"action":"stop","message":"已取消整个播放计划。"})";
             return true;
         }
