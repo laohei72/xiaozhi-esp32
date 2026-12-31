@@ -233,8 +233,10 @@ void Application::Initialize() {
                 case DFPlayerController::PlaybackEventType::kStopped:
                     stats_event = MusicPreferenceStatsManager::LocalEvent::kStopped; break;
             }
-            music_preference_stats_manager_.OnLocalPlaybackEvent(
-                stats_event, event.folder, event.track, event.monotonic_ms);
+            if (!event.stats_excluded) {
+                music_preference_stats_manager_.OnLocalPlaybackEvent(
+                    stats_event, event.folder, event.track, event.monotonic_ms);
+            }
             if (event.type == DFPlayerController::PlaybackEventType::kCompleted ||
                 event.type == DFPlayerController::PlaybackEventType::kStopped) {
                 Schedule([this, event]() {
