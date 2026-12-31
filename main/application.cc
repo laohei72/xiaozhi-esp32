@@ -2636,7 +2636,6 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
     }
     if (action == "play") {
         MusicMcpCancelRecommendations();
-        DFPlayerController::GetInstance().Stop();
         if (music_test_songs_.empty()) {
             error = "曲库尚未加载，请先调用 self.music.list，等曲库读取完成后再播放。";
             return false;
@@ -2759,7 +2758,6 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
     }
     if (action == "stop") {
         MusicMcpCancelRecommendations();
-        DFPlayerController::GetInstance().Stop();
         const bool cancelled_pending = pending_music_play_.has_value();
         const bool had_plan = music_plan_active_;
         pending_music_play_.reset();
@@ -2791,7 +2789,7 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         result = R"({"accepted":true,"action":"stop","message":"已请求停止音乐并取消整个播放计划。"})";
         return true;
     }
-    error = "不支持的 action。当前支持 play、pause、resume、stop。";
+    error = "不支持的 action。当前支持 play、play_favorites、play_recent、pause、resume、stop。";
     return false;
 }
 
@@ -2981,8 +2979,6 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
             music_history_replaced_ = false;
         }
     }
-    DFPlayerController::GetInstance().Stop();
-
     music_recommendation_tracks_ = std::move(plan);
     music_recommendation_index_ = 0;
     music_recommendation_retries_ = 0;
@@ -3022,6 +3018,7 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
 
 void Application::MusicMcpCancelRecommendations() {
     const bool stop_network = music_recommendation_network_active_;
+    const bool stop_local = music_recommendation_local_active_;
     music_recommendation_plan_active_ = false;
     music_recommendation_stats_excluded_.store(false);
     music_recommendation_local_active_ = false;
@@ -3031,6 +3028,7 @@ void Application::MusicMcpCancelRecommendations() {
     music_recommendation_index_ = 0;
     music_recommendation_retries_ = 0;
     if (stop_network && music_player_.IsBusy()) music_player_.Stop();
+    if (stop_local) DFPlayerController::GetInstance().Stop();
 }
 
 void Application::StartPcmTtsTest(bool use_azure) {
