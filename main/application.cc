@@ -2929,6 +2929,7 @@ bool Application::MusicMcpTimeStats(std::string& result, std::string& error) con
         {"晚上 18:00-22:00"},
         {"夜间 22:00-次日6:00"}
     };
+    int valid_sample_count = 0;
     const cJSON* item = nullptr;
     cJSON_ArrayForEach(item, records) {
         const cJSON* title = cJSON_GetObjectItemCaseSensitive(item, "title");
@@ -2942,6 +2943,7 @@ bool Application::MusicMcpTimeStats(std::string& result, std::string& error) con
                          local_time.tm_hour >= 12 && local_time.tm_hour < 18 ? 2 :
                          local_time.tm_hour >= 18 && local_time.tm_hour < 22 ? 3 : 4;
         Slot& slot = slots[slot_index];
+        ++valid_sample_count;
         ++slot.count;
         auto found = std::find_if(slot.songs.begin(), slot.songs.end(),
             [title](const auto& entry) { return entry.first == title->valuestring; });
@@ -2983,9 +2985,11 @@ bool Application::MusicMcpTimeStats(std::string& result, std::string& error) con
         cJSON_AddItemToObject(entry, "top_songs", top_songs);
         cJSON_AddItemToArray(slot_array, entry);
     }
-    cJSON_AddNumberToObject(response.get(), "sample_size", cJSON_GetArraySize(records));
+    cJSON_AddNumberToObject(response.get(), "sample_size", valid_sample_count);
     cJSON_AddNumberToObject(response.get(), "period_days", 30);
-    cJSON_AddStringToObject(response.get(), "most_active_time_slot",
+    cJSON_AddStringToObject(response.get(), "sample_scope",
+                            "最近30天最多100条有效播放记录；仅代表当前样本，不代表全部历史或稳定习惯");
+    cJSON_AddStringToObject(response.get(), "most_recorded_time_slot",
                             most_active >= 0 ? slots[most_active].name : "unknown");
     cJSON_AddItemToObject(response.get(), "time_slots", slot_array);
     CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(response.get()));
