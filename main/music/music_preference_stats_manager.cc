@@ -28,7 +28,7 @@ constexpr size_t kMaxRecent = 1024;
 constexpr int64_t kMinTrustedUnix = 1735689600;
 constexpr int64_t kThirtyDaysSeconds = 30 * 24 * 60 * 60;
 constexpr uint64_t kValidPlaybackMs = 30 * 1000;
-constexpr UBaseType_t kQueueDepth = 16;
+constexpr UBaseType_t kQueueDepth = 4;
 
 bool ReadFile(const char* path, std::string& data, bool& not_found) {
     not_found = false;
@@ -114,7 +114,7 @@ bool MusicPreferenceStatsManager::Init() {
         return false;
     }
     if (xTaskCreate(&MusicPreferenceStatsManager::WorkerEntry, "music_pref_stats",
-                    4096, this, 2, &task_) != pdPASS) {
+                    3072, this, 2, &task_) != pdPASS) {
         task_ = nullptr;
         vQueueDelete(queue_);
         queue_ = nullptr;
