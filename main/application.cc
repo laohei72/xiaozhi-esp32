@@ -2989,7 +2989,7 @@ bool Application::MusicMcpTimeStats(std::string& result, std::string& error) con
     cJSON_AddNumberToObject(response.get(), "period_days", 30);
     cJSON_AddStringToObject(response.get(), "sample_scope",
                             "最近30天最多100条有效播放记录；仅代表当前样本，不代表全部历史或稳定习惯");
-    cJSON_AddStringToObject(response.get(), "most_recorded_time_slot",
+    cJSON_AddStringToObject(response.get(), "most_active_time_slot",
                             most_active >= 0 ? slots[most_active].name : "unknown");
     cJSON_AddItemToObject(response.get(), "time_slots", slot_array);
     CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(response.get()));
