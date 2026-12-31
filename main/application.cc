@@ -2572,6 +2572,14 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
             error = "无法创建播放请求响应。";
             return false;
         }
+        // An explicit single-song play request supersedes an unconfirmed recommendation.
+        // Otherwise TryStartPendingMusic() remains blocked by recommendation_awaiting_confirmation_.
+        if (recommendation_awaiting_confirmation_) {
+            recommendation_awaiting_confirmation_ = false;
+            recommendation_tracks_.clear();
+            recommendation_index_ = 0;
+            ESP_LOGI(TAG, "Explicit music play supersedes pending recommendation confirmation");
+        }
         music_plan_tracks_ = std::move(plan);
         music_plan_index_ = 0;
         music_plan_repeat_count_ = repeat_count;
