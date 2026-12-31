@@ -1988,6 +1988,12 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
             ++music_recommendation_retries_;
             ESP_LOGW(TAG, "Retrying recommendation network track %s (%d/2)",
                      finished_track.title.c_str(), music_recommendation_retries_);
+        } else if (music_recommendation_tracks_[music_recommendation_index_].has_tf_card &&
+                   !music_recommendation_tracks_[music_recommendation_index_].tf_card) {
+            music_recommendation_tracks_[music_recommendation_index_].tf_card = true;
+            music_recommendation_retries_ = 0;
+            ESP_LOGW(TAG, "Network playback failed for %s; falling back to TF-card music",
+                     finished_track.title.c_str());
         } else {
             AdvanceRecommendationTrack(true);
         }
@@ -2076,9 +2082,16 @@ void Application::TryStartRecommendationTrack() {
         if (!cJSON_IsString(status) || status->valuestring == nullptr ||
             std::strcmp(status->valuestring, "sent") != 0) {
             player.SetNextPlaybackStatsExcluded(false);
-            ESP_LOGW(TAG, "Skipping unavailable recommendation TF-card track %s: %s",
-                     item.title.c_str(), response.c_str());
-            AdvanceRecommendationTrack(true);
+            if (item.has_network && item.tf_card) {
+                music_recommendation_tracks_[music_recommendation_index_].tf_card = false;
+                ESP_LOGW(TAG, "TF-card source unavailable for %s; falling back to network music",
+                         item.title.c_str());
+                TryStartRecommendationTrack();
+            } else {
+                ESP_LOGW(TAG, "Skipping unavailable recommendation TF-card track %s: %s",
+                         item.title.c_str(), response.c_str());
+                AdvanceRecommendationTrack(true);
+            }
             return;
         }
         music_recommendation_local_active_ = true;
@@ -2121,8 +2134,15 @@ void Application::TryStartRecommendationTrack() {
             });
         });
     if (!started) {
-        ESP_LOGW(TAG, "Skipping unavailable recommendation network track %s", track.title.c_str());
-        AdvanceRecommendationTrack(true);
+        if (item.has_tf_card && !item.tf_card) {
+            music_recommendation_tracks_[music_recommendation_index_].tf_card = true;
+            ESP_LOGW(TAG, "Network source unavailable for %s; falling back to TF-card music",
+                     track.title.c_str());
+            TryStartRecommendationTrack();
+        } else {
+            ESP_LOGW(TAG, "Skipping unavailable recommendation network track %s", track.title.c_str());
+            AdvanceRecommendationTrack(true);
+        }
         return;
     }
     music_recommendation_network_active_ = true;
@@ -2971,37 +2991,35 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
                 }
             }
         }
-        auto add_local = [&]() {
-            if (!tf_available) return false;
+        const auto network_it = std::find_if(network_songs.begin(), network_songs.end(),
+            [&title](const MusicPlayer::Track& track) { return track.title == title; });
+        DFPlayerTrackRef local_ref{};
+        bool local_found = false;
+        if (tf_available) {
             for (const auto& ref : tf_tracks) {
                 std::string local_title;
                 if (MusicIndexManager::GetTrackName(ref.folder, ref.track, local_title) &&
                     local_title == title) {
-                    MusicRecommendationTrack item;
-                    item.tf_card = true;
-                    item.folder = ref.folder;
-                    item.track = ref.track;
-                    item.title = title;
-                    plan.push_back(std::move(item));
-                    return true;
+                    local_ref = ref;
+                    local_found = true;
+                    break;
                 }
             }
-            return false;
-        };
-        auto add_network = [&]() {
-            const auto network_it = std::find_if(network_songs.begin(), network_songs.end(),
-                [&title](const MusicPlayer::Track& track) { return track.title == title; });
-            if (network_it == network_songs.end()) return false;
-            MusicRecommendationTrack item;
-            item.title = title;
-            item.network_track = *network_it;
-            plan.push_back(std::move(item));
-            return true;
-        };
-        const bool added = source_known && prefer_tf
-            ? (add_local() || add_network())
-            : (add_network() || add_local());
-        (void)added;
+        }
+        const bool network_found = network_it != network_songs.end();
+        if (!network_found && !local_found) continue;
+
+        MusicRecommendationTrack item;
+        item.title = title;
+        item.has_network = network_found;
+        item.has_tf_card = local_found;
+        item.tf_card = source_known && prefer_tf ? local_found : !network_found;
+        if (network_found) item.network_track = *network_it;
+        if (local_found) {
+            item.folder = local_ref.folder;
+            item.track = local_ref.track;
+        }
+        plan.push_back(std::move(item));
     }
 
     if (plan.empty()) {
