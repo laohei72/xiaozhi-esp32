@@ -10,6 +10,7 @@
 #include <mutex>
 #include <deque>
 #include <memory>
+#include <atomic>
 #include <functional>
 #include <cstdint>
 #include <cstddef>
@@ -217,6 +218,7 @@ private:
     size_t music_recommendation_index_ = 0;
     int music_recommendation_retries_ = 0;
     bool music_recommendation_plan_active_ = false;
+    std::atomic<bool> music_recommendation_stats_excluded_{false};
     bool music_recommendation_local_active_ = false;
     bool music_recommendation_network_active_ = false;
     bool music_history_replaced_ = false;
