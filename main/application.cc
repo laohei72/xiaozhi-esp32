@@ -2776,6 +2776,7 @@ bool Application::MusicMcpRecommend(const std::string& kind, int count, const st
         recommendation_awaiting_confirmation_ = false;
         recommendation_tracks_.clear();
         recommendation_index_ = 0;
+        result = R"({"status":"cancelled"})";
         return true;
     }
     if (action == "confirm") {
@@ -2783,6 +2784,7 @@ bool Application::MusicMcpRecommend(const std::string& kind, int count, const st
             error = "没有等待确认的推荐歌单，请先重新查询推荐歌曲。";
             return false;
         }
+        const size_t confirmed_count = recommendation_tracks_.size();
         recommendation_awaiting_confirmation_ = false;
         recommendation_pending_ = true;
         const auto device_state = GetDeviceState();
@@ -2792,7 +2794,7 @@ bool Application::MusicMcpRecommend(const std::string& kind, int count, const st
         cJSON* response = cJSON_CreateObject();
         if (response == nullptr) { error = "无法创建推荐播放确认结果。"; return false; }
         cJSON_AddStringToObject(response, "status", "confirmed");
-        cJSON_AddNumberToObject(response, "selected_count", static_cast<double>(recommendation_tracks_.size()));
+        cJSON_AddNumberToObject(response, "selected_count", static_cast<double>(confirmed_count));
         CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(response));
         cJSON_Delete(response);
         if (!encoded) { error = "无法编码推荐播放确认结果。"; return false; }
@@ -2965,11 +2967,6 @@ bool Application::MusicMcpRecommend(const std::string& kind, int count, const st
         selected.push_back(std::move(item));
     }
 
-    if (selected.empty()) {
-        recommendation_tracks_.clear();
-        recommendation_index_ = 0;
-        recommendation_awaiting_confirmation_ = false;
-    }
     CJsonUniquePtr local_status(cJSON_Parse(DFPlayerController::GetInstance().Status().c_str()));
     const cJSON* local_state = local_status
         ? cJSON_GetObjectItemCaseSensitive(local_status.get(), "player_reported_state") : nullptr;
@@ -2982,7 +2979,11 @@ bool Application::MusicMcpRecommend(const std::string& kind, int count, const st
         return false;
     }
 
-    if (!selected.empty()) {
+    if (selected.empty()) {
+        recommendation_tracks_.clear();
+        recommendation_index_ = 0;
+        recommendation_awaiting_confirmation_ = false;
+    } else {
         recommendation_tracks_ = std::move(selected);
         recommendation_index_ = 0;
         recommendation_pending_ = false;
@@ -3019,7 +3020,7 @@ bool Application::MusicMcpRecommend(const std::string& kind, int count, const st
     cJSON_AddBoolToObject(response.get(), "awaiting_confirmation", recommendation_awaiting_confirmation_);
     cJSON_AddBoolToObject(response.get(), "queued", recommendation_pending_);
     cJSON_AddNumberToObject(response.get(), "requested_count", count);
-    cJSON_AddStringToObject(response.get(), "message", selected.empty()
+    cJSON_AddStringToObject(response.get(), "message", recommendation_tracks_.empty()
         ? "没有找到可播放的匹配歌曲。"
         : "已选出歌曲，尚未播放；必须先向用户报出全部歌名并等待明确许可。");
     cJSON_AddItemToObject(response.get(), "songs", songs);
