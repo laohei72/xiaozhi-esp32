@@ -151,6 +151,8 @@ public:
     bool MusicMcpHistory(int limit, std::string& result, std::string& error) const;
     bool MusicMcpPreferences(const std::string& view, const std::string& period,
                              int limit, std::string& result, std::string& error) const;
+    bool MusicMcpRecommend(const std::string& kind, std::string& result, std::string& error);
+    bool MusicMcpTimeStats(std::string& result, std::string& error) const;
     AudioService& GetAudioService() { return audio_service_; }
     // Reminder tasks (main/reminder/reminder_manager.*). Thread-safe, so the MCP tools call it
     // from wherever they run; the utterances are started by the main task only.
@@ -185,6 +187,17 @@ private:
     MusicPreferenceStatsManager music_preference_stats_manager_;
     MusicLibraryClient music_library_client_;
     std::vector<MusicPlayer::Track> music_test_songs_;
+    struct RecommendedTrack {
+        bool local = false;
+        MusicPlayer::Track network_track;
+        uint8_t folder = 0;
+        uint8_t track = 0;
+        std::string title;
+    };
+    std::vector<RecommendedTrack> recommendation_tracks_;
+    size_t recommendation_index_ = 0;
+    bool recommendation_pending_ = false;
+    bool recommendation_active_ = false;
     // Keep the latest successful song snapshot available across MCP list calls.
     // Do not force every new music request through another asynchronous loading cycle.
     bool music_library_list_ready_for_mcp_ = false;
@@ -303,6 +316,8 @@ private:
     void HandleReminderTick();
     // Starts a queued user-selected track only when idle and all higher-priority audio work is clear.
     void TryStartPendingMusic();
+    void TryStartPendingRecommendation();
+    void HandleRecommendedLocalEvent(int event_type, uint8_t folder, uint16_t track);
     void TryStartPendingMusicAlarm();
     void AdvanceMusicPlanAfterCurrentTrack(bool skipped);
     void HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result,
