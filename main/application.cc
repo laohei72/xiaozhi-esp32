@@ -3013,8 +3013,10 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
         return false;
     }
 
+    const bool recommendation_local_was_active = music_recommendation_local_active_;
     MusicMcpCancelRecommendations();
-    if (!tf_music_alarm_active_) DFPlayerController::GetInstance().Stop();
+    if (!tf_music_alarm_active_ && !recommendation_local_was_active)
+        DFPlayerController::GetInstance().Stop();
     music_plan_active_ = false;
     music_plan_tracks_.clear();
     music_plan_index_ = 0;
