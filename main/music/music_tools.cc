@@ -69,6 +69,47 @@ void RegisterMusicTools() {
     auto& mcp_server = McpServer::GetInstance();
     auto& app = Application::GetInstance();
 
+    mcp_server.AddTool(
+        "self.music.help",
+        "当用户询问“我该怎样查音乐的各种记录”“音乐记录怎么查”“有哪些听歌统计”时，调用本工具。返回简短中文说明：说“查播放记录”查看最近网络歌曲播放历史；说“我最常听哪些歌”查看长期累计排名；说“最近我常听什么歌”查看最近30天排名；说“查我的听歌统计”查看整体偏好统计；说“把我最喜欢的前三首歌曲放一下”按长期排名播放前三首；说“把我最近常听的三首歌放一下”按最近30天排名播放三首。不要把查询历史和偏好统计混为一谈。",
+        PropertyList(),
+        [](const PropertyList&) -> ToolResult {
+            CJsonUniquePtr root(cJSON_CreateObject());
+            cJSON* commands = cJSON_CreateArray();
+            if (!root || commands == nullptr) {
+                if (commands != nullptr) cJSON_Delete(commands);
+                return std::unexpected("无法创建音乐查询帮助。");
+            }
+            const char* phrases[] = {
+                "查播放记录",
+                "我最常听哪些歌",
+                "最近我常听什么歌",
+                "查我的听歌统计",
+                "把我最喜欢的前三首歌曲放一下",
+                "把我最近常听的三首歌放一下"
+            };
+            const char* meanings[] = {
+                "查看最近网络歌曲播放历史",
+                "查看长期累计播放排名",
+                "查看最近30天播放排名",
+                "查看整体音乐偏好统计",
+                "按长期累计排名播放前三首，网络曲库和TF卡混合播放",
+                "按最近30天排名播放三首，网络曲库和TF卡混合播放"
+            };
+            for (size_t i = 0; i < sizeof(phrases) / sizeof(phrases[0]); ++i) {
+                cJSON* item = cJSON_CreateObject();
+                if (item == nullptr) {
+                    cJSON_Delete(commands);
+                    return std::unexpected("无法创建音乐查询帮助项。");
+                }
+                cJSON_AddStringToObject(item, "say", phrases[i]);
+                cJSON_AddStringToObject(item, "meaning", meanings[i]);
+                cJSON_AddItemToArray(commands, item);
+            }
+            cJSON_AddItemToObject(root.get(), "commands", commands);
+            return root.release();
+        });
+
     static Property query("query", kPropertyTypeString, std::string());
     query.SetMaxLength(128);
     static Property offset("offset", kPropertyTypeInteger, 0, 0, 100000);
@@ -128,7 +169,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.control",
-        "Control music playback from the home music server. Supported actions are play, pause, resume, and stop. For every named-song request, call self.music.list with query set to the requested title and use only exact song_id values returned by that query. Never guess IDs or silently substitute another song. For play, provide either song_id for one song or song_ids as an ordered comma-separated list of up to 20 exact IDs; do not provide both. repeat_count is the number of complete list rounds (1-99, default 1). For example, three songs A,B,C with repeat_count=2 play A,B,C,A,B,C. A single song with repeat_count=3 plays it three times. Set loop=true only when the user explicitly asks for continuous looping; loop=true requires repeat_count=1. A new play plan replaces the previous plan, including a currently playing or paused plan. Pause and resume preserve the current track position and remaining plan. Stop cancels the entire plan. Music shares the speaker with Xiaozhi and reminders; firmware arbitrates audio ownership. A plan starts only after the current voice conversation and higher-priority reminder/audio work have finished. After accepting a play request, give at most one short confirmation and do not continue the conversation. The firmware closes the current voice session after that confirmation and starts playback after reaching Idle. For a generic request, choose one song from the returned list. The plan holds up to 20 ordered songs; finite repeat is limited to 99 rounds. Do not simulate looping by repeatedly calling this tool. Each track gets one initial start attempt plus at most two retries. If all three attempts fail, the firmware records the track as skipped and automatically continues with the next track; one failed track must never abort or pause the whole playlist. Status reports current_track_retries and skipped_tracks. A successful result means the plan was accepted, not that playback has completed. Do not repeatedly call the tool for the same accepted request. This tool controls network/server music only; never use it for the DFPlayer Mini TF-card player. For TF-card playback through the ESP32's external DFPlayer Mini hardware and its dedicated speaker, use self.music.local_control.",
+        "Control music playback. Supported actions are play, play_favorites, play_recent, pause, resume, and stop. Use play_favorites when the user says “把我最喜欢的前三首歌曲放一下”; it plays up to three songs ranked by long-term cumulative preference. Use play_recent when the user says “把我最近常听的三首歌放一下”; it plays up to three songs ranked by the last 30 days. Both recommendation actions combine the network music library and TF-card library, preserve the merged ranking order, skip tracks unavailable from one source, and continue with available tracks from the other source. If one entire source is unavailable, briefly state that it was skipped; do not cancel playback from the other source. Recommendation playback is excluded from preference statistics. For ordinary play, pause, resume, and stop actions, continue using the existing network playback behavior. For every named-song request, call self.music.list with query set to the requested title and use only exact song_id values returned by that query. Never guess IDs or silently substitute another song. For play, provide either song_id for one song or song_ids as an ordered comma-separated list of up to 20 exact IDs; do not provide both. repeat_count is the number of complete list rounds (1-99, default 1). For example, three songs A,B,C with repeat_count=2 play A,B,C,A,B,C. A single song with repeat_count=3 plays it three times. Set loop=true only when the user explicitly asks for continuous looping; loop=true requires repeat_count=1. A new play plan replaces the previous plan, including a currently playing or paused plan. Pause and resume preserve the current track position and remaining plan. Stop cancels the entire plan. Music shares the speaker with Xiaozhi and reminders; firmware arbitrates audio ownership. A plan starts only after the current voice conversation and higher-priority reminder/audio work have finished. After accepting a play request, give at most one short confirmation and do not continue the conversation. The firmware closes the current voice session after that confirmation and starts playback after reaching Idle. For a generic request, choose one song from the returned list. The plan holds up to 20 ordered songs; finite repeat is limited to 99 rounds. Do not simulate looping by repeatedly calling this tool. Each track gets one initial start attempt plus at most two retries. If all three attempts fail, the firmware records the track as skipped and automatically continues with the next track; one failed track must never abort or pause the whole playlist. Status reports current_track_retries and skipped_tracks. A successful result means the plan was accepted, not that playback has completed. Do not repeatedly call the tool for the same accepted request. This tool controls network/server music only; never use it for the DFPlayer Mini TF-card player. For TF-card playback through the ESP32's external DFPlayer Mini hardware and its dedicated speaker, use self.music.local_control.",
         PropertyList({action, song_id, song_ids, repeat_count, loop}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -156,7 +197,7 @@ void RegisterMusicTools() {
     static Property history_limit("limit", kPropertyTypeInteger, 20, 1, 100);
     mcp_server.AddTool(
         "self.music.history",
-        "Read recent network/server music playback history, newest first. Returns up to 100 records with song title, start/end Unix timestamps, actual played duration in milliseconds, result, and counts of reminder interruptions, voice-conversation interruptions, and manual pauses. Pause/resume, wake-word conversations, and reminder interruptions remain one logical record; paused time is excluded. Use this tool when the user asks what network songs were played or requests network playback history. This is historical data, not the current playback state; use self.music.status for current network music state.",
+        "Read recent network/server music playback history, newest first. Returns up to 100 records with song title, start/end Unix timestamps, actual played duration in milliseconds, result, and counts of reminder interruptions, voice-conversation interruptions, and manual pauses. Use this tool when the user says “查播放记录” or asks which network songs were played. This is playback history, not preference ranking or current playback state.",
         PropertyList({history_limit}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -173,7 +214,7 @@ void RegisterMusicTools() {
     static Property preference_limit("limit", kPropertyTypeInteger, 10, 1, 100);
     mcp_server.AddTool(
         "self.music.preferences",
-        "查询网络音乐和TF卡合并后的歌曲偏好统计。view=top返回排名，period=all按长期累计次数排名，period=30d按最近30天排名；view=recent返回最近30天播放记录（新到旧），包含播放来源和实际计时。仅统计用户主动播放；提醒自动播放及其续播不参与。歌曲标题完全相同的网络版和TF卡版合并统计。统计数据不可用时只影响本工具，不影响播放。",
+        "查询网络音乐和TF卡合并后的歌曲偏好统计。用户说“我最常听哪些歌”时使用view=top、period=all；说“最近我常听什么歌”时使用view=top、period=30d；说“查我的听歌统计”时查询整体累计排名。view=recent返回最近30天播放记录（新到旧），包含播放来源和实际计时。歌曲标题完全相同才合并统计。提醒自动播放不参与偏好统计。统计数据不可用时只影响本工具，不影响播放。",
         PropertyList({preference_view, preference_period, preference_limit}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -219,6 +260,11 @@ void RegisterMusicTools() {
         PropertyList({local_action, local_value, local_folder, local_tracks, local_playlist, local_random_count, local_repeat_count}),
         [](const PropertyList& properties) -> ToolResult {
             const std::string action = properties["action"].value<std::string>();
+            if (action == "play" || action == "play_folder" ||
+                action == "play_folder_sequence" || action == "play_sequence" ||
+                action == "play_random" || action == "stop") {
+                app.MusicMcpCancelRecommendations();
+            }
             const int value = properties["value"].value<int>();
             const int folder = properties["folder"].value<int>();
             const std::string tracks_text = properties["tracks"].value<std::string>();
