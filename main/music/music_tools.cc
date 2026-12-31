@@ -144,7 +144,7 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.status",
-        "查询统一音乐播放状态。用户问“现在在放什么”“刚才放的是什么”“音乐播放状态”等一般问题时必须调用本工具；本工具同时读取网络播放器和DFPlayer TF卡播放器，并提供最近一条有效偏好播放记录。优先报告当前可识别的活动播放器及歌曲；若当前没有播放，再报告最近播放记录及其来源。TF卡状态是后台缓存快照，模块报告播放不等于已确认有声音；若状态未确认必须如实说明。网络播放器的resume_offset_bytes是音频队列排空后确认的字节位置，不是实时计时器。网络播放计划字段仍保留：plan_active、playlist_size、current_track_index、completed_rounds、repeat_count和loop。需要查看详细网络历史时使用self.music.history。",
+        "查询统一音乐播放状态。用户问“现在在放什么”“音乐播放状态”等问题时必须调用本工具；本工具同时读取网络播放器和DFPlayer TF卡播放器。只报告当前可识别的活动播放器及歌曲；若没有检测到活动播放，明确说明当前没有检测到正在播放，不得根据偏好统计或旧曲目字段猜测刚才播放了什么。TF卡状态是后台缓存快照，模块报告播放不等于已确认有声音；若状态未确认必须如实说明。用户问最近听过什么时，另行调用self.music.preferences的view=recent，并明确那是有效播放统计记录，不代表声学检测。网络播放器的resume_offset_bytes是音频队列排空后确认的字节位置，不是实时计时器。网络播放计划字段仍保留：plan_active、playlist_size、current_track_index、completed_rounds、repeat_count和loop。需要查看详细网络历史时使用self.music.history。",
         PropertyList(),
         [&app](const PropertyList&) -> ToolResult {
             std::string network_json;
@@ -170,11 +170,12 @@ void RegisterMusicTools() {
                 MusicIndexManager::GetTrackName(static_cast<uint8_t>(local_folder->valueint),
                                                 static_cast<uint16_t>(local_track->valueint),
                                                 local_title);
-            const bool local_reported_active = cJSON_IsNumber(local_state) &&
-                (local_state->valueint == 1 || local_state->valueint == 2);
+            const bool local_reported_active = cJSON_IsString(local_state) &&
+                (std::string(local_state->valuestring) == "playing" ||
+                 std::string(local_state->valuestring) == "paused");
             const bool local_sequence_active = cJSON_IsString(local_sequence) &&
-                (std::string(local_sequence->valuestring) == "active" ||
-                 std::string(local_sequence->valuestring) == "starting");
+                (std::string(local_sequence->valuestring) == "ACTIVE" ||
+                 std::string(local_sequence->valuestring) == "STARTING");
             const bool local_active = local_identity_valid && local_reported_active &&
                 cJSON_IsTrue(local_target_valid);
 
@@ -182,22 +183,6 @@ void RegisterMusicTools() {
             cJSON_AddBoolToObject(root.get(), "local_song_identity_valid", local_identity_valid);
             if (local_identity_valid) {
                 cJSON_AddStringToObject(root.get(), "local_title", local_title.c_str());
-            }
-
-            std::string recent_json;
-            std::string recent_error;
-            if (app.MusicMcpPreferences("recent", "30d", 1, recent_json, recent_error)) {
-                CJsonUniquePtr recent(cJSON_Parse(recent_json.c_str()));
-                const cJSON* records = recent ? cJSON_GetObjectItemCaseSensitive(recent.get(), "records") : nullptr;
-                const cJSON* latest = cJSON_IsArray(records) ? cJSON_GetArrayItem(records, 0) : nullptr;
-                if (latest != nullptr) {
-                    const cJSON* title = cJSON_GetObjectItemCaseSensitive(latest, "title");
-                    const cJSON* source = cJSON_GetObjectItemCaseSensitive(latest, "source");
-                    const cJSON* played_at = cJSON_GetObjectItemCaseSensitive(latest, "played_at");
-                    if (cJSON_IsString(title)) cJSON_AddStringToObject(root.get(), "recent_title", title->valuestring);
-                    if (cJSON_IsString(source)) cJSON_AddStringToObject(root.get(), "recent_source", source->valuestring);
-                    if (cJSON_IsNumber(played_at)) cJSON_AddNumberToObject(root.get(), "recent_played_at", played_at->valuedouble);
-                }
             }
 
             const cJSON* network_busy = cJSON_GetObjectItemCaseSensitive(root.get(), "busy");
