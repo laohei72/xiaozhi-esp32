@@ -1009,6 +1009,10 @@ void Application::InitializeProtocol() {
             auto display = Board::GetInstance().GetDisplay();
             display->SetChatMessage("system", "");
             SetDeviceState(kDeviceStateIdle);
+            // The assistant confirmation owns the voice channel. Once it closes and the
+            // device is idle, explicitly hand off any music request queued by an MCP tool.
+            TryStartPendingRecommendation();
+            TryStartPendingMusic();
         });
     });
 
