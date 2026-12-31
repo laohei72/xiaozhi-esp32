@@ -578,12 +578,12 @@ bool Start() {
     upload_options.handler = UploadOptionsHandler;
 
     if (httpd_register_uri_handler(g_server, &page) != ESP_OK ||
-        httpd_register_uri_handler(server, &firmware_info) != ESP_OK ||
-        httpd_register_uri_handler(server, &upload) != ESP_OK ||
-        httpd_register_uri_handler(server, &upload_options) != ESP_OK) {
+        httpd_register_uri_handler(g_server, &firmware_info) != ESP_OK ||
+        httpd_register_uri_handler(g_server, &upload) != ESP_OK ||
+        httpd_register_uri_handler(g_server, &upload_options) != ESP_OK) {
         ESP_LOGE(kTag, "Failed to register local firmware OTA routes");
         httpd_stop(g_server);
-        server = nullptr;
+        g_server = nullptr;
         return false;
     }
 

@@ -185,10 +185,10 @@ bool Start() {
     upload.user_ctx = nullptr;
 
     if (httpd_register_uri_handler(g_server, &page) != ESP_OK ||
-        httpd_register_uri_handler(server, &upload) != ESP_OK) {
+        httpd_register_uri_handler(g_server, &upload) != ESP_OK) {
         ESP_LOGE(kTag, "Failed to register local song index HTTP routes");
         httpd_stop(g_server);
-        server = nullptr;
+        g_server = nullptr;
         return false;
     }
 
