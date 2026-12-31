@@ -190,7 +190,7 @@ void RegisterMusicTools() {
     recommendation_kind.SetMaxLength(8);
     mcp_server.AddTool(
         "self.music.recommend",
-        "根据合并后的网络音乐和TF卡偏好排名播放三首歌。kind=favorite表示长期累计最喜欢的前三首；kind=recent表示最近30天常听的前三首。必须用本工具处理“播放我最喜欢的前三首”“最近常听的歌放三首”等请求。系统严格按综合排名排列，每首歌只使用当前曲库中实际存在的来源；某首歌在一个来源缺失就使用另一个来源，不做跨来源回退、重试或替代；两个来源都找不到的歌曲跳过。推荐播放正常计入偏好统计。返回的songs是实际选中的播放顺序；selected_count可能少于3。若返回错误，不要改用随机播放。",
+        "根据合并后的网络音乐和TF卡偏好排名播放三首歌。kind=favorite表示长期累计最喜欢的前三首；kind=recent表示最近30天常听的前三首。必须用本工具处理“播放我最喜欢的前三首”“最近常听的歌放三首”等请求。若网络曲库尚未加载，先调用 self.music.list 等待 status=ready；若网络曲库明确 unavailable，仍调用本工具使用可用的TF卡曲库。系统严格按综合排名排列，每首歌只使用当前曲库中实际存在的来源；某首歌在一个来源缺失就使用另一个来源，不做跨来源回退、重试或替代；两个来源都找不到的歌曲跳过。推荐播放正常计入偏好统计。返回的songs是实际选中的播放顺序；selected_count可能少于3。若返回错误，不要改用随机播放。",
         PropertyList({recommendation_kind}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -225,7 +225,6 @@ void RegisterMusicTools() {
             }
             const char* phrases[] = {
                 "查播放记录",
-                "我一共听过多少首歌",
                 "我最常听哪些歌",
                 "最近我常听什么歌",
                 "播放我最喜欢的前三首",
@@ -237,7 +236,7 @@ void RegisterMusicTools() {
             for (const char* phrase : phrases) cJSON_AddItemToArray(examples, cJSON_CreateString(phrase));
             cJSON_AddItemToObject(root, "examples", examples);
             cJSON_AddStringToObject(root, "note",
-                "偏好统计合并网络曲库和TF卡中标题完全相同的歌曲；推荐播放计入统计，提醒自动播放不计入。");
+                "偏好统计合并网络曲库和TF卡中标题完全相同的歌曲；最近播放记录可用 self.music.preferences 的 view=recent 查询；推荐播放计入统计，提醒自动播放不计入。");
             return root;
         });
 
