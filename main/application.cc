@@ -3047,8 +3047,8 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
     music_plan_tracks_.clear();
     music_plan_index_ = 0;
     pending_music_play_.reset();
-    if (!reminder_owns_audio &&
-        (music_player_.IsBusy() || music_player_.GetState() == MusicPlayer::State::kPaused)) {
+    if (music_player_.GetState() == MusicPlayer::State::kPaused ||
+        (!reminder_owns_audio && music_player_.IsBusy())) {
         const bool old_session_busy = music_player_.IsBusy();
         music_history_replaced_ = old_session_busy;
         music_player_.Stop();
