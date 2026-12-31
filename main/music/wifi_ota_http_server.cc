@@ -1,5 +1,8 @@
 #include "wifi_ota_http_server.h"
 #include "build_metadata.h"
+#include "device_management_http_service.h"
+
+#include <mutex>
 
 #include <algorithm>
 #include <array>
@@ -25,6 +28,8 @@ namespace WifiOtaHttpServer {
 namespace {
 
 constexpr char kTag[] = "WifiOtaHttp";
+httpd_handle_t g_server = nullptr;
+std::mutex g_server_mutex;
 constexpr size_t kChunkBytes = 4096;
 constexpr size_t kAppDescriptionOffset =
     sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
@@ -149,6 +154,7 @@ void FormatSha256(const uint8_t* digest, size_t length, char output[65]) {
 }
 
 esp_err_t FirmwareInfoHandler(httpd_req_t* request) {
+    DeviceManagementHttpService::NotifyActivity();
     const esp_partition_t* running_partition = esp_ota_get_running_partition();
     esp_app_desc_t app_description{};
     const bool app_valid = running_partition != nullptr &&
@@ -327,6 +333,7 @@ void AddPageCorsHeaders(httpd_req_t* request, const char* origin) {
 }
 
 esp_err_t UploadOptionsHandler(httpd_req_t* request) {
+    DeviceManagementHttpService::NotifyActivity();
     char origin[128] = {};
     if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof(origin)) == ESP_OK) {
         AddPageCorsHeaders(request, origin);
@@ -358,12 +365,14 @@ esp_err_t SendJson(httpd_req_t* request, const char* status_code,
 }
 
 esp_err_t UploadPageHandler(httpd_req_t* request) {
+    DeviceManagementHttpService::NotifyActivity();
     httpd_resp_set_type(request, "text/html; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     return httpd_resp_send(request, kUploadPage, HTTPD_RESP_USE_STRLEN);
 }
 
 esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
+    DeviceManagementHttpService::NotifyActivity();
     char origin[128] = {};
     if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof(origin)) == ESP_OK) {
         AddPageCorsHeaders(request, origin);
@@ -438,6 +447,7 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
     written = header.size();
 
     while (written < image_size) {
+        DeviceManagementHttpService::NotifyActivity();
         const size_t wanted = std::min(buffer->size(), image_size - written);
         const int received = httpd_req_recv(request, reinterpret_cast<char*>(buffer->data()), wanted);
         if (received <= 0) {
@@ -525,8 +535,8 @@ esp_err_t FirmwareUploadHandler(httpd_req_t* request) {
 }  // namespace
 
 bool Start() {
-    static httpd_handle_t server = nullptr;
-    if (server != nullptr) {
+    std::lock_guard<std::mutex> lock(g_server_mutex);
+    if (g_server != nullptr) {
         return true;
     }
 
@@ -539,11 +549,11 @@ bool Start() {
     config.recv_wait_timeout = 60;
     config.send_wait_timeout = 10;
 
-    const esp_err_t start_error = httpd_start(&server, &config);
+    const esp_err_t start_error = httpd_start(&g_server, &config);
     if (start_error != ESP_OK) {
         ESP_LOGE(kTag, "Failed to start local firmware OTA server: %s",
                  esp_err_to_name(start_error));
-        server = nullptr;
+        g_server = nullptr;
         return false;
     }
 
@@ -567,12 +577,12 @@ bool Start() {
     upload_options.method = HTTP_OPTIONS;
     upload_options.handler = UploadOptionsHandler;
 
-    if (httpd_register_uri_handler(server, &page) != ESP_OK ||
+    if (httpd_register_uri_handler(g_server, &page) != ESP_OK ||
         httpd_register_uri_handler(server, &firmware_info) != ESP_OK ||
         httpd_register_uri_handler(server, &upload) != ESP_OK ||
         httpd_register_uri_handler(server, &upload_options) != ESP_OK) {
         ESP_LOGE(kTag, "Failed to register local firmware OTA routes");
-        httpd_stop(server);
+        httpd_stop(g_server);
         server = nullptr;
         return false;
     }
@@ -580,6 +590,20 @@ bool Start() {
     ESP_LOGI(kTag, "Local Wi-Fi firmware OTA page listening on HTTP port %u",
              static_cast<unsigned>(config.server_port));
     return true;
+}
+
+void Stop() {
+    std::lock_guard<std::mutex> lock(g_server_mutex);
+    if (g_server != nullptr) {
+        httpd_handle_t server = g_server;
+        g_server = nullptr;
+        const esp_err_t error = httpd_stop(server);
+        if (error != ESP_OK) {
+            ESP_LOGW(kTag, "Failed to stop local firmware OTA server: %s", esp_err_to_name(error));
+        } else {
+            ESP_LOGI(kTag, "Local firmware OTA server stopped");
+        }
+    }
 }
 
 }  // namespace WifiOtaHttpServer

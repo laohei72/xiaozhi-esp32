@@ -13,6 +13,7 @@
 #include "music/music_index_http_server.h"
 #include "music/music_index_manager.h"
 #include "music/wifi_ota_http_server.h"
+#include "music/device_management_http_service.h"
 #include "wifi_log_server.h"
 #include "music/dfplayer_controller.h"
 #include "water/water_tools.h"
@@ -379,6 +380,25 @@ void Application::Initialize() {
             cJSON_AddNumberToObject(result, "maximum_runtime_seconds", 1800);
             return result;
         });
+    mcp_server.AddTool(
+        "self.device_management.start",
+        "按用户明确要求临时开启小智设备管理网页服务。用户说“打开设备管理页面”“我要导入TF卡歌曲索引”或“我要升级固件”等意图时调用。服务同时开启 TCP 8080 歌曲索引管理页和 TCP 8081 固件升级页；页面被访问或上传时续期，连续 10 分钟没有 HTTP 活动自动关闭。Wi-Fi 断开时立即停止；设备联网后不会自动开启。返回端口：8080 的 /music-index，8081 的 /。",
+        PropertyList(),
+        [](const PropertyList&) -> ToolResult {
+            if (!DeviceManagementHttpService::Start()) {
+                return std::unexpected("设备管理网页服务启动失败，请确认设备 Wi-Fi 已连接并检查串口日志。");
+            }
+            cJSON* result = cJSON_CreateObject();
+            if (result == nullptr) return std::unexpected("无法创建设备管理服务状态结果。");
+            cJSON_AddStringToObject(result, "status", "running");
+            cJSON_AddNumberToObject(result, "music_index_port", 8080);
+            cJSON_AddStringToObject(result, "music_index_path", "/music-index");
+            cJSON_AddNumberToObject(result, "firmware_ota_port", 8081);
+            cJSON_AddStringToObject(result, "firmware_ota_path", "/");
+            cJSON_AddNumberToObject(result, "idle_timeout_seconds", 600);
+            return result;
+        });
+
     // Registration is complete here, so this is the only place the whole inventory exists.
     // It is logged because a server that accepts a bounded number of tools drops the rest
     // quietly: the only sign on this device was an alert at boot and a sad face, which is
@@ -413,24 +433,7 @@ void Application::Initialize() {
                 display->ShowNotification(msg.c_str(), 30000);
                 // The TCP log mirror is intentionally started only by an explicit voice/MCP request.
 
-                // Start the local upload server only after the network stack is ready.
-                // Starting esp_http_server before lwIP initialization causes an Invalid mbox
-                // assertion while creating its listening socket.
-                static bool song_index_server_started = false;
-                if (!song_index_server_started) {
-                    song_index_server_started = MusicIndexHttpServer::Start();
-                    if (!song_index_server_started) {
-                        ESP_LOGW(TAG, "TF-card song index upload server did not start; will retry on next connection");
-                    }
-
-                static bool wifi_ota_server_started = false;
-                if (!wifi_ota_server_started) {
-                    wifi_ota_server_started = WifiOtaHttpServer::Start();
-                    if (!wifi_ota_server_started) {
-                        ESP_LOGW(TAG, "Local Wi-Fi firmware OTA server did not start; will retry on next connection");
-                    }
-                }
-                }
+                // Device-management HTTP services are started only on explicit voice request.
                 xEventGroupSetBits(event_group_, MAIN_EVENT_NETWORK_CONNECTED);
                 break;
             }
@@ -614,6 +617,7 @@ void Application::Run() {
         }
 
         if (bits & MAIN_EVENT_CLOCK_TICK) {
+            DeviceManagementHttpService::CheckIdle();
             clock_ticks_++;
             auto display = Board::GetInstance().GetDisplay();
             display->UpdateStatusBar();
@@ -692,6 +696,10 @@ void Application::HandleNetworkDisconnectedEvent() {
         protocol_->CloseAudioChannel();
     }
 
+    // Release optional network workers as soon as Wi-Fi disconnects.
+    DeviceManagementHttpService::Stop();
+    water_purifier_client_.Stop();
+
     // Update the status bar immediately to show the network state
     auto display = Board::GetInstance().GetDisplay();
     display->UpdateStatusBar(true);
@@ -703,10 +711,7 @@ void Application::HandleActivationDoneEvent() {
     SystemInfo::PrintHeapStats();
     SetDeviceState(kDeviceStateIdle);
 
-    // The purifier is optional. Start its background connection only after core startup
-    // and cloud activation have completed, so an unavailable purifier cannot compete
-    // with the initial activation path.
-    water_purifier_client_.Start();
+    // The purifier WebSocket starts only when a voice tool requests live status/control.
 
     // Warm the optional music library only after cloud activation has completed. This avoids
     // competing with the first activation connection while ensuring the first user music request

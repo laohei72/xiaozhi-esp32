@@ -9,11 +9,16 @@
 #include <esp_log.h>
 
 #include "music_index_manager.h"
+#include "device_management_http_service.h"
+
+#include <mutex>
 
 namespace MusicIndexHttpServer {
 namespace {
 
 constexpr char kTag[] = "MusicIndexHttp";
+httpd_handle_t g_server = nullptr;
+std::mutex g_server_mutex;
 constexpr size_t kMaxUploadBytes = 128 * 1024;
 constexpr size_t kReceiveChunkBytes = 1024;
 
@@ -96,12 +101,14 @@ esp_err_t SendJson(httpd_req_t* request, int status_code, const char* status,
 }
 
 esp_err_t IndexPageHandler(httpd_req_t* request) {
+    DeviceManagementHttpService::NotifyActivity();
     httpd_resp_set_type(request, "text/html; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     return httpd_resp_send(request, kUploadPage, HTTPD_RESP_USE_STRLEN);
 }
 
 esp_err_t UploadHandler(httpd_req_t* request) {
+    DeviceManagementHttpService::NotifyActivity();
     if (request->content_len == 0 || request->content_len > kMaxUploadBytes) {
         return SendJson(request, request->content_len > kMaxUploadBytes ? 413 : 400,
                         "error", "文件为空或超过128 KB限制");
@@ -147,8 +154,8 @@ esp_err_t UploadHandler(httpd_req_t* request) {
 }  // namespace
 
 bool Start() {
-    static httpd_handle_t server = nullptr;
-    if (server != nullptr) return true;
+    std::lock_guard<std::mutex> lock(g_server_mutex);
+    if (g_server != nullptr) return true;
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 8080;
@@ -157,11 +164,11 @@ bool Start() {
     config.recv_wait_timeout = 20;
     config.send_wait_timeout = 10;
 
-    const esp_err_t start_error = httpd_start(&server, &config);
+    const esp_err_t start_error = httpd_start(&g_server, &config);
     if (start_error != ESP_OK) {
         ESP_LOGE(kTag, "Failed to start local song index HTTP server: %s",
                  esp_err_to_name(start_error));
-        server = nullptr;
+        g_server = nullptr;
         return false;
     }
 
@@ -177,10 +184,10 @@ bool Start() {
     upload.handler = UploadHandler;
     upload.user_ctx = nullptr;
 
-    if (httpd_register_uri_handler(server, &page) != ESP_OK ||
+    if (httpd_register_uri_handler(g_server, &page) != ESP_OK ||
         httpd_register_uri_handler(server, &upload) != ESP_OK) {
         ESP_LOGE(kTag, "Failed to register local song index HTTP routes");
-        httpd_stop(server);
+        httpd_stop(g_server);
         server = nullptr;
         return false;
     }
@@ -188,6 +195,20 @@ bool Start() {
     ESP_LOGI(kTag, "Song index import page listening on HTTP port %u",
              static_cast<unsigned>(config.server_port));
     return true;
+}
+
+void Stop() {
+    std::lock_guard<std::mutex> lock(g_server_mutex);
+    if (g_server != nullptr) {
+        httpd_handle_t server = g_server;
+        g_server = nullptr;
+        const esp_err_t error = httpd_stop(server);
+        if (error != ESP_OK) {
+            ESP_LOGW(kTag, "Failed to stop song index HTTP server: %s", esp_err_to_name(error));
+        } else {
+            ESP_LOGI(kTag, "Song index HTTP server stopped");
+        }
+    }
 }
 
 }  // namespace MusicIndexHttpServer

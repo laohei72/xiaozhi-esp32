@@ -176,10 +176,10 @@ ToolResult HandleControlRequest(const PropertyList& properties, WaterPurifierCli
     }
 
     std::string live_status;
-    if (!client.GetLatestStatus(live_status)) {
+    if (!client.EnsureConnectedAndGetFreshStatus(live_status)) {
         return std::unexpected(
-            "The purifier is not connected or its live snapshot is stale. No control request was "
-            "created and no command was sent.");
+            "The purifier could not provide a fresh live snapshot within 15 seconds. "
+            "No control request was created and no command was sent.");
     }
 
     const uint64_t now = NowMonotonicMs();
@@ -252,9 +252,9 @@ ToolResult HandleControlConfirmation(const PropertyList& properties,
     }
 
     std::string live_status;
-    if (!client.GetLatestStatus(live_status)) {
+    if (!client.EnsureConnectedAndGetFreshStatus(live_status)) {
         return std::unexpected(
-            "The purifier connection or live snapshot was lost before confirmation. No command was sent; "
+            "The purifier connection or live snapshot was unavailable after confirmation. No command was sent; "
             "the user must request the operation again.");
     }
     if (!client.QueueCommands(confirmed.spec.commands)) {
@@ -323,9 +323,9 @@ void RegisterWaterTools(WaterPurifierClient& client) {
         PropertyList(),
         [&client](const PropertyList&) -> ToolResult {
             std::string status_json;
-            if (!client.GetLatestStatus(status_json)) {
+            if (!client.EnsureConnectedAndGetFreshStatus(status_json)) {
                 return std::unexpected(
-                    "The water purifier is not connected or no fresh status snapshot is available. "
+                    "The water purifier could not connect or provide a fresh status snapshot within 15 seconds. "
                     "Do not answer with old values; tell the user live purifier data is unavailable.");
             }
 
