@@ -11,6 +11,7 @@
 #include "reminder/reminder_tools.h"
 #include "music/music_tools.h"
 #include "music/music_index_http_server.h"
+#include "music/music_index_manager.h"
 #include "music/wifi_ota_http_server.h"
 #include "wifi_log_server.h"
 #include "music/dfplayer_controller.h"
@@ -234,6 +235,24 @@ void Application::Initialize() {
             }
             music_preference_stats_manager_.OnLocalPlaybackEvent(
                 stats_event, event.folder, event.track, event.monotonic_ms);
+            if (event.type == DFPlayerController::PlaybackEventType::kCompleted ||
+                event.type == DFPlayerController::PlaybackEventType::kStopped) {
+                Schedule([this, event]() {
+                    if (!music_recommendation_plan_active_ ||
+                        !music_recommendation_local_active_ ||
+                        music_recommendation_index_ >= music_recommendation_tracks_.size()) return;
+                    const auto& current = music_recommendation_tracks_[music_recommendation_index_];
+                    if (!current.tf_card || current.folder != event.folder ||
+                        current.track != event.track) return;
+                    music_recommendation_local_active_ = false;
+                    if (event.type == DFPlayerController::PlaybackEventType::kCompleted) {
+                        AdvanceRecommendationTrack(false);
+                    } else {
+                        ESP_LOGI(TAG, "Recommendation TF-card track was interrupted; it will resume after higher-priority audio");
+                    }
+                    TryStartPendingMusic();
+                });
+            }
         });
 
     // Setup the display
@@ -1936,6 +1955,28 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
     ESP_LOGI(TAG, "Music session %lu finished: %s", static_cast<unsigned long>(session_id),
              MusicPlayer::GetResultName(result));
 
+    const bool belongs_to_recommendation_plan =
+        music_recommendation_plan_active_ && music_recommendation_network_active_ &&
+        music_recommendation_index_ < music_recommendation_tracks_.size() &&
+        !music_recommendation_tracks_[music_recommendation_index_].tf_card &&
+        music_recommendation_tracks_[music_recommendation_index_].network_track.id == finished_track.id;
+    if (belongs_to_recommendation_plan) {
+        music_recommendation_network_active_ = false;
+        if (result == MusicPlayer::Result::kCompleted) {
+            AdvanceRecommendationTrack(false);
+        } else if (result == MusicPlayer::Result::kPaused) {
+            ESP_LOGI(TAG, "Recommendation track paused for conversation; preserving playlist position");
+        } else if (result == MusicPlayer::Result::kStopped) {
+            MusicMcpCancelRecommendations();
+        } else if (music_recommendation_retries_ < 2) {
+            ++music_recommendation_retries_;
+            ESP_LOGW(TAG, "Retrying recommendation network track %s (%d/2)",
+                     finished_track.title.c_str(), music_recommendation_retries_);
+        } else {
+            AdvanceRecommendationTrack(true);
+        }
+    }
+
     const bool belongs_to_active_plan =
         music_plan_active_ && music_plan_index_ < music_plan_tracks_.size() &&
         music_plan_tracks_[music_plan_index_].id == finished_track.id;
@@ -1990,10 +2031,119 @@ void Application::TryStartPendingMusicAlarm() {
     StartMusicAlarm(task);
 }
 
+void Application::TryStartRecommendationTrack() {
+    if (!music_recommendation_plan_active_ ||
+        music_recommendation_index_ >= music_recommendation_tracks_.size() ||
+        music_recommendation_local_active_ || music_recommendation_network_active_) return;
+    if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+        pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+        music_player_.GetState() == MusicPlayer::State::kPaused ||
+        pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
+        pending_reminder_after_chime_.has_value() ||
+        reminder_response_listening_ || reminder_repeat_task_.has_value()) return;
+
+    ReminderTask due_task;
+    if (reminder_manager_.TakeNextDueTask(due_task)) {
+        pending_music_reminder_ = due_task;
+        ESP_LOGI(TAG, "Deferring recommendation playlist for due reminder %lu",
+                 static_cast<unsigned long>(due_task.id));
+        return;
+    }
+
+    const auto item = music_recommendation_tracks_[music_recommendation_index_];
+    if (item.tf_card) {
+        auto& player = DFPlayerController::GetInstance();
+        player.SetNextPlaybackStatsExcluded(true);
+        const std::string response = player.PlayFolder(item.folder, item.track);
+        CJsonUniquePtr root(cJSON_Parse(response.c_str()));
+        const cJSON* status = root ? cJSON_GetObjectItemCaseSensitive(root.get(), "status") : nullptr;
+        if (!cJSON_IsString(status) || status->valuestring == nullptr ||
+            std::strcmp(status->valuestring, "sent") != 0) {
+            player.SetNextPlaybackStatsExcluded(false);
+            ESP_LOGW(TAG, "Skipping unavailable recommendation TF-card track %s: %s",
+                     item.title.c_str(), response.c_str());
+            AdvanceRecommendationTrack(true);
+            return;
+        }
+        music_recommendation_local_active_ = true;
+        ESP_LOGI(TAG, "Started recommendation TF-card track %s (%u/%u)",
+                 item.title.c_str(),
+                 static_cast<unsigned>(music_recommendation_index_ + 1),
+                 static_cast<unsigned>(music_recommendation_tracks_.size()));
+        return;
+    }
+
+    const MusicPlayer::Track track = item.network_track;
+    audio_service_.EnableVoiceProcessing(false);
+    const bool started = music_player_.Play(kMusicServerBaseUrl, track,
+        [this, track](uint32_t id, MusicPlayer::Result playback_result) {
+            const int64_t finished_unix = NowUnixSeconds();
+            const uint64_t finished_monotonic = NowMonotonicMs();
+            auto stats_result = MusicPreferenceStatsManager::NetworkResult::kFailed;
+            if (playback_result == MusicPlayer::Result::kPaused) stats_result = MusicPreferenceStatsManager::NetworkResult::kPaused;
+            else if (playback_result == MusicPlayer::Result::kCompleted) stats_result = MusicPreferenceStatsManager::NetworkResult::kCompleted;
+            else if (playback_result == MusicPlayer::Result::kStopped) stats_result = MusicPreferenceStatsManager::NetworkResult::kStopped;
+            music_preference_stats_manager_.OnNetworkFinished(
+                id, stats_result, finished_unix, finished_monotonic);
+            Schedule([this, id, playback_result, track, finished_unix, finished_monotonic]() {
+                HandleMusicSessionFinished(id, playback_result, track,
+                                           finished_unix, finished_monotonic);
+            });
+        },
+        [this](uint32_t id, const MusicPlayer::Track& started_track) {
+            const MusicPlayer::Track track_copy = started_track;
+            const int64_t started_unix = NowUnixSeconds();
+            const uint64_t started_monotonic = NowMonotonicMs();
+            music_preference_stats_manager_.OnNetworkStarted(
+                id, track_copy.title, track_copy.duration_ms, false,
+                started_unix, started_monotonic, true);
+            Schedule([this, id, track_copy, started_unix, started_monotonic]() {
+                music_history_manager_.OnPlaybackStarted(track_copy, started_unix, started_monotonic);
+                ESP_LOGI(TAG, "Recommendation music history started for session %lu: %s",
+                         static_cast<unsigned long>(id), track_copy.title.c_str());
+            });
+        });
+    if (!started) {
+        ESP_LOGW(TAG, "Skipping unavailable recommendation network track %s", track.title.c_str());
+        AdvanceRecommendationTrack(true);
+        return;
+    }
+    music_recommendation_network_active_ = true;
+    ESP_LOGI(TAG, "Started recommendation network track %s (%u/%u)",
+             track.title.c_str(),
+             static_cast<unsigned>(music_recommendation_index_ + 1),
+             static_cast<unsigned>(music_recommendation_tracks_.size()));
+}
+
+void Application::AdvanceRecommendationTrack(bool skipped) {
+    if (!music_recommendation_plan_active_) return;
+    if (skipped) {
+        ESP_LOGW(TAG, "Skipped recommendation track: %s",
+                 music_recommendation_tracks_[music_recommendation_index_].title.c_str());
+    }
+    music_recommendation_local_active_ = false;
+    music_recommendation_network_active_ = false;
+    music_recommendation_retries_ = 0;
+    ++music_recommendation_index_;
+    if (music_recommendation_index_ >= music_recommendation_tracks_.size()) {
+        ESP_LOGI(TAG, "Music recommendation playlist completed");
+        music_recommendation_plan_active_ = false;
+        music_recommendation_tracks_.clear();
+        music_recommendation_index_ = 0;
+        return;
+    }
+    TryStartRecommendationTrack();
+}
+
 void Application::TryStartPendingMusic() {
+    if (music_recommendation_plan_active_) {
+        TryStartRecommendationTrack();
+        return;
+    }
     if (!pending_music_play_) return;
     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
         pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+        music_player_.GetState() == MusicPlayer::State::kPaused ||
         pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
         pending_reminder_after_chime_.has_value() ||
         reminder_response_listening_ || reminder_repeat_task_.has_value()) return;
@@ -2723,6 +2873,148 @@ bool Application::MusicMcpHistory(int limit, std::string& result, std::string& e
 bool Application::MusicMcpPreferences(const std::string& view, const std::string& period,
                                       int limit, std::string& result, std::string& error) const {
     return music_preference_stats_manager_.GetStats(view, period, limit, result, error);
+}
+
+bool Application::MusicMcpPlayRecommendations(const std::string& period,
+                                                std::string& result, std::string& error) {
+    if (period != "all" && period != "30d") {
+        error = "推荐播放周期必须为 all 或 30d。";
+        return false;
+    }
+    std::string stats_json;
+    if (!music_preference_stats_manager_.GetStats("top", period, 100, stats_json, error)) {
+        return false;
+    }
+    CJsonUniquePtr stats(cJSON_Parse(stats_json.c_str()));
+    const cJSON* ranked = stats ? cJSON_GetObjectItemCaseSensitive(stats.get(), "songs") : nullptr;
+    if (!cJSON_IsArray(ranked)) {
+        error = "音乐偏好排名暂不可用。";
+        return false;
+    }
+
+    auto network_songs = music_test_songs_;
+    if (network_songs.empty()) network_songs = music_library_client_.GetSongs();
+    if (!network_songs.empty()) {
+        music_test_songs_ = network_songs;
+        music_library_list_ready_for_mcp_ = true;
+    }
+    const bool network_available = !network_songs.empty();
+
+    std::vector<DFPlayerTrackRef> tf_tracks;
+    std::string tf_error;
+    const bool tf_available =
+        MusicIndexManager::GetAllTracks(tf_tracks, tf_error) && !tf_tracks.empty();
+
+    std::vector<MusicRecommendationTrack> plan;
+    plan.reserve(3);
+    const int ranked_count = cJSON_GetArraySize(ranked);
+    for (int i = 0; i < ranked_count && plan.size() < 3; ++i) {
+        const cJSON* entry = cJSON_GetArrayItem(ranked, i);
+        const cJSON* title_item = cJSON_GetObjectItemCaseSensitive(entry, "title");
+        if (!cJSON_IsString(title_item) || title_item->valuestring == nullptr) continue;
+        const std::string title = title_item->valuestring;
+
+        const auto network_it = std::find_if(network_songs.begin(), network_songs.end(),
+            [&title](const MusicPlayer::Track& track) { return track.title == title; });
+        if (network_it != network_songs.end()) {
+            MusicRecommendationTrack item;
+            item.title = title;
+            item.network_track = *network_it;
+            plan.push_back(std::move(item));
+            continue;
+        }
+        if (tf_available) {
+            for (const auto& ref : tf_tracks) {
+                std::string local_title;
+                if (MusicIndexManager::GetTrackName(ref.folder, ref.track, local_title) &&
+                    local_title == title) {
+                    MusicRecommendationTrack item;
+                    item.tf_card = true;
+                    item.folder = ref.folder;
+                    item.track = ref.track;
+                    item.title = title;
+                    plan.push_back(std::move(item));
+                    break;
+                }
+            }
+        }
+    }
+
+    if (plan.empty()) {
+        if (!network_available && !tf_available) {
+            error = "网络曲库和 TF 卡曲库都不可用，暂时无法播放。";
+        } else {
+            error = "当前可用曲库中没有找到已统计的推荐歌曲。";
+        }
+        return false;
+    }
+
+    MusicMcpCancelRecommendations();
+    music_plan_active_ = false;
+    music_plan_tracks_.clear();
+    music_plan_index_ = 0;
+    pending_music_play_.reset();
+    if (music_player_.IsBusy() || music_player_.GetState() == MusicPlayer::State::kPaused) {
+        const bool old_session_busy = music_player_.IsBusy();
+        music_history_replaced_ = old_session_busy;
+        music_player_.Stop();
+        if (!old_session_busy) {
+            music_preference_stats_manager_.OnNetworkFinished(
+                0, MusicPreferenceStatsManager::NetworkResult::kStopped,
+                NowUnixSeconds(), NowMonotonicMs());
+            music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
+            music_history_replaced_ = false;
+        }
+    }
+    DFPlayerController::GetInstance().Stop();
+
+    music_recommendation_tracks_ = std::move(plan);
+    music_recommendation_index_ = 0;
+    music_recommendation_retries_ = 0;
+    music_recommendation_plan_active_ = true;
+    music_recommendation_local_active_ = false;
+    music_recommendation_network_active_ = false;
+    music_resume_after_interruption_ = false;
+
+    const auto device_state = GetDeviceState();
+    music_exit_after_tts_ = device_state != kDeviceStateIdle;
+    music_exit_tts_started_ = device_state == kDeviceStateSpeaking;
+    TryStartPendingMusic();
+
+    CJsonUniquePtr response(cJSON_CreateObject());
+    if (!response) {
+        error = "无法创建推荐播放响应。";
+        return false;
+    }
+    cJSON_AddBoolToObject(response.get(), "accepted", true);
+    cJSON_AddNumberToObject(response.get(), "song_count",
+                            static_cast<double>(music_recommendation_tracks_.size()));
+    cJSON_AddStringToObject(response.get(), "period", period.c_str());
+    std::string message = period == "30d" ? "正在按最近30天偏好播放推荐歌曲。" :
+                                             "正在按长期偏好播放推荐歌曲。";
+    if (!network_available) message += "网络曲库不可用，已跳过网络歌曲。";
+    if (!tf_available) message += "TF 卡曲库不可用，已跳过 TF 卡歌曲。";
+    cJSON_AddStringToObject(response.get(), "message", message.c_str());
+    CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(response.get()));
+    if (!encoded) {
+        error = "无法编码推荐播放响应。";
+        return false;
+    }
+    result = encoded.get();
+    return true;
+}
+
+void Application::MusicMcpCancelRecommendations() {
+    const bool stop_network = music_recommendation_network_active_;
+    const bool stop_local = music_recommendation_local_active_;
+    music_recommendation_plan_active_ = false;
+    music_recommendation_local_active_ = false;
+    music_recommendation_network_active_ = false;
+    music_recommendation_tracks_.clear();
+    music_recommendation_index_ = 0;
+    music_recommendation_retries_ = 0;
+    if (stop_network && music_player_.IsBusy()) music_player_.Stop();
+    if (stop_local) DFPlayerController::GetInstance().Stop();
 }
 
 void Application::StartPcmTtsTest(bool use_azure) {
