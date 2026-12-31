@@ -10,7 +10,6 @@
 #include <mutex>
 #include <deque>
 #include <memory>
-#include <atomic>
 #include <functional>
 #include <cstdint>
 #include <cstddef>
