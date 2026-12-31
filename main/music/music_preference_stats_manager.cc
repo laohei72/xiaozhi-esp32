@@ -141,13 +141,15 @@ void MusicPreferenceStatsManager::OnNetworkStarted(uint32_t session_id,
                                                     uint32_t track_duration_ms,
                                                     bool continuation,
                                                     int64_t unix_time,
-                                                    uint64_t monotonic_ms) {
+                                                    uint64_t monotonic_ms,
+                                                    bool excluded_from_stats) {
     if (title.empty() || title.size() >= sizeof(Event{}.title)) return;
     Event event;
     event.type = EventType::kNetworkStarted;
     event.session_id = session_id;
     event.track_duration_ms = track_duration_ms;
     event.continuation = continuation;
+    event.excluded_from_stats = excluded_from_stats;
     event.unix_time = unix_time;
     event.monotonic_ms = monotonic_ms;
     std::memcpy(event.title, title.c_str(), title.size() + 1);
@@ -422,7 +424,7 @@ bool MusicPreferenceStatsManager::ProcessNetworkEvent(const Event& event) {
             const uint64_t elapsed = ElapsedMs(network_active_, event.monotonic_ms);
             network_active_.elapsed_ms = elapsed;
             network_active_.paused = true;
-            if (elapsed >= kValidPlaybackMs) {
+            if (!network_active_.excluded_from_stats && elapsed >= kValidPlaybackMs) {
                 persisted = RecordPlayLocked(network_active_, 0);
             }
             network_active_ = {};
@@ -431,6 +433,7 @@ bool MusicPreferenceStatsManager::ProcessNetworkEvent(const Event& event) {
         network_active_.session_id = event.session_id;
         network_active_.title = title;
         network_active_.track_duration_ms = event.track_duration_ms;
+        network_active_.excluded_from_stats = event.excluded_from_stats;
         network_active_.started_at = event.unix_time;
         network_active_.segment_started_ms = event.monotonic_ms;
         return persisted;
@@ -450,9 +453,11 @@ bool MusicPreferenceStatsManager::ProcessNetworkEvent(const Event& event) {
     const bool stopped = event.type == EventType::kNetworkStopped;
     const bool short_track = network_active_.track_duration_ms > 0 &&
                              network_active_.track_duration_ms < kValidPlaybackMs;
-    if (completed && (network_active_.elapsed_ms >= kValidPlaybackMs || short_track)) {
+    if (!network_active_.excluded_from_stats && completed &&
+        (network_active_.elapsed_ms >= kValidPlaybackMs || short_track)) {
         persisted = RecordPlayLocked(network_active_, 0);
-    } else if (stopped && network_active_.elapsed_ms >= kValidPlaybackMs) {
+    } else if (!network_active_.excluded_from_stats && stopped &&
+               network_active_.elapsed_ms >= kValidPlaybackMs) {
         persisted = RecordPlayLocked(network_active_, 0);
     }
     network_active_ = {};
