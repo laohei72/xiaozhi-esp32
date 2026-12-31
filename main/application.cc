@@ -1989,7 +1989,9 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
             ESP_LOGW(TAG, "Retrying recommendation network track %s (%d/2)",
                      finished_track.title.c_str(), music_recommendation_retries_);
         } else if (music_recommendation_tracks_[music_recommendation_index_].has_tf_card &&
-                   !music_recommendation_tracks_[music_recommendation_index_].tf_card) {
+                   !music_recommendation_tracks_[music_recommendation_index_].tf_card &&
+                   !music_recommendation_tracks_[music_recommendation_index_].alternate_source_attempted) {
+            music_recommendation_tracks_[music_recommendation_index_].alternate_source_attempted = true;
             music_recommendation_tracks_[music_recommendation_index_].tf_card = true;
             music_recommendation_retries_ = 0;
             ESP_LOGW(TAG, "Network playback failed for %s; falling back to TF-card music",
@@ -2082,7 +2084,8 @@ void Application::TryStartRecommendationTrack() {
         if (!cJSON_IsString(status) || status->valuestring == nullptr ||
             std::strcmp(status->valuestring, "sent") != 0) {
             player.SetNextPlaybackStatsExcluded(false);
-            if (item.has_network && item.tf_card) {
+            if (item.has_network && item.tf_card && !item.alternate_source_attempted) {
+                music_recommendation_tracks_[music_recommendation_index_].alternate_source_attempted = true;
                 music_recommendation_tracks_[music_recommendation_index_].tf_card = false;
                 ESP_LOGW(TAG, "TF-card source unavailable for %s; falling back to network music",
                          item.title.c_str());
@@ -2134,7 +2137,8 @@ void Application::TryStartRecommendationTrack() {
             });
         });
     if (!started) {
-        if (item.has_tf_card && !item.tf_card) {
+        if (item.has_tf_card && !item.tf_card && !item.alternate_source_attempted) {
+            music_recommendation_tracks_[music_recommendation_index_].alternate_source_attempted = true;
             music_recommendation_tracks_[music_recommendation_index_].tf_card = true;
             ESP_LOGW(TAG, "Network source unavailable for %s; falling back to TF-card music",
                      track.title.c_str());
