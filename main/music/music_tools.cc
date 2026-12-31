@@ -176,7 +176,7 @@ void RegisterMusicTools() {
                 (std::string(local_sequence->valuestring) == "active" ||
                  std::string(local_sequence->valuestring) == "starting");
             const bool local_active = local_identity_valid && local_reported_active &&
-                (!cJSON_IsBool(local_target_valid) || cJSON_IsTrue(local_target_valid));
+                cJSON_IsTrue(local_target_valid);
 
             cJSON_AddItemToObject(root.get(), "local_player", local.release());
             cJSON_AddBoolToObject(root.get(), "local_song_identity_valid", local_identity_valid);
@@ -298,6 +298,9 @@ void RegisterMusicTools() {
             }
             const char* phrases[] = {
                 "查播放记录",
+                "我刚才放的是什么",
+                "现在在放什么",
+                "最近播放的是什么",
                 "我最常听哪些歌",
                 "最近我常听什么歌",
                 "播放我最喜欢的前三首",
