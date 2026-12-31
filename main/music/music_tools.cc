@@ -244,7 +244,7 @@ void RegisterMusicTools() {
         });
 
 
-    static Property recommendation_kind("kind", kPropertyTypeString, std::string("time"));
+    static Property recommendation_kind("kind", kPropertyTypeString, std::string("favorite"));
     recommendation_kind.SetMaxLength(8);
     static Property recommendation_count("count", kPropertyTypeInteger, 3, 1, 100);
     static Property recommendation_action("action", kPropertyTypeString, std::string("prepare"));
