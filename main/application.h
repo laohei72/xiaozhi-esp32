@@ -198,6 +198,7 @@ private:
     size_t recommendation_index_ = 0;
     bool recommendation_pending_ = false;
     bool recommendation_active_ = false;
+    bool recommendation_local_started_ = false;
     // Keep the latest successful song snapshot available across MCP list calls.
     // Do not force every new music request through another asynchronous loading cycle.
     bool music_library_list_ready_for_mcp_ = false;
