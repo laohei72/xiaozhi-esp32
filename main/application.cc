@@ -2824,8 +2824,11 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
             ++time_slot_sample_count;
         }
         for (const auto& entry : counts) ranked_titles.push_back(entry);
-        std::stable_sort(ranked_titles.begin(), ranked_titles.end(),
-            [](const auto& left, const auto& right) { return left.second > right.second; });
+        std::sort(ranked_titles.begin(), ranked_titles.end(),
+            [](const auto& left, const auto& right) {
+                if (left.second != right.second) return left.second > right.second;
+                return left.first < right.first;
+            });
         if (ranked_titles.empty()) {
             error = "最近30天当前时段（" + time_slot_name +
                     "）没有有效播放记录，无法按时段习惯推荐歌曲。";
