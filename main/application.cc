@@ -2628,8 +2628,15 @@ bool Application::MusicMcpList(const std::string& query, int offset, int limit, 
 bool Application::MusicMcpControl(const std::string& action, const std::string& song_id,
                                  const std::string& song_ids, int repeat_count, bool loop,
                                  std::string& result, std::string& error) {
+    if (action == "play_favorites") {
+        return MusicMcpPlayRecommendations("all", result, error);
+    }
+    if (action == "play_recent") {
+        return MusicMcpPlayRecommendations("30d", result, error);
+    }
     if (action == "play") {
         MusicMcpCancelRecommendations();
+        DFPlayerController::GetInstance().Stop();
         if (music_test_songs_.empty()) {
             error = "曲库尚未加载，请先调用 self.music.list，等曲库读取完成后再播放。";
             return false;
@@ -2752,6 +2759,7 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
     }
     if (action == "stop") {
         MusicMcpCancelRecommendations();
+        DFPlayerController::GetInstance().Stop();
         const bool cancelled_pending = pending_music_play_.has_value();
         const bool had_plan = music_plan_active_;
         pending_music_play_.reset();
