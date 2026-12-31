@@ -25,6 +25,7 @@
 #include <driver/gpio.h>
 #include <esp_log.h>
 #include <esp_app_desc.h>
+#include <esp_random.h>
 #include <arpa/inet.h>
 #include <cJSON.h>
 #include <algorithm>
@@ -2455,7 +2456,13 @@ bool Application::MusicMcpList(const std::string& query, int offset, int limit, 
         const bool random_request = query == "*";
         size_t random_index = 0;
         if (random_request && !music_test_songs_.empty()) {
-            random_index = static_cast<size_t>(std::rand()) % music_test_songs_.size();
+            const uint32_t bound = static_cast<uint32_t>(music_test_songs_.size());
+            const uint32_t threshold = static_cast<uint32_t>(-bound) % bound;
+            uint32_t random_value = 0;
+            do {
+                random_value = esp_random();
+            } while (random_value < threshold);
+            random_index = static_cast<size_t>(random_value % bound);
         }
 
         for (size_t i = 0; i < music_test_songs_.size(); ++i) {
@@ -2764,30 +2771,99 @@ bool Application::MusicMcpPreferences(const std::string& view, const std::string
 
 bool Application::MusicMcpRecommend(const std::string& kind, std::string& result,
                                     std::string& error) {
-    if (kind != "favorite" && kind != "recent") {
-        error = "kind 必须为 favorite 或 recent。";
+    if (kind != "favorite" && kind != "recent" && kind != "time") {
+        error = "kind 必须为 favorite、recent 或 time。";
         return false;
     }
-    std::string ranking_json;
-    if (!music_preference_stats_manager_.GetStats(
-            "top", kind == "favorite" ? "all" : "30d", 100, ranking_json, error)) {
-        return false;
-    }
-    CJsonUniquePtr ranking(cJSON_Parse(ranking_json.c_str()));
-    const cJSON* ranked_songs = ranking ? cJSON_GetObjectItemCaseSensitive(ranking.get(), "songs") : nullptr;
-    if (!cJSON_IsArray(ranked_songs)) {
-        error = "无法读取歌曲偏好排名。";
-        return false;
+
+    std::string recent_json;
+    std::vector<std::pair<std::string, uint64_t>> ranked_titles;
+    std::string time_slot_name;
+    int time_slot_sample_count = 0;
+    if (kind == "time") {
+        if (!music_preference_stats_manager_.GetStats(
+                "recent", "30d", 100, recent_json, error)) return false;
+        CJsonUniquePtr recent(cJSON_Parse(recent_json.c_str()));
+        const cJSON* records = recent ? cJSON_GetObjectItemCaseSensitive(recent.get(), "records") : nullptr;
+        if (!cJSON_IsArray(records)) {
+            error = "无法读取最近播放记录，不能按当前时段推荐歌曲。";
+            return false;
+        }
+
+        const time_t now = time(nullptr);
+        struct tm local_time {};
+        if (localtime_r(&now, &local_time) == nullptr) {
+            error = "无法读取设备本地时间，不能按当前时段推荐歌曲。";
+            return false;
+        }
+        const int current_slot = local_time.tm_hour >= 6 && local_time.tm_hour < 9 ? 0 :
+                                 local_time.tm_hour >= 9 && local_time.tm_hour < 12 ? 1 :
+                                 local_time.tm_hour >= 12 && local_time.tm_hour < 18 ? 2 :
+                                 local_time.tm_hour >= 18 && local_time.tm_hour < 22 ? 3 : 4;
+        const char* slot_names[] = {
+            "早晨 6:00-9:00", "上午 9:00-12:00", "下午 12:00-18:00",
+            "晚上 18:00-22:00", "夜间 22:00-次日6:00"
+        };
+        time_slot_name = slot_names[current_slot];
+        std::unordered_map<std::string, uint64_t> counts;
+        const cJSON* record = nullptr;
+        cJSON_ArrayForEach(record, records) {
+            const cJSON* title = cJSON_GetObjectItemCaseSensitive(record, "title");
+            const cJSON* played = cJSON_GetObjectItemCaseSensitive(record, "played_at");
+            if (!cJSON_IsString(title) || title->valuestring == nullptr ||
+                !cJSON_IsNumber(played)) continue;
+            const time_t played_at = static_cast<time_t>(played->valuedouble);
+            struct tm played_time {};
+            if (localtime_r(&played_at, &played_time) == nullptr) continue;
+            const int slot = played_time.tm_hour >= 6 && played_time.tm_hour < 9 ? 0 :
+                             played_time.tm_hour >= 9 && played_time.tm_hour < 12 ? 1 :
+                             played_time.tm_hour >= 12 && played_time.tm_hour < 18 ? 2 :
+                             played_time.tm_hour >= 18 && played_time.tm_hour < 22 ? 3 : 4;
+            if (slot != current_slot) continue;
+            ++counts[title->valuestring];
+            ++time_slot_sample_count;
+        }
+        for (const auto& entry : counts) ranked_titles.push_back(entry);
+        std::stable_sort(ranked_titles.begin(), ranked_titles.end(),
+            [](const auto& left, const auto& right) { return left.second > right.second; });
+        if (ranked_titles.empty()) {
+            error = "最近30天当前时段（" + time_slot_name +
+                    "）没有有效播放记录，无法按时段习惯推荐歌曲。";
+            return false;
+        }
+    } else {
+        std::string ranking_json;
+        if (!music_preference_stats_manager_.GetStats(
+                "top", kind == "favorite" ? "all" : "30d", 100, ranking_json, error)) {
+            return false;
+        }
+        CJsonUniquePtr ranking(cJSON_Parse(ranking_json.c_str()));
+        const cJSON* ranked_songs = ranking ? cJSON_GetObjectItemCaseSensitive(ranking.get(), "songs") : nullptr;
+        if (!cJSON_IsArray(ranked_songs)) {
+            error = "无法读取歌曲偏好排名。";
+            return false;
+        }
+        const cJSON* ranked = nullptr;
+        cJSON_ArrayForEach(ranked, ranked_songs) {
+            const cJSON* title = cJSON_GetObjectItemCaseSensitive(ranked, "title");
+            const cJSON* count = cJSON_GetObjectItemCaseSensitive(ranked, "play_count");
+            if (cJSON_IsString(title) && title->valuestring != nullptr) {
+                ranked_titles.emplace_back(title->valuestring,
+                    cJSON_IsNumber(count) ? static_cast<uint64_t>(count->valuedouble) : 0);
+            }
+        }
     }
 
     std::vector<DFPlayerTrackRef> local_tracks;
     std::string local_error;
     MusicIndexManager::GetAllTracks(local_tracks, local_error);
 
-    std::string recent_json;
     std::unordered_map<std::string, std::pair<int64_t, bool>> latest_source;
     std::string ignored_error;
-    if (music_preference_stats_manager_.GetStats("recent", "30d", 100, recent_json, ignored_error)) {
+    if (recent_json.empty()) {
+        music_preference_stats_manager_.GetStats("recent", "30d", 100, recent_json, ignored_error);
+    }
+    if (!recent_json.empty()) {
         CJsonUniquePtr recent(cJSON_Parse(recent_json.c_str()));
         const cJSON* records = recent ? cJSON_GetObjectItemCaseSensitive(recent.get(), "records") : nullptr;
         if (cJSON_IsArray(records)) {
@@ -2809,12 +2885,10 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
 
     std::vector<RecommendedTrack> selected;
     int unavailable = 0;
-    const cJSON* ranked = nullptr;
-    cJSON_ArrayForEach(ranked, ranked_songs) {
-        if (selected.size() >= 3) break;
-        const cJSON* title_field = cJSON_GetObjectItemCaseSensitive(ranked, "title");
-        if (!cJSON_IsString(title_field) || title_field->valuestring == nullptr) continue;
-        const std::string title = title_field->valuestring;
+    const size_t selection_limit = kind == "time" ? 1 : 3;
+    for (const auto& ranked_entry : ranked_titles) {
+        if (selected.size() >= selection_limit) break;
+        const std::string& title = ranked_entry.first;
         const auto network_it = std::find_if(music_test_songs_.begin(), music_test_songs_.end(),
             [&title](const MusicPlayer::Track& track) { return track.title == title; });
         DFPlayerTrackRef local_ref{};
@@ -2896,6 +2970,10 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
         cJSON_AddItemToArray(songs, song);
     }
     cJSON_AddStringToObject(response.get(), "kind", kind.c_str());
+    if (kind == "time") {
+        cJSON_AddStringToObject(response.get(), "time_slot", time_slot_name.c_str());
+        cJSON_AddNumberToObject(response.get(), "time_slot_sample_count", time_slot_sample_count);
+    }
     cJSON_AddNumberToObject(response.get(), "selected_count",
                             static_cast<double>(recommendation_tracks_.size()));
     cJSON_AddNumberToObject(response.get(), "unavailable_count", unavailable);
