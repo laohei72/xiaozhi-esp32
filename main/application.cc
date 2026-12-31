@@ -249,9 +249,7 @@ void Application::Initialize() {
                     if (!music_recommendation_plan_active_ ||
                         music_recommendation_index_ >= music_recommendation_tracks_.size()) return;
                     if (!music_recommendation_local_active_) {
-                        if (event.type == DFPlayerController::PlaybackEventType::kCompleted) {
-                            TryStartPendingMusic();
-                        }
+                        TryStartPendingMusic();
                         return;
                     }
                     const auto& current = music_recommendation_tracks_[music_recommendation_index_];
