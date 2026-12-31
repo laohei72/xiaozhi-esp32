@@ -151,7 +151,8 @@ public:
     bool MusicMcpHistory(int limit, std::string& result, std::string& error) const;
     bool MusicMcpPreferences(const std::string& view, const std::string& period,
                              int limit, std::string& result, std::string& error) const;
-    bool MusicMcpRecommend(const std::string& kind, std::string& result, std::string& error);
+    bool MusicMcpRecommend(const std::string& kind, int count, const std::string& action,
+                           std::string& result, std::string& error);
     bool MusicMcpTimeStats(std::string& result, std::string& error) const;
     AudioService& GetAudioService() { return audio_service_; }
     // Reminder tasks (main/reminder/reminder_manager.*). Thread-safe, so the MCP tools call it
@@ -198,6 +199,7 @@ private:
     size_t recommendation_index_ = 0;
     bool recommendation_pending_ = false;
     bool recommendation_active_ = false;
+    bool recommendation_awaiting_confirmation_ = false;
     bool recommendation_local_started_ = false;
     // Keep the latest successful song snapshot available across MCP list calls.
     // Do not force every new music request through another asynchronous loading cycle.
