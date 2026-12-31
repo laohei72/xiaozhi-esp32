@@ -173,6 +173,8 @@ private:
 
     struct MusicRecommendationTrack {
         bool tf_card = false;
+        bool has_network = false;
+        bool has_tf_card = false;
         MusicPlayer::Track network_track;
         uint8_t folder = 0;
         uint8_t track = 0;
