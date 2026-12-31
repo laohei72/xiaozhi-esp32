@@ -74,12 +74,14 @@ void WaterPurifierClient::Stop() {
 
 bool WaterPurifierClient::EnsureConnectedAndGetFreshStatus(std::string& json,
                                                             uint32_t timeout_ms) {
-    Start();
     const int64_t deadline_us = esp_timer_get_time() +
         static_cast<int64_t>(timeout_ms) * 1000;
     do {
+        if (!started_.load()) {
+            Start();
+            if (!started_.load()) return false;
+        }
         if (GetLatestStatus(json)) return true;
-        if (!started_.load()) return false;
         vTaskDelay(pdMS_TO_TICKS(50));
     } while (esp_timer_get_time() < deadline_us);
     return GetLatestStatus(json);
@@ -96,8 +98,8 @@ void WaterPurifierClient::TaskEntry(void* arg) {
         client->queued_commands_.clear();
         client->command_in_flight_ = false;
     }
-    client->started_.store(false);
     client->stop_requested_.store(false);
+    client->started_.store(false);
     ESP_LOGI(TAG, "WebSocket worker stopped; task stack released");
     vTaskDelete(nullptr);
 }
