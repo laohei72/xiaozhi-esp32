@@ -220,6 +220,7 @@ private:
     bool music_recommendation_plan_active_ = false;
     std::atomic<bool> music_recommendation_stats_excluded_{false};
     bool music_recommendation_local_active_ = false;
+    uint64_t music_recommendation_local_started_ms_ = 0;
     bool music_recommendation_network_active_ = false;
     bool music_history_replaced_ = false;
     MusicHistoryManager::PauseReason music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
