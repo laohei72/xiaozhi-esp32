@@ -298,12 +298,14 @@ void RegisterMusicTools() {
                 "我通常在什么时间听歌",
                 "我最喜欢早上还是晚上听歌",
                 "晚上我常听哪些歌",
-                "我要睡觉了，给我放睡觉时常听的歌"
+                "我要睡觉了，给我放睡觉时常听的歌",
+                "给我放我平时这个时候常听的歌",
+                "给我放五首我平时这个时候常听的歌"
             };
             for (const char* phrase : phrases) cJSON_AddItemToArray(examples, cJSON_CreateString(phrase));
             cJSON_AddItemToObject(root, "examples", examples);
             cJSON_AddStringToObject(root, "note",
-                "偏好统计合并网络曲库和TF卡中标题完全相同的歌曲；最近播放记录可用 self.music.preferences 的 view=recent 查询；推荐播放计入统计，提醒自动播放不计入。");
+                "偏好统计合并网络曲库和TF卡中标题完全相同的歌曲；最近播放记录可用 self.music.preferences 的 view=recent 查询；推荐默认三首，也可指定数量；小智必须先报出歌名并征求许可，得到明确同意后才播放；推荐播放计入统计，提醒自动播放不计入。");
             return root;
         });
 
