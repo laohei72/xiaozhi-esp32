@@ -1974,6 +1974,8 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
             AdvanceRecommendationTrack(false);
         } else if (result == MusicPlayer::Result::kPaused) {
             ESP_LOGI(TAG, "Recommendation track paused for conversation; preserving playlist position");
+        } else if (result == MusicPlayer::Result::kStopped && music_alarm_reminder_id_ != 0) {
+            ESP_LOGI(TAG, "Recommendation playlist is waiting for the active music reminder to finish");
         } else if (result == MusicPlayer::Result::kStopped) {
             MusicMcpCancelRecommendations();
         } else if (music_recommendation_retries_ < 2) {
@@ -2140,6 +2142,7 @@ void Application::AdvanceRecommendationTrack(bool skipped) {
         music_recommendation_stats_excluded_.store(false);
         music_recommendation_tracks_.clear();
         music_recommendation_index_ = 0;
+        music_recommendation_local_started_ms_ = 0;
         return;
     }
     TryStartRecommendationTrack();
