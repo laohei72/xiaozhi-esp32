@@ -2128,6 +2128,7 @@ void Application::AdvanceRecommendationTrack(bool skipped) {
     if (music_recommendation_index_ >= music_recommendation_tracks_.size()) {
         ESP_LOGI(TAG, "Music recommendation playlist completed");
         music_recommendation_plan_active_ = false;
+        music_recommendation_stats_excluded_.store(false);
         music_recommendation_tracks_.clear();
         music_recommendation_index_ = 0;
         return;
@@ -2280,8 +2281,10 @@ void Application::MusicResumeTest() {
                 const uint64_t started_monotonic = NowMonotonicMs();
                 music_preference_stats_manager_.OnNetworkStarted(
                     id, track_copy.title, track_copy.duration_ms, true,
-                    started_unix, started_monotonic);
+                    started_unix, started_monotonic,
+                    music_recommendation_stats_excluded_.load());
                 Schedule([this, id, track_copy, started_unix, started_monotonic]() {
+                    if (music_recommendation_plan_active_) music_recommendation_network_active_ = true;
                     music_history_manager_.OnPlaybackStarted(track_copy, started_unix, started_monotonic);
                     ESP_LOGI(TAG, "Music history resumed for session %lu: %s",
                              static_cast<unsigned long>(id), track_copy.title.c_str());
@@ -2624,6 +2627,7 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
                                  const std::string& song_ids, int repeat_count, bool loop,
                                  std::string& result, std::string& error) {
     if (action == "play") {
+        MusicMcpCancelRecommendations();
         if (music_test_songs_.empty()) {
             error = "曲库尚未加载，请先调用 self.music.list，等曲库读取完成后再播放。";
             return false;
@@ -2745,6 +2749,7 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         return true;
     }
     if (action == "stop") {
+        MusicMcpCancelRecommendations();
         const bool cancelled_pending = pending_music_play_.has_value();
         const bool had_plan = music_plan_active_;
         pending_music_play_.reset();
@@ -2972,6 +2977,7 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
     music_recommendation_index_ = 0;
     music_recommendation_retries_ = 0;
     music_recommendation_plan_active_ = true;
+    music_recommendation_stats_excluded_.store(true);
     music_recommendation_local_active_ = false;
     music_recommendation_network_active_ = false;
     music_resume_after_interruption_ = false;
@@ -3008,6 +3014,7 @@ void Application::MusicMcpCancelRecommendations() {
     const bool stop_network = music_recommendation_network_active_;
     const bool stop_local = music_recommendation_local_active_;
     music_recommendation_plan_active_ = false;
+    music_recommendation_stats_excluded_.store(false);
     music_recommendation_local_active_ = false;
     music_recommendation_network_active_ = false;
     music_recommendation_tracks_.clear();
