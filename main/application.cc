@@ -2773,6 +2773,10 @@ bool Application::MusicMcpPreferences(const std::string& view, const std::string
 bool Application::MusicMcpRecommend(const std::string& kind, int count, const std::string& action,
                                     std::string& result, std::string& error) {
     if (action == "cancel") {
+        if (!recommendation_awaiting_confirmation_) {
+            error = "当前没有等待许可的推荐歌单。";
+            return false;
+        }
         recommendation_awaiting_confirmation_ = false;
         recommendation_tracks_.clear();
         recommendation_index_ = 0;
@@ -2867,11 +2871,6 @@ bool Application::MusicMcpRecommend(const std::string& kind, int count, const st
                 if (left.second != right.second) return left.second > right.second;
                 return left.first < right.first;
             });
-        if (ranked_titles.empty()) {
-            error = "最近30天当前时段（" + time_slot_name +
-                    "）没有有效播放记录，无法按时段习惯推荐歌曲。";
-            return false;
-        }
     } else {
         std::string ranking_json;
         if (!music_preference_stats_manager_.GetStats(
