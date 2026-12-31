@@ -151,6 +151,9 @@ public:
     bool MusicMcpHistory(int limit, std::string& result, std::string& error) const;
     bool MusicMcpPreferences(const std::string& view, const std::string& period,
                              int limit, std::string& result, std::string& error) const;
+    bool MusicMcpPlayRecommendations(const std::string& period,
+                                     std::string& result, std::string& error);
+    void MusicMcpCancelRecommendations();
     AudioService& GetAudioService() { return audio_service_; }
     // Reminder tasks (main/reminder/reminder_manager.*). Thread-safe, so the MCP tools call it
     // from wherever they run; the utterances are started by the main task only.
@@ -166,6 +169,14 @@ public:
 private:
     Application();
     ~Application();
+
+    struct MusicRecommendationTrack {
+        bool tf_card = false;
+        MusicPlayer::Track network_track;
+        uint8_t folder = 0;
+        uint8_t track = 0;
+        std::string title;
+    };
 
     std::mutex mutex_;
     std::deque<std::function<void()>> main_tasks_;
@@ -202,6 +213,12 @@ private:
     size_t music_plan_skipped_tracks_ = 0;
     bool music_plan_loop_ = false;
     bool music_plan_active_ = false;
+    std::vector<MusicRecommendationTrack> music_recommendation_tracks_;
+    size_t music_recommendation_index_ = 0;
+    int music_recommendation_retries_ = 0;
+    bool music_recommendation_plan_active_ = false;
+    bool music_recommendation_local_active_ = false;
+    bool music_recommendation_network_active_ = false;
     bool music_history_replaced_ = false;
     MusicHistoryManager::PauseReason music_pause_reason_ = MusicHistoryManager::PauseReason::kNone;
     // A user-requested music play ends the current server conversation after the
@@ -305,6 +322,8 @@ private:
     void TryStartPendingMusic();
     void TryStartPendingMusicAlarm();
     void AdvanceMusicPlanAfterCurrentTrack(bool skipped);
+    void TryStartRecommendationTrack();
+    void AdvanceRecommendationTrack(bool skipped);
     void HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::Result result,
                                     const MusicPlayer::Track& finished_track,
                                     int64_t finished_unix, uint64_t finished_monotonic_ms);
