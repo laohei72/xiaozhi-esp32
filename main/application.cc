@@ -2766,7 +2766,7 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
     }
     std::string ranking_json;
     if (!music_preference_stats_manager_.GetStats(
-            "top", kind == "favorite" ? "all" : "30d", 3, ranking_json, error)) {
+            "top", kind == "favorite" ? "all" : "30d", 100, ranking_json, error)) {
         return false;
     }
     CJsonUniquePtr ranking(cJSON_Parse(ranking_json.c_str()));
@@ -2807,6 +2807,7 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
     int unavailable = 0;
     const cJSON* ranked = nullptr;
     cJSON_ArrayForEach(ranked, ranked_songs) {
+        if (selected.size() >= 3) break;
         const cJSON* title_field = cJSON_GetObjectItemCaseSensitive(ranked, "title");
         if (!cJSON_IsString(title_field) || title_field->valuestring == nullptr) continue;
         const std::string title = title_field->valuestring;
