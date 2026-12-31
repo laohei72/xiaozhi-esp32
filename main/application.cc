@@ -3037,10 +3037,7 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
 
     const bool recommendation_local_was_active = music_recommendation_local_active_;
     MusicMcpCancelRecommendations();
-    const bool reminder_owns_audio = music_alarm_reminder_id_ != 0 ||
-        pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
-        pending_reminder_after_chime_.has_value() || reminder_repeat_task_.has_value() ||
-        reminder_response_listening_;
+    const bool reminder_owns_audio = music_alarm_reminder_id_ != 0 || tf_music_alarm_active_;
     if (!tf_music_alarm_active_ && !reminder_owns_audio && !recommendation_local_was_active)
         DFPlayerController::GetInstance().Stop();
     music_plan_active_ = false;
