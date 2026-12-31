@@ -2919,17 +2919,15 @@ bool Application::MusicMcpTimeStats(std::string& result, std::string& error) con
 
     struct Slot {
         const char* name;
-        int begin;
-        int end;
         int count = 0;
         std::vector<std::pair<std::string, int>> songs;
     };
     Slot slots[] = {
-        {"早晨 6:00-9:00", 6, 9},
-        {"上午 9:00-12:00", 9, 12},
-        {"下午 12:00-18:00", 12, 18},
-        {"晚上 18:00-22:00", 18, 22},
-        {"夜间 22:00-次日6:00", 22, 6}
+        {"早晨 6:00-9:00"},
+        {"上午 9:00-12:00"},
+        {"下午 12:00-18:00"},
+        {"晚上 18:00-22:00"},
+        {"夜间 22:00-次日6:00"}
     };
     const cJSON* item = nullptr;
     cJSON_ArrayForEach(item, records) {
