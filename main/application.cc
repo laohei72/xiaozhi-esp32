@@ -1967,6 +1967,7 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
             recommendation_active_ = false;
             recommendation_local_started_ = false;
             recommendation_pending_ = false;
+            recommendation_awaiting_confirmation_ = false;
             recommendation_tracks_.clear();
             recommendation_index_ = 0;
         }
@@ -2028,7 +2029,7 @@ void Application::TryStartPendingMusicAlarm() {
 }
 
 void Application::TryStartPendingMusic() {
-    if (recommendation_pending_ || recommendation_active_ || !pending_music_play_) return;
+    if (recommendation_pending_ || recommendation_active_ || recommendation_awaiting_confirmation_ || !pending_music_play_) return;
     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
         pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
         pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
@@ -2769,8 +2770,43 @@ bool Application::MusicMcpPreferences(const std::string& view, const std::string
 }
 
 
-bool Application::MusicMcpRecommend(const std::string& kind, std::string& result,
-                                    std::string& error) {
+bool Application::MusicMcpRecommend(const std::string& kind, int count, const std::string& action,
+                                    std::string& result, std::string& error) {
+    if (action == "cancel") {
+        recommendation_awaiting_confirmation_ = false;
+        recommendation_tracks_.clear();
+        recommendation_index_ = 0;
+        return true;
+    }
+    if (action == "confirm") {
+        if (!recommendation_awaiting_confirmation_ || recommendation_tracks_.empty()) {
+            error = "没有等待确认的推荐歌单，请先重新查询推荐歌曲。";
+            return false;
+        }
+        recommendation_awaiting_confirmation_ = false;
+        recommendation_pending_ = true;
+        const auto device_state = GetDeviceState();
+        music_exit_after_tts_ = device_state != kDeviceStateIdle;
+        music_exit_tts_started_ = device_state == kDeviceStateSpeaking;
+        TryStartPendingRecommendation();
+        cJSON* response = cJSON_CreateObject();
+        if (response == nullptr) { error = "无法创建推荐播放确认结果。"; return false; }
+        cJSON_AddStringToObject(response, "status", "confirmed");
+        cJSON_AddNumberToObject(response, "selected_count", static_cast<double>(recommendation_tracks_.size()));
+        CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(response));
+        cJSON_Delete(response);
+        if (!encoded) { error = "无法编码推荐播放确认结果。"; return false; }
+        result = encoded.get();
+        return true;
+    }
+    if (action != "prepare") {
+        error = "action 必须为 prepare、confirm 或 cancel。";
+        return false;
+    }
+    if (count < 1 || count > 100) {
+        error = "count 必须为1到100；未指定数量时使用默认值3。";
+        return false;
+    }
     if (kind != "favorite" && kind != "recent" && kind != "time") {
         error = "kind 必须为 favorite、recent 或 time。";
         return false;
@@ -2888,7 +2924,7 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
 
     std::vector<RecommendedTrack> selected;
     int unavailable = 0;
-    const size_t selection_limit = kind == "time" ? 1 : 3;
+    const size_t selection_limit = static_cast<size_t>(count);
     for (const auto& ranked_entry : ranked_titles) {
         if (selected.size() >= selection_limit) break;
         const std::string& title = ranked_entry.first;
@@ -2930,8 +2966,9 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
     }
 
     if (selected.empty()) {
-        error = "排名中的歌曲在当前可用的网络曲库和TF卡曲库中都没有找到，未启动播放。";
-        return false;
+        recommendation_tracks_.clear();
+        recommendation_index_ = 0;
+        recommendation_awaiting_confirmation_ = false;
     }
     CJsonUniquePtr local_status(cJSON_Parse(DFPlayerController::GetInstance().Status().c_str()));
     const cJSON* local_state = local_status
@@ -2945,14 +2982,13 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
         return false;
     }
 
-    recommendation_tracks_ = std::move(selected);
-    recommendation_index_ = 0;
-    recommendation_pending_ = true;
-    recommendation_active_ = false;
-    const auto device_state = GetDeviceState();
-    music_exit_after_tts_ = device_state != kDeviceStateIdle;
-    music_exit_tts_started_ = device_state == kDeviceStateSpeaking;
-    TryStartPendingRecommendation();
+    if (!selected.empty()) {
+        recommendation_tracks_ = std::move(selected);
+        recommendation_index_ = 0;
+        recommendation_pending_ = false;
+        recommendation_active_ = false;
+        recommendation_awaiting_confirmation_ = true;
+    }
 
     CJsonUniquePtr response(cJSON_CreateObject());
     cJSON* songs = cJSON_CreateArray();
@@ -2980,7 +3016,12 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
     cJSON_AddNumberToObject(response.get(), "selected_count",
                             static_cast<double>(recommendation_tracks_.size()));
     cJSON_AddNumberToObject(response.get(), "unavailable_count", unavailable);
+    cJSON_AddBoolToObject(response.get(), "awaiting_confirmation", recommendation_awaiting_confirmation_);
     cJSON_AddBoolToObject(response.get(), "queued", recommendation_pending_);
+    cJSON_AddNumberToObject(response.get(), "requested_count", count);
+    cJSON_AddStringToObject(response.get(), "message", selected.empty()
+        ? "没有找到可播放的匹配歌曲。"
+        : "已选出歌曲，尚未播放；必须先向用户报出全部歌名并等待明确许可。");
     cJSON_AddItemToObject(response.get(), "songs", songs);
     CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(response.get()));
     if (!encoded) {
@@ -3158,6 +3199,7 @@ void Application::TryStartPendingRecommendation() {
 
     recommendation_pending_ = false;
     recommendation_active_ = false;
+    recommendation_awaiting_confirmation_ = false;
     recommendation_local_started_ = false;
     recommendation_tracks_.clear();
     recommendation_index_ = 0;
@@ -3183,6 +3225,7 @@ void Application::HandleRecommendedLocalEvent(int event_type, uint8_t folder, ui
         recommendation_active_ = false;
         recommendation_local_started_ = false;
         recommendation_pending_ = false;
+        recommendation_awaiting_confirmation_ = false;
         recommendation_tracks_.clear();
         recommendation_index_ = 0;
         TryStartPendingMusic();
