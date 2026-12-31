@@ -100,7 +100,7 @@ void WaterPurifierClient::TaskEntry(void* arg) {
     }
     client->stop_requested_.store(false);
     client->started_.store(false);
-    ESP_LOGI(TAG, "WebSocket worker stopped; task stack released");
+    ESP_LOGI(TAG, "WebSocket worker exiting; task deletion releases its stack");
     vTaskDelete(nullptr);
 }
 
