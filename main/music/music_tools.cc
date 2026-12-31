@@ -144,13 +144,86 @@ void RegisterMusicTools() {
 
     mcp_server.AddTool(
         "self.music.status",
-        "Get the current network/server music playback state, current song, confirmed resume offset, and playback-plan progress. Use this when the user asks whether network music is playing, paused, or stopped, or asks about the active network playlist/repeat count. This does not report the DFPlayer Mini local TF-card player; use self.music.local_status for the DFPlayer Mini TF-card hardware. The resume offset is a confirmed byte position saved after the audio output queue drains, not a live elapsed-time counter. Status includes plan_active, playlist_size, current_track_index, completed_rounds, repeat_count, and loop. Use self.music.history for recent network playback records, including completed, stopped, failed, and interrupted tracks.",
+        "查询统一音乐播放状态。用户问“现在在放什么”“刚才放的是什么”“音乐播放状态”等一般问题时必须调用本工具；本工具同时读取网络播放器和DFPlayer TF卡播放器，并提供最近一条有效偏好播放记录。优先报告当前可识别的活动播放器及歌曲；若当前没有播放，再报告最近播放记录及其来源。TF卡状态是后台缓存快照，模块报告播放不等于已确认有声音；若状态未确认必须如实说明。网络播放器的resume_offset_bytes是音频队列排空后确认的字节位置，不是实时计时器。网络播放计划字段仍保留：plan_active、playlist_size、current_track_index、completed_rounds、repeat_count和loop。需要查看详细网络历史时使用self.music.history。",
         PropertyList(),
         [&app](const PropertyList&) -> ToolResult {
-            std::string result;
+            std::string network_json;
             std::string error;
-            const bool success = app.MusicMcpStatus(result, error);
-            return ParseApplicationResult(success, result, error);
+            if (!app.MusicMcpStatus(network_json, error)) {
+                return std::unexpected(error);
+            }
+            CJsonUniquePtr root(cJSON_Parse(network_json.c_str()));
+            CJsonUniquePtr local(cJSON_Parse(DFPlayerController::GetInstance().Status().c_str()));
+            if (!root || !local || !cJSON_IsObject(root.get()) || !cJSON_IsObject(local.get())) {
+                return std::unexpected("无法读取完整的音乐播放状态。");
+            }
+
+            const cJSON* local_folder = cJSON_GetObjectItemCaseSensitive(local.get(), "current_folder");
+            const cJSON* local_track = cJSON_GetObjectItemCaseSensitive(local.get(), "current_folder_track");
+            const cJSON* local_state = cJSON_GetObjectItemCaseSensitive(local.get(), "player_reported_state");
+            const cJSON* local_sequence = cJSON_GetObjectItemCaseSensitive(local.get(), "sequence_state");
+            const cJSON* local_target_valid = cJSON_GetObjectItemCaseSensitive(local.get(), "target_track_valid");
+            std::string local_title;
+            const bool local_identity_valid = cJSON_IsNumber(local_folder) &&
+                local_folder->valueint > 0 && cJSON_IsNumber(local_track) &&
+                local_track->valueint > 0 &&
+                MusicIndexManager::GetTrackName(static_cast<uint8_t>(local_folder->valueint),
+                                                static_cast<uint16_t>(local_track->valueint),
+                                                local_title);
+            const bool local_reported_active = cJSON_IsNumber(local_state) &&
+                (local_state->valueint == 1 || local_state->valueint == 2);
+            const bool local_sequence_active = cJSON_IsString(local_sequence) &&
+                (std::string(local_sequence->valuestring) == "active" ||
+                 std::string(local_sequence->valuestring) == "starting");
+            const bool local_active = local_identity_valid && local_reported_active &&
+                (!cJSON_IsBool(local_target_valid) || cJSON_IsTrue(local_target_valid));
+
+            cJSON_AddItemToObject(root.get(), "local_player", local.release());
+            cJSON_AddBoolToObject(root.get(), "local_song_identity_valid", local_identity_valid);
+            if (local_identity_valid) {
+                cJSON_AddStringToObject(root.get(), "local_title", local_title.c_str());
+            }
+
+            std::string recent_json;
+            std::string recent_error;
+            if (app.MusicMcpPreferences("recent", "30d", 1, recent_json, recent_error)) {
+                CJsonUniquePtr recent(cJSON_Parse(recent_json.c_str()));
+                const cJSON* records = recent ? cJSON_GetObjectItemCaseSensitive(recent.get(), "records") : nullptr;
+                const cJSON* latest = cJSON_IsArray(records) ? cJSON_GetArrayItem(records, 0) : nullptr;
+                if (latest != nullptr) {
+                    const cJSON* title = cJSON_GetObjectItemCaseSensitive(latest, "title");
+                    const cJSON* source = cJSON_GetObjectItemCaseSensitive(latest, "source");
+                    const cJSON* played_at = cJSON_GetObjectItemCaseSensitive(latest, "played_at");
+                    if (cJSON_IsString(title)) cJSON_AddStringToObject(root.get(), "recent_title", title->valuestring);
+                    if (cJSON_IsString(source)) cJSON_AddStringToObject(root.get(), "recent_source", source->valuestring);
+                    if (cJSON_IsNumber(played_at)) cJSON_AddNumberToObject(root.get(), "recent_played_at", played_at->valuedouble);
+                }
+            }
+
+            const cJSON* network_busy = cJSON_GetObjectItemCaseSensitive(root.get(), "busy");
+            const cJSON* network_state = cJSON_GetObjectItemCaseSensitive(root.get(), "state");
+            const bool network_active = cJSON_IsTrue(network_busy) && cJSON_IsString(network_state) &&
+                (std::string(network_state->valuestring) == "playing" ||
+                 std::string(network_state->valuestring) == "paused");
+            if (network_active) {
+                const cJSON* title = cJSON_GetObjectItemCaseSensitive(root.get(), "title");
+                cJSON_AddStringToObject(root.get(), "active_source", "network");
+                if (cJSON_IsString(title)) cJSON_AddStringToObject(root.get(), "active_title", title->valuestring);
+            } else if (local_active) {
+                cJSON_AddStringToObject(root.get(), "active_source", "tf_card");
+                cJSON_AddStringToObject(root.get(), "active_title", local_title.c_str());
+                cJSON_AddBoolToObject(root.get(), "active_playback_confirmed", false);
+            } else if (local_sequence_active) {
+                cJSON_AddStringToObject(root.get(), "active_source", "tf_card_unconfirmed");
+                if (local_identity_valid) cJSON_AddStringToObject(root.get(), "active_title", local_title.c_str());
+                cJSON_AddBoolToObject(root.get(), "active_playback_confirmed", false);
+            } else {
+                cJSON_AddStringToObject(root.get(), "active_source", "none");
+            }
+
+            CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(root.get()));
+            if (!encoded) return std::unexpected("无法编码统一音乐播放状态。");
+            return ParseApplicationResult(true, encoded.get(), "");
         });
 
     static Property history_limit("limit", kPropertyTypeInteger, 20, 1, 100);
