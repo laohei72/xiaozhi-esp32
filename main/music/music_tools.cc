@@ -173,7 +173,7 @@ void RegisterMusicTools() {
     static Property preference_limit("limit", kPropertyTypeInteger, 10, 1, 100);
     mcp_server.AddTool(
         "self.music.preferences",
-        "查询网络音乐和TF卡合并后的歌曲偏好统计。view=top返回排名，period=all按长期累计次数排名，period=30d按最近30天排名；view=recent返回最近30天播放记录（新到旧），包含播放来源和实际计时。仅统计用户主动播放；提醒自动播放及其续播不参与。歌曲标题完全相同的网络版和TF卡版合并统计。统计数据不可用时只影响本工具，不影响播放。",
+        "查询网络音乐和TF卡合并后的歌曲偏好统计。view=top返回排名，period=all按长期累计次数排名，period=30d按最近30天排名；view=recent返回最近30天播放记录（新到旧），包含播放来源和实际计时。统计有效播放；推荐播放正常计入，提醒自动播放及其续播不参与。歌曲标题完全相同的网络版和TF卡版合并统计。统计数据不可用时只影响本工具，不影响播放。",
         PropertyList({preference_view, preference_period, preference_limit}),
         [&app](const PropertyList& properties) -> ToolResult {
             std::string result;
@@ -183,6 +183,62 @@ void RegisterMusicTools() {
                 properties["period"].value<std::string>(),
                 properties["limit"].value<int>(), result, error);
             return ParseApplicationResult(success, result, error);
+        });
+
+
+    static Property recommendation_kind("kind", kPropertyTypeString, std::string("favorite"));
+    recommendation_kind.SetMaxLength(8);
+    mcp_server.AddTool(
+        "self.music.recommend",
+        "根据合并后的网络音乐和TF卡偏好排名播放三首歌。kind=favorite表示长期累计最喜欢的前三首；kind=recent表示最近30天常听的前三首。必须用本工具处理“播放我最喜欢的前三首”“最近常听的歌放三首”等请求。系统严格按综合排名排列，每首歌只使用当前曲库中实际存在的来源；某首歌在一个来源缺失就使用另一个来源，不做跨来源回退、重试或替代；两个来源都找不到的歌曲跳过。推荐播放正常计入偏好统计。返回的songs是实际选中的播放顺序；selected_count可能少于3。若返回错误，不要改用随机播放。",
+        PropertyList({recommendation_kind}),
+        [&app](const PropertyList& properties) -> ToolResult {
+            std::string result;
+            std::string error;
+            const bool success = app.MusicMcpRecommend(
+                properties["kind"].value<std::string>(), result, error);
+            return ParseApplicationResult(success, result, error);
+        });
+
+    mcp_server.AddTool(
+        "self.music.time_stats",
+        "查询最近30天听歌时间分布及各时间段常听歌曲。用户问“我最喜欢什么时候听歌”“我通常几点听歌”“早上或晚上听哪些歌”等问题时调用。数据来自最近最多100条有效播放记录，时间按设备配置的本地时区统计；数据不足时如实说明样本范围，不要编造。",
+        PropertyList(),
+        [&app](const PropertyList&) -> ToolResult {
+            std::string result;
+            std::string error;
+            const bool success = app.MusicMcpTimeStats(result, error);
+            return ParseApplicationResult(success, result, error);
+        });
+
+    mcp_server.AddTool(
+        "self.music.help",
+        "用户询问小智支持哪些音乐查询、怎样查看听歌记录或偏好时调用。返回音乐查询和推荐播放的自然语言示例。",
+        PropertyList(),
+        [](const PropertyList&) -> ToolResult {
+            cJSON* root = cJSON_CreateObject();
+            cJSON* examples = cJSON_CreateArray();
+            if (root == nullptr || examples == nullptr) {
+                if (root != nullptr) cJSON_Delete(root);
+                if (examples != nullptr) cJSON_Delete(examples);
+                return std::unexpected("无法创建音乐查询帮助。");
+            }
+            const char* phrases[] = {
+                "查播放记录",
+                "我一共听过多少首歌",
+                "我最常听哪些歌",
+                "最近我常听什么歌",
+                "播放我最喜欢的前三首",
+                "把我最近常听的歌播放三首",
+                "我通常在什么时间听歌",
+                "我最喜欢早上还是晚上听歌",
+                "晚上我常听哪些歌"
+            };
+            for (const char* phrase : phrases) cJSON_AddItemToArray(examples, cJSON_CreateString(phrase));
+            cJSON_AddItemToObject(root, "examples", examples);
+            cJSON_AddStringToObject(root, "note",
+                "偏好统计合并网络曲库和TF卡中标题完全相同的歌曲；推荐播放计入统计，提醒自动播放不计入。");
+            return root;
         });
 
     static Property local_query("query", kPropertyTypeString, std::string());
