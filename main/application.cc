@@ -241,8 +241,13 @@ void Application::Initialize() {
                 event.type == DFPlayerController::PlaybackEventType::kStopped) {
                 Schedule([this, event]() {
                     if (!music_recommendation_plan_active_ ||
-                        !music_recommendation_local_active_ ||
                         music_recommendation_index_ >= music_recommendation_tracks_.size()) return;
+                    if (!music_recommendation_local_active_) {
+                        if (event.type == DFPlayerController::PlaybackEventType::kCompleted) {
+                            TryStartPendingMusic();
+                        }
+                        return;
+                    }
                     const auto& current = music_recommendation_tracks_[music_recommendation_index_];
                     if (!current.tf_card || current.folder != event.folder ||
                         current.track != event.track ||
