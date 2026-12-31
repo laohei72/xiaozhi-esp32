@@ -189,11 +189,12 @@ void DFPlayerController::FreezePlaybackTimerLocked(int64_t now_ms) {
  }
 }
 void DFPlayerController::NotifyPlaybackObserverLocked(PlaybackEventType type, int64_t now_ms) {
- if(current_playback_stats_excluded_||!playback_observer_||current_folder_<=0||
-    current_folder_>99||current_track_<=0||current_track_>255)return;
+ if(!playback_observer_||current_folder_<=0||current_folder_>99||
+    current_track_<=0||current_track_>255)return;
  const PlaybackEvent event{type,static_cast<uint8_t>(current_folder_),
                            static_cast<uint16_t>(current_track_),
-                           static_cast<uint64_t>(std::max<int64_t>(0,now_ms))};
+                           static_cast<uint64_t>(std::max<int64_t>(0,now_ms)),
+                           current_playback_stats_excluded_};
  // Observer contract: enqueue only; never call back into DFPlayer or perform file I/O here.
  playback_observer_(event);
 }
