@@ -166,6 +166,25 @@ void RegisterMusicTools() {
             return ParseApplicationResult(success, result, error);
         });
 
+    static Property preference_view("view", kPropertyTypeString, std::string("top"));
+    preference_view.SetMaxLength(8);
+    static Property preference_period("period", kPropertyTypeString, std::string("all"));
+    preference_period.SetMaxLength(8);
+    static Property preference_limit("limit", kPropertyTypeInteger, 10, 1, 100);
+    mcp_server.AddTool(
+        "self.music.preferences",
+        "查询网络音乐和TF卡合并后的歌曲偏好统计。view=top返回排名，period=all按长期累计次数排名，period=30d按最近30天排名；view=recent返回最近30天播放记录（新到旧），包含播放来源和实际计时。仅统计用户主动播放；提醒自动播放及其续播不参与。歌曲标题完全相同的网络版和TF卡版合并统计。统计数据不可用时只影响本工具，不影响播放。",
+        PropertyList({preference_view, preference_period, preference_limit}),
+        [&app](const PropertyList& properties) -> ToolResult {
+            std::string result;
+            std::string error;
+            const bool success = app.MusicMcpPreferences(
+                properties["view"].value<std::string>(),
+                properties["period"].value<std::string>(),
+                properties["limit"].value<int>(), result, error);
+            return ParseApplicationResult(success, result, error);
+        });
+
     static Property local_query("query", kPropertyTypeString, std::string());
     local_query.SetMaxLength(128);
     static Property local_offset("offset", kPropertyTypeInteger, 0, 0, 100000);

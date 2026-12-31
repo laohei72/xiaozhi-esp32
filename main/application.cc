@@ -217,6 +217,24 @@ void Application::Initialize() {
     // while the device was off is settled exactly once, at boot.
     reminder_manager_.Init();
     music_history_manager_.Init();
+    music_preference_stats_manager_.Init();
+    DFPlayerController::GetInstance().SetPlaybackObserver(
+        [this](const DFPlayerController::PlaybackEvent& event) {
+            MusicPreferenceStatsManager::LocalEvent stats_event =
+                MusicPreferenceStatsManager::LocalEvent::kStopped;
+            switch (event.type) {
+                case DFPlayerController::PlaybackEventType::kStarted:
+                    stats_event = MusicPreferenceStatsManager::LocalEvent::kStarted; break;
+                case DFPlayerController::PlaybackEventType::kPaused:
+                    stats_event = MusicPreferenceStatsManager::LocalEvent::kPaused; break;
+                case DFPlayerController::PlaybackEventType::kCompleted:
+                    stats_event = MusicPreferenceStatsManager::LocalEvent::kCompleted; break;
+                case DFPlayerController::PlaybackEventType::kStopped:
+                    stats_event = MusicPreferenceStatsManager::LocalEvent::kStopped; break;
+            }
+            music_preference_stats_manager_.OnLocalPlaybackEvent(
+                stats_event, event.folder, event.track, event.monotonic_ms);
+        });
 
     // Setup the display
     auto display = board.GetDisplay();
@@ -1991,6 +2009,12 @@ void Application::TryStartPendingMusic() {
         [this, track](uint32_t id, MusicPlayer::Result playback_result) {
             const int64_t finished_unix = NowUnixSeconds();
             const uint64_t finished_monotonic = NowMonotonicMs();
+            auto stats_result = MusicPreferenceStatsManager::NetworkResult::kFailed;
+            if (playback_result == MusicPlayer::Result::kPaused) stats_result = MusicPreferenceStatsManager::NetworkResult::kPaused;
+            else if (playback_result == MusicPlayer::Result::kCompleted) stats_result = MusicPreferenceStatsManager::NetworkResult::kCompleted;
+            else if (playback_result == MusicPlayer::Result::kStopped) stats_result = MusicPreferenceStatsManager::NetworkResult::kStopped;
+            music_preference_stats_manager_.OnNetworkFinished(id, stats_result,
+                                                               finished_unix, finished_monotonic);
             Schedule([this, id, playback_result, track, finished_unix, finished_monotonic]() {
                 HandleMusicSessionFinished(id, playback_result, track, finished_unix,
                                            finished_monotonic);
@@ -2000,6 +2024,9 @@ void Application::TryStartPendingMusic() {
             const MusicPlayer::Track track_copy = started_track;
             const int64_t started_unix = NowUnixSeconds();
             const uint64_t started_monotonic = NowMonotonicMs();
+            music_preference_stats_manager_.OnNetworkStarted(
+                id, track_copy.title, track_copy.duration_ms, false,
+                started_unix, started_monotonic);
             Schedule([this, id, track_copy, started_unix, started_monotonic]() {
                 music_history_manager_.OnPlaybackStarted(track_copy, started_unix, started_monotonic);
                 ESP_LOGI(TAG, "Music history started for session %lu: %s",
@@ -2086,6 +2113,12 @@ void Application::MusicResumeTest() {
             [this, resume_track = music_player_.GetCurrentTrack()](uint32_t session_id, MusicPlayer::Result result) {
                 const int64_t finished_unix = NowUnixSeconds();
                 const uint64_t finished_monotonic = NowMonotonicMs();
+                auto stats_result = MusicPreferenceStatsManager::NetworkResult::kFailed;
+                if (result == MusicPlayer::Result::kPaused) stats_result = MusicPreferenceStatsManager::NetworkResult::kPaused;
+                else if (result == MusicPlayer::Result::kCompleted) stats_result = MusicPreferenceStatsManager::NetworkResult::kCompleted;
+                else if (result == MusicPlayer::Result::kStopped) stats_result = MusicPreferenceStatsManager::NetworkResult::kStopped;
+                music_preference_stats_manager_.OnNetworkFinished(
+                    session_id, stats_result, finished_unix, finished_monotonic);
                 Schedule([this, session_id, result, resume_track, finished_unix, finished_monotonic]() {
                     HandleMusicSessionFinished(session_id, result, resume_track,
                                                finished_unix, finished_monotonic);
@@ -2095,6 +2128,9 @@ void Application::MusicResumeTest() {
                 const MusicPlayer::Track track_copy = started_track;
                 const int64_t started_unix = NowUnixSeconds();
                 const uint64_t started_monotonic = NowMonotonicMs();
+                music_preference_stats_manager_.OnNetworkStarted(
+                    id, track_copy.title, track_copy.duration_ms, true,
+                    started_unix, started_monotonic);
                 Schedule([this, id, track_copy, started_unix, started_monotonic]() {
                     music_history_manager_.OnPlaybackStarted(track_copy, started_unix, started_monotonic);
                     ESP_LOGI(TAG, "Music history resumed for session %lu: %s",
@@ -2124,6 +2160,9 @@ void Application::MusicStopTest() {
             return;
         }
         if (!music_was_busy) {
+            music_preference_stats_manager_.OnNetworkFinished(
+                0, MusicPreferenceStatsManager::NetworkResult::kStopped,
+                NowUnixSeconds(), NowMonotonicMs());
             music_history_manager_.FinalizeActive("stopped", NowUnixSeconds(), NowMonotonicMs());
         }
         if (!music_player_.IsBusy() && GetDeviceState() == kDeviceStateIdle) {
@@ -2504,6 +2543,9 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
             music_history_replaced_ = old_session_busy;
             music_player_.Stop();
             if (!old_session_busy) {
+                music_preference_stats_manager_.OnNetworkFinished(
+                    0, MusicPreferenceStatsManager::NetworkResult::kStopped,
+                    NowUnixSeconds(), NowMonotonicMs());
                 music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
                 music_history_replaced_ = false;
             }
@@ -2576,6 +2618,9 @@ bool Application::MusicMcpControl(const std::string& action, const std::string& 
         music_history_replaced_ = false;
         music_player_.Stop();
         if (!music_was_busy) {
+            music_preference_stats_manager_.OnNetworkFinished(
+                0, MusicPreferenceStatsManager::NetworkResult::kStopped,
+                NowUnixSeconds(), NowMonotonicMs());
             music_history_manager_.FinalizeActive("stopped", NowUnixSeconds(), NowMonotonicMs());
         }
         result = R"({"accepted":true,"action":"stop","message":"已请求停止音乐并取消整个播放计划。"})";
@@ -2673,6 +2718,11 @@ bool Application::MusicMcpHistory(int limit, std::string& result, std::string& e
     }
     result = encoded.get();
     return true;
+}
+
+bool Application::MusicMcpPreferences(const std::string& view, const std::string& period,
+                                      int limit, std::string& result, std::string& error) const {
+    return music_preference_stats_manager_.GetStats(view, period, limit, result, error);
 }
 
 void Application::StartPcmTtsTest(bool use_azure) {
@@ -2976,6 +3026,7 @@ bool Application::StartTfCardAlarm(const ReminderTask& task) {
     }
 
     auto& player = DFPlayerController::GetInstance();
+    player.SetNextPlaybackStatsExcluded(true);
     const std::string response = player.PlayFolder(
         static_cast<uint8_t>(task.tf_folder), static_cast<uint8_t>(task.tf_track));
     CJsonUniquePtr root(cJSON_Parse(response.c_str()));
@@ -2983,6 +3034,7 @@ bool Application::StartTfCardAlarm(const ReminderTask& task) {
     const bool command_sent = cJSON_IsString(status) && status->valuestring != nullptr &&
                               std::strcmp(status->valuestring, "sent") == 0;
     if (!command_sent) {
+        player.SetNextPlaybackStatsExcluded(false);
         ESP_LOGW(TAG, "TF-card music reminder %lu could not start folder=%02d track=%03d: %s",
                  static_cast<unsigned long>(task.id), task.tf_folder, task.tf_track,
                  response.c_str());
@@ -3197,6 +3249,9 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
         music_alarm_started_ = false;
         if (replacing_paused_track &&
             music_player_.GetState() == MusicPlayer::State::kError) {
+            music_preference_stats_manager_.OnNetworkFinished(
+                0, MusicPreferenceStatsManager::NetworkResult::kStopped,
+                NowUnixSeconds(), NowMonotonicMs());
             music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
         }
         if (music_player_.GetState() == MusicPlayer::State::kError) {
@@ -3211,6 +3266,9 @@ bool Application::StartMusicAlarm(const ReminderTask& task) {
     }
 
     if (replacing_paused_track) {
+        music_preference_stats_manager_.OnNetworkFinished(
+            0, MusicPreferenceStatsManager::NetworkResult::kStopped,
+            NowUnixSeconds(), NowMonotonicMs());
         music_history_manager_.FinalizeActive("replaced", NowUnixSeconds(), NowMonotonicMs());
     }
     ESP_LOGI(TAG, "Accepted music alarm %lu: %s (%s)",

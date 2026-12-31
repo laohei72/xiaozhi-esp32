@@ -30,6 +30,7 @@
 #include "water/water_purifier_client.h"
 #include "music/music_player.h"
 #include "music/music_history_manager.h"
+#include "music/music_preference_stats_manager.h"
 #include "music/music_library_client.h"
 
 // Main event bits
@@ -148,6 +149,8 @@ public:
                          std::string& result, std::string& error);
     bool MusicMcpStatus(std::string& result, std::string& error) const;
     bool MusicMcpHistory(int limit, std::string& result, std::string& error) const;
+    bool MusicMcpPreferences(const std::string& view, const std::string& period,
+                             int limit, std::string& result, std::string& error) const;
     AudioService& GetAudioService() { return audio_service_; }
     // Reminder tasks (main/reminder/reminder_manager.*). Thread-safe, so the MCP tools call it
     // from wherever they run; the utterances are started by the main task only.
@@ -179,6 +182,7 @@ private:
     AudioService audio_service_;
     MusicPlayer music_player_;
     MusicHistoryManager music_history_manager_;
+    MusicPreferenceStatsManager music_preference_stats_manager_;
     MusicLibraryClient music_library_client_;
     std::vector<MusicPlayer::Track> music_test_songs_;
     // Keep the latest successful song snapshot available across MCP list calls.

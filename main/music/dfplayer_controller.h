@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 #include <atomic>
+#include <functional>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -21,6 +22,19 @@ class DFPlayerController {
 public:
     static DFPlayerController& GetInstance();
     bool Initialize();
+
+    enum class PlaybackEventType : uint8_t { kStarted, kPaused, kCompleted, kStopped };
+    struct PlaybackEvent {
+        PlaybackEventType type;
+        uint8_t folder;
+        uint16_t track;
+        uint64_t monotonic_ms;
+    };
+    using PlaybackObserver = std::function<void(const PlaybackEvent&)>;
+    void SetPlaybackObserver(PlaybackObserver observer);
+    void SetNextPlaybackStatsExcluded(bool excluded) {
+        next_playback_stats_excluded_.store(excluded);
+    }
 
     std::string Play(uint16_t track, uint8_t repeat_count = 1);
     std::string PlayFolder(uint8_t folder, uint8_t track, uint8_t repeat_count = 1);
@@ -61,6 +75,7 @@ private:
     bool RecoverModuleLocked();
     void StartPlaybackTrackingLocked(uint8_t repeat_count);
     void FreezePlaybackTimerLocked(int64_t now_ms);
+    void NotifyPlaybackObserverLocked(PlaybackEventType type, int64_t now_ms);
     bool ReplayCurrentTrackLocked();
     bool PrepareControlAfterPlaybackEndLocked();
     bool EnsureFolderTrackCountLocked(uint8_t folder, uint16_t& count,
@@ -107,6 +122,10 @@ private:
     std::atomic<uint32_t> rx_response_queue_drops_{0};
     TaskHandle_t playback_monitor_task_ = nullptr;
     bool playback_monitor_active_ = false;
+    PlaybackObserver playback_observer_;
+    std::atomic<bool> next_playback_stats_excluded_{false};
+    bool current_playback_stats_excluded_ = false;
+    bool stats_completion_event_consumed_ = false;
     uint8_t repeat_count_ = 1;
     uint8_t completed_play_count_ = 0;
     int64_t playback_elapsed_ms_ = 0;

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <chrono>
 #include <cstdio>
+#include <utility>
 #include <esp_err.h>
 #include <esp_timer.h>
 #include <esp_log.h>
@@ -28,6 +29,11 @@ const char* BusyStateName(int level) {
 }
 }
 DFPlayerController& DFPlayerController::GetInstance(){static DFPlayerController v;return v;}
+void DFPlayerController::SetPlaybackObserver(PlaybackObserver observer) {
+ std::unique_lock<std::timed_mutex> lock(mutex_,std::defer_lock);
+ if(!lock.try_lock_for(std::chrono::milliseconds(kLockMs)))return;
+ playback_observer_=std::move(observer);
+}
 bool DFPlayerController::Initialize(){
  std::unique_lock<std::timed_mutex> l(mutex_,std::defer_lock);
  if(!l.try_lock_for(std::chrono::milliseconds(kLockMs)))return false;
@@ -145,6 +151,7 @@ void DFPlayerController::StartPlaybackTrackingLocked(uint8_t repeat_count) {
  folder_sequence_repeat_count_=1;folder_sequence_completed_rounds_=0;
  folder_sequence_tracks_.fill(DFPlayerTrackRef{});folder_sequence_index_=0;folder_sequence_attempts_=0;folder_sequence_start_deadline_ms_=0;folder_sequence_skipped_=0;
  folder_stopped_confirmations_=0;busy_state_mismatch_samples_=0;busy_mismatch_recovery_attempted_=false;playback_finished_event_pending_=false;playback_finished_event_track_=0;
+ stats_completion_event_consumed_=false;
  playback_monitor_active_=true;
 }
 void DFPlayerController::ClearFolderSequenceEventsLocked() {
@@ -152,7 +159,10 @@ void DFPlayerController::ClearFolderSequenceEventsLocked() {
  if(playback_event_queue_!=nullptr){uint16_t stale=0;while(xQueueReceive(playback_event_queue_,&stale,0)==pdTRUE){}}
 }
 void DFPlayerController::FailFolderSequenceLocked(const char* reason) {
- FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ const int64_t now_ms=esp_timer_get_time()/1000;
+ if(playback_seen_playing_||playback_segment_active_||monitor_paused_)
+  NotifyPlaybackObserverLocked(PlaybackEventType::kStopped,now_ms);
+ FreezePlaybackTimerLocked(now_ms);
  folder_sequence_active_=false;playback_monitor_active_=false;monitor_paused_=false;
  folder_sequence_state_=FolderSequenceState::kFault;sequence_fault_=true;
  playback_confirmed_=false;player_state_valid_=false;player_reported_state_=-1;
@@ -178,11 +188,22 @@ void DFPlayerController::FreezePlaybackTimerLocked(int64_t now_ms) {
   playback_segment_active_ = false;
  }
 }
+void DFPlayerController::NotifyPlaybackObserverLocked(PlaybackEventType type, int64_t now_ms) {
+ if(current_playback_stats_excluded_||!playback_observer_||current_folder_<=0||
+    current_folder_>99||current_track_<=0||current_track_>255)return;
+ const PlaybackEvent event{type,static_cast<uint8_t>(current_folder_),
+                           static_cast<uint16_t>(current_track_),
+                           static_cast<uint64_t>(std::max<int64_t>(0,now_ms))};
+ // Observer contract: enqueue only; never call back into DFPlayer or perform file I/O here.
+ playback_observer_(event);
+}
 bool DFPlayerController::ReplayCurrentTrackLocked() {
  if (current_track_ <= 0) return false;
  const uint8_t command = current_folder_ > 0 ? 0x0F : 0x03;
  const uint16_t parameter = current_folder_ > 0 ? static_cast<uint16_t>((current_folder_ << 8) | current_track_) : static_cast<uint16_t>(current_track_);
- return SendCommandLocked(command, parameter, current_folder_ > 0);
+ const bool sent = SendCommandLocked(command, parameter, current_folder_ > 0);
+ if (sent) stats_completion_event_consumed_ = false;
+ return sent;
 }
 
 // Some DFPlayer firmware revisions ignore the first control command after a
@@ -227,7 +248,10 @@ void DFPlayerController::ResetPlaybackSessionLocked() {
  // Start a new software playback session without sending a stop command.
  // The DFPlayer accepts a new track command directly; 0x42 may continue to
  // report the previous track as playing during a track switch.
- FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ const int64_t now_ms=esp_timer_get_time()/1000;
+ if(playback_seen_playing_||playback_segment_active_||monitor_paused_)
+  NotifyPlaybackObserverLocked(PlaybackEventType::kStopped,now_ms);
+ FreezePlaybackTimerLocked(now_ms);
  playback_monitor_active_=false;
  folder_sequence_active_=false;
  folder_sequence_state_=FolderSequenceState::kIdle;
@@ -243,6 +267,8 @@ void DFPlayerController::ResetPlaybackSessionLocked() {
  target_track_valid_=false;
  current_track_=0;
  current_folder_=-1;
+ current_playback_stats_excluded_=next_playback_stats_excluded_.exchange(false);
+  stats_completion_event_consumed_=false;
  folder_sequence_track_count_=0;
  folder_sequence_repeat_count_=1;folder_sequence_completed_rounds_=0;
  folder_sequence_tracks_.fill(DFPlayerTrackRef{});
@@ -295,6 +321,11 @@ bool DFPlayerController::SendFolderSequenceTrackAttemptLocked() {
 void DFPlayerController::CompleteFolderSequenceTrackLocked(const char* reason,bool skipped) {
  if(!folder_sequence_active_)return;
  const DFPlayerTrackRef completed_track=folder_sequence_tracks_[folder_sequence_index_];
+ const int64_t completed_at_ms=esp_timer_get_time()/1000;
+ if(!skipped&&!playback_seen_playing_&&!playback_segment_active_)
+  NotifyPlaybackObserverLocked(PlaybackEventType::kStarted,completed_at_ms);
+ NotifyPlaybackObserverLocked(skipped?PlaybackEventType::kStopped:PlaybackEventType::kCompleted,
+                              completed_at_ms);
  ++folder_sequence_completed_;
  if(skipped)++folder_sequence_skipped_;
  ++folder_sequence_index_;
@@ -332,7 +363,19 @@ void DFPlayerController::DrainPlaybackEventsLocked() {
  if(playback_event_queue_==nullptr)return;
  uint16_t track=0;
  while(xQueueReceive(playback_event_queue_,&track,0)==pdTRUE){
-  if(!folder_sequence_active_){ESP_LOGW(TAG,"0x3D event ignored: no active folder sequence (event_track=%u)",track);continue;}
+  if(!folder_sequence_active_){
+    if(playback_monitor_active_&&!monitor_paused_&&!last_control_stopped_&&
+       current_folder_>0&&current_track_>0&&track==static_cast<uint16_t>(current_track_)&&
+       !playback_seen_playing_&&!stats_completion_event_consumed_){
+     const int64_t completed_at_ms=esp_timer_get_time()/1000;
+     NotifyPlaybackObserverLocked(PlaybackEventType::kStarted,completed_at_ms);
+     NotifyPlaybackObserverLocked(PlaybackEventType::kCompleted,completed_at_ms);
+     stats_completion_event_consumed_=true;
+    }else{
+     ESP_LOGW(TAG,"0x3D event ignored: no matching active single track (event_track=%u)",track);
+    }
+    continue;
+   }
   if(track!=0&&track!=static_cast<uint16_t>(current_track_)){ESP_LOGW(TAG,"0x3D event ignored: event track=%u does not match current folder=%02d track=%03d",track,current_folder_,current_track_);continue;}
   if(track!=0){
    uint16_t same_number_count=0;
@@ -383,6 +426,8 @@ bool DFPlayerController::RecoverModuleLocked() {
  if(failed_sequence)folder_sequence_state_=FolderSequenceState::kRecovering;
  folder_sequence_active_=false;playback_monitor_active_=false;monitor_paused_=false;
  playback_confirmed_=false;player_state_valid_=false;player_reported_state_=-1;
+ const int64_t recovery_at_ms=esp_timer_get_time()/1000;
+ if(playback_segment_active_)NotifyPlaybackObserverLocked(PlaybackEventType::kPaused,recovery_at_ms);
  playback_seen_playing_=false;playback_segment_active_=false;folder_stopped_confirmations_=0;busy_state_mismatch_samples_=0;
  consecutive_status_query_failures_=0;ClearFolderSequenceEventsLocked();
  if(uart_response_queue_!=nullptr){UartResponse stale{};while(xQueueReceive(uart_response_queue_,&stale,0)==pdTRUE){}}
@@ -397,6 +442,7 @@ bool DFPlayerController::RecoverModuleLocked() {
  target_track_valid_=false;current_track_=0;current_folder_=-1;
  last_control_paused_=false;last_control_stopped_=false;
  auto fail=[&](const char* step){
+  NotifyPlaybackObserverLocked(PlaybackEventType::kStopped,esp_timer_get_time()/1000);
   playback_monitor_active_=false;folder_sequence_active_=false;
   player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
   if(failed_sequence){folder_sequence_state_=FolderSequenceState::kFault;sequence_fault_=true;}
@@ -495,7 +541,11 @@ void DFPlayerController::MonitorPlayback() {
  const int64_t now_ms=esp_timer_get_time()/1000;
  if(state==1){
   playback_seen_playing_=true; // module-reported, not acoustically confirmed
-  if(!playback_segment_active_){playback_segment_active_=true;playback_segment_start_ms_=now_ms;}
+  if(!playback_segment_active_){
+   playback_segment_active_=true;playback_segment_start_ms_=now_ms;
+   if(!stats_completion_event_consumed_)
+    NotifyPlaybackObserverLocked(PlaybackEventType::kStarted,now_ms);
+  }
   if(folder_sequence_active_)folder_stopped_confirmations_=0;
   // 0x42 can remain stuck at "playing" after the hardware has become idle.
   // Require five consecutive 1-second samples with BUSY high before recovery;
@@ -522,6 +572,7 @@ void DFPlayerController::MonitorPlayback() {
  }
  if(state==2){
   if(folder_sequence_active_)folder_stopped_confirmations_=0;
+  if(playback_segment_active_)NotifyPlaybackObserverLocked(PlaybackEventType::kPaused,now_ms);
   FreezePlaybackTimerLocked(now_ms);
   return;
  }
@@ -540,6 +591,8 @@ void DFPlayerController::MonitorPlayback() {
   CompleteFolderSequenceTrackLocked("two consecutive stopped 0x42 reports");
   return;
  }
+ stats_completion_event_consumed_=true;
+ NotifyPlaybackObserverLocked(PlaybackEventType::kCompleted,now_ms);
  if(completed_play_count_<repeat_count_)++completed_play_count_;
  if(completed_play_count_>=repeat_count_){playback_monitor_active_=false;player_reported_state_=0;player_state_valid_=true;return;}
  if(!PrepareControlAfterPlaybackEndLocked()){playback_monitor_active_=false;player_state_valid_=false;playback_confirmed_=false;return;}
@@ -826,7 +879,9 @@ std::string DFPlayerController::TogglePlayPause(){
  if(state==1){
   last_command_="pause";
   if(!SendCommandLocked(0x0E,0))return ResultLocked("failed",false,"暂停命令发送失败","local_player_command_failed");
-  FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+  const int64_t pause_at_ms=esp_timer_get_time()/1000;
+  if(playback_segment_active_)NotifyPlaybackObserverLocked(PlaybackEventType::kPaused,pause_at_ms);
+  FreezePlaybackTimerLocked(pause_at_ms);
   monitor_paused_=true;last_control_paused_=true;last_control_stopped_=false;
   player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
   return ResultLocked("sent",false,"暂停命令已发送，播放状态待重新读取");
@@ -854,7 +909,9 @@ std::string DFPlayerController::Pause(){
  last_command_="pause";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(!SendCommandLocked(0x0E,0))return ResultLocked("failed",false,"暂停命令发送失败","local_player_command_failed");
- FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ const int64_t pause_at_ms=esp_timer_get_time()/1000;
+ if(playback_segment_active_)NotifyPlaybackObserverLocked(PlaybackEventType::kPaused,pause_at_ms);
+ FreezePlaybackTimerLocked(pause_at_ms);
  monitor_paused_=true;last_control_paused_=true;last_control_stopped_=false;
  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
  return ResultLocked("sent",false,"暂停命令已发送，播放状态待重新读取");
@@ -871,7 +928,9 @@ std::string DFPlayerController::PauseIfPlaying(){
  if(state!=1)return ResultLocked("unchanged",true,"DFPlayer当前未报告正在播放，未发送暂停命令");
  last_command_="pause";
  if(!SendCommandLocked(0x0E,0))return ResultLocked("failed",false,"暂停命令发送失败","local_player_command_failed");
- FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ const int64_t pause_at_ms=esp_timer_get_time()/1000;
+ if(playback_segment_active_)NotifyPlaybackObserverLocked(PlaybackEventType::kPaused,pause_at_ms);
+ FreezePlaybackTimerLocked(pause_at_ms);
  monitor_paused_=true;last_control_paused_=true;last_control_stopped_=false;
  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
  return ResultLocked("sent",false,"DFPlayer报告正在播放，暂停命令已发送，状态待重新读取");
@@ -902,7 +961,9 @@ std::string DFPlayerController::Stop(){
  last_command_="stop";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"停止命令发送失败","local_player_command_failed");
- FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ const int64_t stop_at_ms=esp_timer_get_time()/1000;
+ NotifyPlaybackObserverLocked(PlaybackEventType::kStopped,stop_at_ms);
+ FreezePlaybackTimerLocked(stop_at_ms);
  playback_monitor_active_=false;monitor_paused_=false;last_control_paused_=false;last_control_stopped_=true;
  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
  folder_sequence_active_=false;folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
@@ -980,7 +1041,9 @@ std::string DFPlayerController::Sleep(){
  last_command_="sleep";
  if(!ReadyLocked())return ResultLocked("error",false,"本地播放器尚未初始化","local_player_not_ready");
  if(!SendCommandLocked(0x16,0))return ResultLocked("failed",false,"休眠前停止播放命令发送失败","local_player_command_failed");
- FreezePlaybackTimerLocked(esp_timer_get_time()/1000);
+ const int64_t stop_at_ms=esp_timer_get_time()/1000;
+ NotifyPlaybackObserverLocked(PlaybackEventType::kStopped,stop_at_ms);
+ FreezePlaybackTimerLocked(stop_at_ms);
  playback_monitor_active_=false;monitor_paused_=false;last_control_paused_=false;last_control_stopped_=true;
  player_reported_state_=-1;player_state_valid_=false;playback_confirmed_=false;
  folder_sequence_active_=false;folder_sequence_state_=FolderSequenceState::kIdle;sequence_fault_=false;
