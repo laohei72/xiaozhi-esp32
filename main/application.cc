@@ -11,6 +11,7 @@
 #include "reminder/reminder_tools.h"
 #include "music/music_tools.h"
 #include "music/music_index_http_server.h"
+#include "music/music_index_manager.h"
 #include "music/wifi_ota_http_server.h"
 #include "wifi_log_server.h"
 #include "music/dfplayer_controller.h"
@@ -234,6 +235,13 @@ void Application::Initialize() {
             }
             music_preference_stats_manager_.OnLocalPlaybackEvent(
                 stats_event, event.folder, event.track, event.monotonic_ms);
+            if (event.type == DFPlayerController::PlaybackEventType::kCompleted ||
+                event.type == DFPlayerController::PlaybackEventType::kStopped) {
+                Schedule([this, event]() {
+                    HandleRecommendedLocalEvent(static_cast<int>(event.type),
+                                                 event.folder, event.track);
+                });
+            }
         });
 
     // Setup the display
@@ -1572,6 +1580,7 @@ void Application::HandleStateChangedEvent() {
             // New user-selected music is lower priority than reminders and only starts in Idle.
             if (new_state == kDeviceStateIdle) {
                 TryStartPendingMusicAlarm();
+                TryStartPendingRecommendation();
                 TryStartPendingMusic();
             }
             // Keep a just-raised network error visible. SetDeviceState(idle)
@@ -1936,6 +1945,25 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
     ESP_LOGI(TAG, "Music session %lu finished: %s", static_cast<unsigned long>(session_id),
              MusicPlayer::GetResultName(result));
 
+    if (recommendation_active_ && recommendation_index_ < recommendation_tracks_.size() &&
+        !recommendation_tracks_[recommendation_index_].local &&
+        recommendation_tracks_[recommendation_index_].network_track.id == finished_track.id) {
+        if (result == MusicPlayer::Result::kCompleted ||
+            result == MusicPlayer::Result::kHttpError ||
+            result == MusicPlayer::Result::kInvalidResponse ||
+            result == MusicPlayer::Result::kAudioError ||
+            result == MusicPlayer::Result::kTaskCreateFailed) {
+            recommendation_active_ = false;
+            recommendation_pending_ = true;
+            ++recommendation_index_;
+        } else if (result == MusicPlayer::Result::kStopped) {
+            recommendation_active_ = false;
+            recommendation_pending_ = false;
+            recommendation_tracks_.clear();
+            recommendation_index_ = 0;
+        }
+    }
+
     const bool belongs_to_active_plan =
         music_plan_active_ && music_plan_index_ < music_plan_tracks_.size() &&
         music_plan_tracks_[music_plan_index_].id == finished_track.id;
@@ -1972,6 +2000,7 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
         } else if (!pending_music_reminder_) {
             audio_service_.EnableWakeWordDetection(true);
             TryStartPendingMusicAlarm();
+            TryStartPendingRecommendation();
             TryStartPendingMusic();
         }
     }
@@ -1991,7 +2020,7 @@ void Application::TryStartPendingMusicAlarm() {
 }
 
 void Application::TryStartPendingMusic() {
-    if (!pending_music_play_) return;
+    if (recommendation_pending_ || recommendation_active_ || !pending_music_play_) return;
     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
         pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
         pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
@@ -2723,6 +2752,333 @@ bool Application::MusicMcpHistory(int limit, std::string& result, std::string& e
 bool Application::MusicMcpPreferences(const std::string& view, const std::string& period,
                                       int limit, std::string& result, std::string& error) const {
     return music_preference_stats_manager_.GetStats(view, period, limit, result, error);
+}
+
+
+bool Application::MusicMcpRecommend(const std::string& kind, std::string& result,
+                                    std::string& error) {
+    if (kind != "favorite" && kind != "recent") {
+        error = "kind 必须为 favorite 或 recent。";
+        return false;
+    }
+    std::string ranking_json;
+    if (!music_preference_stats_manager_.GetStats(
+            "top", kind == "favorite" ? "all" : "30d", 3, ranking_json, error)) {
+        return false;
+    }
+    CJsonUniquePtr ranking(cJSON_Parse(ranking_json.c_str()));
+    const cJSON* ranked_songs = ranking ? cJSON_GetObjectItemCaseSensitive(ranking.get(), "songs") : nullptr;
+    if (!cJSON_IsArray(ranked_songs)) {
+        error = "无法读取歌曲偏好排名。";
+        return false;
+    }
+
+    std::vector<DFPlayerTrackRef> local_tracks;
+    std::string local_error;
+    MusicIndexManager::GetAllTracks(local_tracks, local_error);
+
+    std::string recent_json;
+    std::unordered_map<std::string, std::pair<int64_t, bool>> latest_source;
+    std::string ignored_error;
+    if (music_preference_stats_manager_.GetStats("recent", "30d", 100, recent_json, ignored_error)) {
+        CJsonUniquePtr recent(cJSON_Parse(recent_json.c_str()));
+        const cJSON* records = recent ? cJSON_GetObjectItemCaseSensitive(recent.get(), "records") : nullptr;
+        if (cJSON_IsArray(records)) {
+            const cJSON* item = nullptr;
+            cJSON_ArrayForEach(item, records) {
+                const cJSON* title = cJSON_GetObjectItemCaseSensitive(item, "title");
+                const cJSON* played = cJSON_GetObjectItemCaseSensitive(item, "played_at");
+                const cJSON* source = cJSON_GetObjectItemCaseSensitive(item, "source");
+                if (!cJSON_IsString(title) || !cJSON_IsNumber(played) ||
+                    !cJSON_IsString(source)) continue;
+                auto& latest = latest_source[title->valuestring];
+                if (played->valuedouble > static_cast<double>(latest.first)) {
+                    latest.first = static_cast<int64_t>(played->valuedouble);
+                    latest.second = std::string(source->valuestring) == "tf_card";
+                }
+            }
+        }
+    }
+
+    std::vector<RecommendedTrack> selected;
+    int unavailable = 0;
+    const cJSON* ranked = nullptr;
+    cJSON_ArrayForEach(ranked, ranked_songs) {
+        const cJSON* title_field = cJSON_GetObjectItemCaseSensitive(ranked, "title");
+        if (!cJSON_IsString(title_field) || title_field->valuestring == nullptr) continue;
+        const std::string title = title_field->valuestring;
+        const auto network_it = std::find_if(music_test_songs_.begin(), music_test_songs_.end(),
+            [&title](const MusicPlayer::Track& track) { return track.title == title; });
+        DFPlayerTrackRef local_ref{};
+        bool local_found = false;
+        for (const auto& candidate : local_tracks) {
+            std::string local_title;
+            if (MusicIndexManager::GetTrackName(candidate.folder, candidate.track, local_title) &&
+                local_title == title) {
+                local_ref = candidate;
+                local_found = true;
+                break;
+            }
+        }
+        const bool network_found = music_library_list_ready_for_mcp_ &&
+                                   network_it != music_test_songs_.end();
+        if (!network_found && !local_found) {
+            ++unavailable;
+            continue;
+        }
+
+        bool choose_local = local_found && !network_found;
+        if (local_found && network_found) {
+            const auto source_it = latest_source.find(title);
+            choose_local = source_it != latest_source.end() && source_it->second.second;
+        }
+        RecommendedTrack item;
+        item.local = choose_local;
+        item.title = title;
+        if (choose_local) {
+            item.folder = local_ref.folder;
+            item.track = local_ref.track;
+        } else {
+            item.network_track = *network_it;
+        }
+        selected.push_back(std::move(item));
+    }
+
+    if (selected.empty()) {
+        error = "排名中的歌曲在当前可用的网络曲库和TF卡曲库中都没有找到，未启动播放。";
+        return false;
+    }
+    if (music_player_.IsBusy() || music_plan_active_ || pending_music_play_ ||
+        recommendation_active_ || recommendation_pending_) {
+        error = "当前已有音乐播放或播放计划，请先结束当前播放再请求推荐歌曲。";
+        return false;
+    }
+
+    recommendation_tracks_ = std::move(selected);
+    recommendation_index_ = 0;
+    recommendation_pending_ = true;
+    recommendation_active_ = false;
+    const auto device_state = GetDeviceState();
+    music_exit_after_tts_ = device_state != kDeviceStateIdle;
+    music_exit_tts_started_ = device_state == kDeviceStateSpeaking;
+    TryStartPendingRecommendation();
+
+    CJsonUniquePtr response(cJSON_CreateObject());
+    cJSON* songs = cJSON_CreateArray();
+    if (!response || songs == nullptr) {
+        if (songs != nullptr) cJSON_Delete(songs);
+        error = "无法创建推荐播放响应。";
+        return false;
+    }
+    for (const auto& item : recommendation_tracks_) {
+        cJSON* song = cJSON_CreateObject();
+        if (song == nullptr) {
+            cJSON_Delete(songs);
+            error = "无法创建推荐歌曲条目。";
+            return false;
+        }
+        cJSON_AddStringToObject(song, "title", item.title.c_str());
+        cJSON_AddStringToObject(song, "source", item.local ? "tf_card" : "network");
+        cJSON_AddItemToArray(songs, song);
+    }
+    cJSON_AddStringToObject(response.get(), "kind", kind.c_str());
+    cJSON_AddNumberToObject(response.get(), "selected_count",
+                            static_cast<double>(recommendation_tracks_.size()));
+    cJSON_AddNumberToObject(response.get(), "unavailable_count", unavailable);
+    cJSON_AddBoolToObject(response.get(), "queued", recommendation_pending_);
+    cJSON_AddItemToObject(response.get(), "songs", songs);
+    CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(response.get()));
+    if (!encoded) {
+        error = "无法编码推荐播放响应。";
+        return false;
+    }
+    result = encoded.get();
+    return true;
+}
+
+bool Application::MusicMcpTimeStats(std::string& result, std::string& error) const {
+    std::string recent_json;
+    if (!music_preference_stats_manager_.GetStats("recent", "30d", 100,
+                                                   recent_json, error)) return false;
+    CJsonUniquePtr recent(cJSON_Parse(recent_json.c_str()));
+    const cJSON* records = recent ? cJSON_GetObjectItemCaseSensitive(recent.get(), "records") : nullptr;
+    if (!cJSON_IsArray(records) || cJSON_GetArraySize(records) == 0) {
+        error = "最近30天没有可用于分析的有效播放记录。";
+        return false;
+    }
+
+    struct Slot {
+        const char* name;
+        int begin;
+        int end;
+        int count = 0;
+        std::vector<std::pair<std::string, int>> songs;
+    };
+    Slot slots[] = {
+        {"早晨 6:00-9:00", 6, 9},
+        {"上午 9:00-12:00", 9, 12},
+        {"下午 12:00-18:00", 12, 18},
+        {"晚上 18:00-22:00", 18, 22},
+        {"夜间 22:00-次日6:00", 22, 6}
+    };
+    const cJSON* item = nullptr;
+    cJSON_ArrayForEach(item, records) {
+        const cJSON* title = cJSON_GetObjectItemCaseSensitive(item, "title");
+        const cJSON* played = cJSON_GetObjectItemCaseSensitive(item, "played_at");
+        if (!cJSON_IsString(title) || !cJSON_IsNumber(played)) continue;
+        const time_t timestamp = static_cast<time_t>(played->valuedouble);
+        struct tm local_time {};
+        if (localtime_r(&timestamp, &local_time) == nullptr) continue;
+        int slot_index = local_time.tm_hour >= 6 && local_time.tm_hour < 9 ? 0 :
+                         local_time.tm_hour >= 9 && local_time.tm_hour < 12 ? 1 :
+                         local_time.tm_hour >= 12 && local_time.tm_hour < 18 ? 2 :
+                         local_time.tm_hour >= 18 && local_time.tm_hour < 22 ? 3 : 4;
+        Slot& slot = slots[slot_index];
+        ++slot.count;
+        auto found = std::find_if(slot.songs.begin(), slot.songs.end(),
+            [title](const auto& entry) { return entry.first == title->valuestring; });
+        if (found == slot.songs.end()) slot.songs.emplace_back(title->valuestring, 1);
+        else ++found->second;
+    }
+
+    int most_active = -1;
+    CJsonUniquePtr response(cJSON_CreateObject());
+    cJSON* slot_array = cJSON_CreateArray();
+    if (!response || slot_array == nullptr) {
+        if (slot_array != nullptr) cJSON_Delete(slot_array);
+        error = "无法创建听歌时间统计响应。";
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); ++i) {
+        Slot& slot = slots[i];
+        if (most_active < 0 || slot.count > slots[most_active].count) most_active = static_cast<int>(i);
+        std::stable_sort(slot.songs.begin(), slot.songs.end(),
+            [](const auto& a, const auto& b) { return a.second > b.second; });
+        cJSON* entry = cJSON_CreateObject();
+        cJSON* top_songs = cJSON_CreateArray();
+        if (entry == nullptr || top_songs == nullptr) {
+            if (entry != nullptr) cJSON_Delete(entry);
+            if (top_songs != nullptr) cJSON_Delete(top_songs);
+            cJSON_Delete(slot_array);
+            error = "无法创建听歌时间段条目。";
+            return false;
+        }
+        for (size_t j = 0; j < slot.songs.size() && j < 3; ++j) {
+            cJSON* song = cJSON_CreateObject();
+            if (song == nullptr) continue;
+            cJSON_AddStringToObject(song, "title", slot.songs[j].first.c_str());
+            cJSON_AddNumberToObject(song, "play_count", slot.songs[j].second);
+            cJSON_AddItemToArray(top_songs, song);
+        }
+        cJSON_AddStringToObject(entry, "time_slot", slot.name);
+        cJSON_AddNumberToObject(entry, "play_count", slot.count);
+        cJSON_AddItemToObject(entry, "top_songs", top_songs);
+        cJSON_AddItemToArray(slot_array, entry);
+    }
+    cJSON_AddNumberToObject(response.get(), "sample_size", cJSON_GetArraySize(records));
+    cJSON_AddNumberToObject(response.get(), "period_days", 30);
+    cJSON_AddStringToObject(response.get(), "most_active_time_slot",
+                            most_active >= 0 ? slots[most_active].name : "unknown");
+    cJSON_AddItemToObject(response.get(), "time_slots", slot_array);
+    CJsonStringUniquePtr encoded(cJSON_PrintUnformatted(response.get()));
+    if (!encoded) {
+        error = "无法编码听歌时间统计响应。";
+        return false;
+    }
+    result = encoded.get();
+    return true;
+}
+
+void Application::TryStartPendingRecommendation() {
+    if (!recommendation_pending_ || recommendation_active_ ||
+        GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
+        pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+        pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
+        pending_reminder_after_chime_.has_value() || reminder_response_listening_ ||
+        reminder_repeat_task_.has_value()) return;
+
+    ReminderTask due_task;
+    if (reminder_manager_.TakeNextDueTask(due_task)) {
+        pending_music_reminder_ = due_task;
+        return;
+    }
+    if (pending_music_play_ || music_plan_active_) return;
+
+    while (recommendation_index_ < recommendation_tracks_.size()) {
+        const RecommendedTrack track = recommendation_tracks_[recommendation_index_];
+        if (track.local) {
+            const std::string response = DFPlayerController::GetInstance().PlayFolder(
+                track.folder, track.track);
+            CJsonUniquePtr parsed(cJSON_Parse(response.c_str()));
+            const cJSON* status = parsed ? cJSON_GetObjectItemCaseSensitive(parsed.get(), "status") : nullptr;
+            if (cJSON_IsString(status) && std::string(status->valuestring) == "sent") {
+                recommendation_active_ = true;
+                recommendation_pending_ = false;
+                return;
+            }
+            ESP_LOGW(TAG, "Recommended TF-card track unavailable; skipping without source fallback: %s",
+                     track.title.c_str());
+            ++recommendation_index_;
+            continue;
+        }
+
+        audio_service_.EnableVoiceProcessing(false);
+        const bool started = music_player_.Play(kMusicServerBaseUrl, track.network_track,
+            [this, track](uint32_t id, MusicPlayer::Result playback_result) {
+                const int64_t finished_unix = NowUnixSeconds();
+                const uint64_t finished_monotonic = NowMonotonicMs();
+                auto stats_result = MusicPreferenceStatsManager::NetworkResult::kFailed;
+                if (playback_result == MusicPlayer::Result::kPaused) stats_result = MusicPreferenceStatsManager::NetworkResult::kPaused;
+                else if (playback_result == MusicPlayer::Result::kCompleted) stats_result = MusicPreferenceStatsManager::NetworkResult::kCompleted;
+                else if (playback_result == MusicPlayer::Result::kStopped) stats_result = MusicPreferenceStatsManager::NetworkResult::kStopped;
+                music_preference_stats_manager_.OnNetworkFinished(id, stats_result,
+                                                                   finished_unix, finished_monotonic);
+                Schedule([this, id, playback_result, track, finished_unix, finished_monotonic]() {
+                    HandleMusicSessionFinished(id, playback_result, track.network_track,
+                                               finished_unix, finished_monotonic);
+                });
+            },
+            [this, track](uint32_t id, const MusicPlayer::Track& started_track) {
+                const MusicPlayer::Track copy = started_track;
+                const int64_t started_unix = NowUnixSeconds();
+                const uint64_t started_monotonic = NowMonotonicMs();
+                music_preference_stats_manager_.OnNetworkStarted(
+                    id, copy.title, copy.duration_ms, false, started_unix, started_monotonic);
+                Schedule([this, copy, started_unix, started_monotonic]() {
+                    music_history_manager_.OnPlaybackStarted(copy, started_unix, started_monotonic);
+                });
+            });
+        if (started) {
+            recommendation_active_ = true;
+            recommendation_pending_ = false;
+            return;
+        }
+        ESP_LOGW(TAG, "Recommended network track unavailable; skipping without source fallback: %s",
+                 track.title.c_str());
+        ++recommendation_index_;
+    }
+
+    recommendation_pending_ = false;
+    recommendation_active_ = false;
+    recommendation_tracks_.clear();
+    recommendation_index_ = 0;
+}
+
+void Application::HandleRecommendedLocalEvent(int event_type, uint8_t folder, uint16_t track) {
+    if (!recommendation_active_ || recommendation_index_ >= recommendation_tracks_.size()) return;
+    const RecommendedTrack& current = recommendation_tracks_[recommendation_index_];
+    if (!current.local || current.folder != folder || current.track != track) return;
+    if (event_type == static_cast<int>(DFPlayerController::PlaybackEventType::kCompleted)) {
+        recommendation_active_ = false;
+        recommendation_pending_ = true;
+        ++recommendation_index_;
+        TryStartPendingRecommendation();
+    } else if (event_type == static_cast<int>(DFPlayerController::PlaybackEventType::kStopped)) {
+        recommendation_active_ = false;
+        recommendation_pending_ = false;
+        recommendation_tracks_.clear();
+        recommendation_index_ = 0;
+    }
 }
 
 void Application::StartPcmTtsTest(bool use_azure) {
