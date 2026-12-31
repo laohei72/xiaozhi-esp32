@@ -236,7 +236,8 @@ void Application::Initialize() {
             }
             music_preference_stats_manager_.OnLocalPlaybackEvent(
                 stats_event, event.folder, event.track, event.monotonic_ms);
-            if (event.type == DFPlayerController::PlaybackEventType::kCompleted ||
+            if (event.type == DFPlayerController::PlaybackEventType::kStarted ||
+                event.type == DFPlayerController::PlaybackEventType::kCompleted ||
                 event.type == DFPlayerController::PlaybackEventType::kStopped) {
                 Schedule([this, event]() {
                     HandleRecommendedLocalEvent(static_cast<int>(event.type),
@@ -2849,7 +2850,13 @@ bool Application::MusicMcpRecommend(const std::string& kind, std::string& result
         error = "排名中的歌曲在当前可用的网络曲库和TF卡曲库中都没有找到，未启动播放。";
         return false;
     }
-    if (music_player_.IsBusy() || music_plan_active_ || pending_music_play_ ||
+    CJsonUniquePtr local_status(cJSON_Parse(DFPlayerController::GetInstance().Status().c_str()));
+    const cJSON* local_state = local_status
+        ? cJSON_GetObjectItemCaseSensitive(local_status.get(), "player_reported_state") : nullptr;
+    const bool local_busy = cJSON_IsString(local_state) && local_state->valuestring != nullptr &&
+        (std::string(local_state->valuestring) == "playing" ||
+         std::string(local_state->valuestring) == "paused");
+    if (music_player_.IsBusy() || local_busy || music_plan_active_ || pending_music_play_ ||
         recommendation_active_ || recommendation_pending_) {
         error = "当前已有音乐播放或播放计划，请先结束当前播放再请求推荐歌曲。";
         return false;
@@ -3008,6 +3015,7 @@ void Application::TryStartPendingRecommendation() {
     while (recommendation_index_ < recommendation_tracks_.size()) {
         const RecommendedTrack track = recommendation_tracks_[recommendation_index_];
         if (track.local) {
+            recommendation_local_started_ = false;
             const std::string response = DFPlayerController::GetInstance().PlayFolder(
                 track.folder, track.track);
             CJsonUniquePtr parsed(cJSON_Parse(response.c_str()));
@@ -3069,13 +3077,20 @@ void Application::HandleRecommendedLocalEvent(int event_type, uint8_t folder, ui
     if (!recommendation_active_ || recommendation_index_ >= recommendation_tracks_.size()) return;
     const RecommendedTrack& current = recommendation_tracks_[recommendation_index_];
     if (!current.local || current.folder != folder || current.track != track) return;
+    if (event_type == static_cast<int>(DFPlayerController::PlaybackEventType::kStarted)) {
+        recommendation_local_started_ = true;
+        return;
+    }
+    if (!recommendation_local_started_) return;
     if (event_type == static_cast<int>(DFPlayerController::PlaybackEventType::kCompleted)) {
         recommendation_active_ = false;
+        recommendation_local_started_ = false;
         recommendation_pending_ = true;
         ++recommendation_index_;
         TryStartPendingRecommendation();
     } else if (event_type == static_cast<int>(DFPlayerController::PlaybackEventType::kStopped)) {
         recommendation_active_ = false;
+        recommendation_local_started_ = false;
         recommendation_pending_ = false;
         recommendation_tracks_.clear();
         recommendation_index_ = 0;
