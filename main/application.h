@@ -233,6 +233,9 @@ private:
     bool music_resume_after_interruption_ = false;
     uint32_t music_alarm_reminder_id_ = 0;
     bool music_alarm_started_ = false;
+    bool tf_music_alarm_active_ = false;
+    uint8_t tf_music_alarm_folder_ = 0;
+    uint8_t tf_music_alarm_track_ = 0;
     std::string pending_music_wake_word_;
     NotifyPlayer notify_player_;
     // Reminder tasks. The clock tick settles them and starts their utterance through the PCM
