@@ -25,7 +25,8 @@ public:
     // These methods only enqueue fixed-size events; they never perform file I/O.
     void OnNetworkStarted(uint32_t session_id, const std::string& title,
                           uint32_t track_duration_ms, bool continuation,
-                          int64_t unix_time, uint64_t monotonic_ms);
+                          int64_t unix_time, uint64_t monotonic_ms,
+                          bool excluded_from_stats = false);
     void OnNetworkFinished(uint32_t session_id, NetworkResult result,
                            int64_t unix_time, uint64_t monotonic_ms);
     void OnLocalPlaybackEvent(LocalEvent event, uint8_t folder, uint16_t track,
@@ -46,6 +47,7 @@ private:
         uint32_t session_id = 0;
         uint32_t track_duration_ms = 0;
         bool continuation = false;
+        bool excluded_from_stats = false;
         uint8_t folder = 0;
         uint16_t track = 0;
         int64_t unix_time = 0;
@@ -69,6 +71,7 @@ private:
     struct ActivePlayback {
         bool active = false;
         bool paused = false;
+        bool excluded_from_stats = false;
         uint32_t session_id = 0;
         uint8_t folder = 0;
         uint16_t track = 0;
