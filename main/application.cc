@@ -3005,7 +3005,9 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
     }
 
     if (plan.empty()) {
-        if (!network_available && !tf_available) {
+        if (!network_available && !tf_available && music_library_client_.IsFetching()) {
+            error = "网络曲库仍在加载，TF 卡曲库也不可用，请稍后再试。";
+        } else if (!network_available && !tf_available) {
             error = "网络曲库和 TF 卡曲库都不可用，暂时无法播放。";
         } else {
             error = "当前可用曲库中没有找到已统计的推荐歌曲。";
