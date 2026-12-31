@@ -243,7 +243,8 @@ void Application::Initialize() {
                         music_recommendation_index_ >= music_recommendation_tracks_.size()) return;
                     const auto& current = music_recommendation_tracks_[music_recommendation_index_];
                     if (!current.tf_card || current.folder != event.folder ||
-                        current.track != event.track) return;
+                        current.track != event.track ||
+                        event.monotonic_ms < music_recommendation_local_started_ms_) return;
                     music_recommendation_local_active_ = false;
                     if (event.type == DFPlayerController::PlaybackEventType::kCompleted) {
                         AdvanceRecommendationTrack(false);
@@ -2066,6 +2067,7 @@ void Application::TryStartRecommendationTrack() {
             return;
         }
         music_recommendation_local_active_ = true;
+        music_recommendation_local_started_ms_ = NowMonotonicMs();
         ESP_LOGI(TAG, "Started recommendation TF-card track %s (%u/%u)",
                  item.title.c_str(),
                  static_cast<unsigned>(music_recommendation_index_ + 1),
@@ -3012,16 +3014,15 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
 
 void Application::MusicMcpCancelRecommendations() {
     const bool stop_network = music_recommendation_network_active_;
-    const bool stop_local = music_recommendation_local_active_;
     music_recommendation_plan_active_ = false;
     music_recommendation_stats_excluded_.store(false);
     music_recommendation_local_active_ = false;
     music_recommendation_network_active_ = false;
+    music_recommendation_local_started_ms_ = 0;
     music_recommendation_tracks_.clear();
     music_recommendation_index_ = 0;
     music_recommendation_retries_ = 0;
     if (stop_network && music_player_.IsBusy()) music_player_.Stop();
-    if (stop_local) DFPlayerController::GetInstance().Stop();
 }
 
 void Application::StartPcmTtsTest(bool use_azure) {
