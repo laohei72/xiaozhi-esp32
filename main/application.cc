@@ -240,6 +240,12 @@ void Application::Initialize() {
             if (event.type == DFPlayerController::PlaybackEventType::kCompleted ||
                 event.type == DFPlayerController::PlaybackEventType::kStopped) {
                 Schedule([this, event]() {
+                    if (tf_music_alarm_active_ && event.folder == tf_music_alarm_folder_ &&
+                        event.track == tf_music_alarm_track_) {
+                        tf_music_alarm_active_ = false;
+                        tf_music_alarm_folder_ = 0;
+                        tf_music_alarm_track_ = 0;
+                    }
                     if (!music_recommendation_plan_active_ ||
                         music_recommendation_index_ >= music_recommendation_tracks_.size()) return;
                     if (!music_recommendation_local_active_) {
@@ -2046,7 +2052,7 @@ void Application::TryStartRecommendationTrack() {
         music_recommendation_index_ >= music_recommendation_tracks_.size() ||
         music_recommendation_local_active_ || music_recommendation_network_active_) return;
     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy() ||
-        pcm_tts_player_.IsBusy() || music_player_.IsBusy() ||
+        pcm_tts_player_.IsBusy() || music_player_.IsBusy() || tf_music_alarm_active_ ||
         music_player_.GetState() == MusicPlayer::State::kPaused ||
         pending_music_reminder_.has_value() || pending_music_alarm_.has_value() ||
         pending_reminder_after_chime_.has_value() ||
@@ -3008,6 +3014,7 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
     }
 
     MusicMcpCancelRecommendations();
+    if (!tf_music_alarm_active_) DFPlayerController::GetInstance().Stop();
     music_plan_active_ = false;
     music_plan_tracks_.clear();
     music_plan_index_ = 0;
@@ -3393,6 +3400,10 @@ bool Application::StartTfCardAlarm(const ReminderTask& task) {
         reminder_retry_not_before_ms_ = NowMonotonicMs() + kReminderRetryDelayMs;
         return false;
     }
+
+    tf_music_alarm_active_ = true;
+    tf_music_alarm_folder_ = static_cast<uint8_t>(task.tf_folder);
+    tf_music_alarm_track_ = static_cast<uint8_t>(task.tf_track);
 
     std::string completion_error;
     if (!reminder_manager_.CompleteAutomaticAction(task.id, completion_error)) {
