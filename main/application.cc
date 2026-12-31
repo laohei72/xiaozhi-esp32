@@ -1960,6 +1960,7 @@ void Application::HandleMusicSessionFinished(uint32_t session_id, MusicPlayer::R
             ++recommendation_index_;
         } else if (result == MusicPlayer::Result::kStopped) {
             recommendation_active_ = false;
+            recommendation_local_started_ = false;
             recommendation_pending_ = false;
             recommendation_tracks_.clear();
             recommendation_index_ = 0;
@@ -3069,8 +3070,10 @@ void Application::TryStartPendingRecommendation() {
 
     recommendation_pending_ = false;
     recommendation_active_ = false;
+    recommendation_local_started_ = false;
     recommendation_tracks_.clear();
     recommendation_index_ = 0;
+    TryStartPendingMusic();
 }
 
 void Application::HandleRecommendedLocalEvent(int event_type, uint8_t folder, uint16_t track) {
@@ -3094,6 +3097,7 @@ void Application::HandleRecommendedLocalEvent(int event_type, uint8_t folder, ui
         recommendation_pending_ = false;
         recommendation_tracks_.clear();
         recommendation_index_ = 0;
+        TryStartPendingMusic();
     }
 }
 
