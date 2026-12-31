@@ -2918,6 +2918,16 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
     const bool tf_available =
         MusicIndexManager::GetAllTracks(tf_tracks, tf_error) && !tf_tracks.empty();
 
+    std::string recent_json;
+    std::string recent_error;
+    CJsonUniquePtr recent_stats;
+    if (music_preference_stats_manager_.GetStats("recent", "30d", 100,
+                                                  recent_json, recent_error)) {
+        recent_stats.reset(cJSON_Parse(recent_json.c_str()));
+    }
+    const cJSON* recent_records = recent_stats
+        ? cJSON_GetObjectItemCaseSensitive(recent_stats.get(), "records") : nullptr;
+
     std::vector<MusicRecommendationTrack> plan;
     plan.reserve(3);
     const int ranked_count = cJSON_GetArraySize(ranked);
@@ -2927,16 +2937,25 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
         if (!cJSON_IsString(title_item) || title_item->valuestring == nullptr) continue;
         const std::string title = title_item->valuestring;
 
-        const auto network_it = std::find_if(network_songs.begin(), network_songs.end(),
-            [&title](const MusicPlayer::Track& track) { return track.title == title; });
-        if (network_it != network_songs.end()) {
-            MusicRecommendationTrack item;
-            item.title = title;
-            item.network_track = *network_it;
-            plan.push_back(std::move(item));
-            continue;
+        bool prefer_tf = false;
+        bool source_known = false;
+        if (cJSON_IsArray(recent_records)) {
+            const int recent_count = cJSON_GetArraySize(recent_records);
+            for (int j = 0; j < recent_count; ++j) {
+                const cJSON* record = cJSON_GetArrayItem(recent_records, j);
+                const cJSON* recent_title = cJSON_GetObjectItemCaseSensitive(record, "title");
+                const cJSON* source = cJSON_GetObjectItemCaseSensitive(record, "source");
+                if (cJSON_IsString(recent_title) && recent_title->valuestring != nullptr &&
+                    title == recent_title->valuestring && cJSON_IsString(source) &&
+                    source->valuestring != nullptr) {
+                    prefer_tf = std::strcmp(source->valuestring, "tf_card") == 0;
+                    source_known = true;
+                    break;
+                }
+            }
         }
-        if (tf_available) {
+        auto add_local = [&]() {
+            if (!tf_available) return false;
             for (const auto& ref : tf_tracks) {
                 std::string local_title;
                 if (MusicIndexManager::GetTrackName(ref.folder, ref.track, local_title) &&
@@ -2947,10 +2966,25 @@ bool Application::MusicMcpPlayRecommendations(const std::string& period,
                     item.track = ref.track;
                     item.title = title;
                     plan.push_back(std::move(item));
-                    break;
+                    return true;
                 }
             }
-        }
+            return false;
+        };
+        auto add_network = [&]() {
+            const auto network_it = std::find_if(network_songs.begin(), network_songs.end(),
+                [&title](const MusicPlayer::Track& track) { return track.title == title; });
+            if (network_it == network_songs.end()) return false;
+            MusicRecommendationTrack item;
+            item.title = title;
+            item.network_track = *network_it;
+            plan.push_back(std::move(item));
+            return true;
+        };
+        const bool added = source_known && prefer_tf
+            ? (add_local() || add_network())
+            : (add_network() || add_local());
+        (void)added;
     }
 
     if (plan.empty()) {
